@@ -1,0 +1,186 @@
+# Luminous Player · MasterGo 组件清单 v1.1
+# 机器可读：Agent 逐条建组件；人也可照着建。
+# 命名规则：组件名 = "C/<Name>"；图层名 = "C_<Name>"；实现类在 implements 字段。
+meta:
+  product: Luminous Player
+  version: "1.1"
+  artboard_ref: A10
+  rule:
+    - 所有组件必须 Auto Layout（除 C/RoomCanvas 占位）
+    - 颜色/字号/间距只引用 tokens.json 的键名，不得填裸值
+    - 每个组件描述写：implements + 状态枚举名
+    - 变体命名用英文：state / variant / size / channels / mode
+
+components:
+  - id: btn
+    name: C/Button
+    implements: juce::TextButton（主题化）
+    frame: {w: 96, h: 32}
+    layout: {direction: horizontal, gap: 8, padding: [0, 16]}
+    variants: {variant: [primary, secondary, ghost, danger], state: [default, hover, pressed, focus, disabled], size: [md, sm]}
+    tokens: {bg: "color.accent.primary | color.bg.elevated | transparent", radius: radius.m, text: "color.text.primary"}
+    notes: "danger 仅用于破坏性操作；ghost 无描边；disabled 整体 opacity 0.45"
+
+  - id: iconbtn
+    name: C/IconButton
+    implements: juce::DrawableButton
+    frame: {w: 32, h: 32}
+    variants: {state: [default, hover, active, focus, disabled]}
+    tokens: {icon: "color.text.secondary", active_bg: "color.bg.elevated"}
+    icon_size: 16
+
+  - id: playbtn
+    name: C/PlayButton
+    implements: PlayButton
+    frame: {w: 48, h: 48}
+    variants: {state: [play, pause, loading, disabled]}
+    tokens: {bg: "color.accent.primary", icon: "color.text.on-accent"}
+    notes: "loading 用 270° 圆弧 + 1.2s 匀速旋转；不使用 indeterminate 进度条"
+
+  - id: segmented
+    name: C/Segmented
+    implements: juce::TextButton（RadioGroup）
+    frame: {w: 320, h: 32}
+    variants: {items: [2, 3], state: [default, hover, focus]}
+    tokens: {selected_bg: "color.accent.primary", track_bg: "color.bg.inset"}
+    notes: "用于播放方式三选一（自动/沉浸渲染/系统渲染）"
+
+  - id: filecard
+    name: C/FileCard
+    implements: DropZoneComponent
+    frame: {w: 320, h: 180}
+    variants: {state: [idle, dragover, loading, error]}
+    tokens: {border: "color.border.default | color.accent.primary(dragover)", radius: radius.m}
+    slots: [icon, title, subtitle, action]
+
+  - id: recentitem
+    name: C/RecentItem
+    implements: RecentListRow
+    frame: {w: 412, h: 64}
+    variants: {state: [default, hover, missing]}
+    slots: [thumb, title, meta, badge]
+
+  - id: roomcard
+    name: C/RoomCard
+    implements: LayoutCard
+    frame: {w: 150, h: 120}
+    variants: {selected: [true, false]}
+    tokens: {border: "color.accent.primary(selected) | color.border.default", bg: "color.bg.panel"}
+    slots: [icon, label, sublabel]
+    notes: "icon 为同心圆扬声器示意，禁用 emoji"
+
+  - id: roomcanvas
+    name: C/RoomCanvas
+    implements: LuminousCanvas（CAMetalLayer 宿主）
+    frame: {w: 1280, h: 616}
+    variants: {mode: [sphere, room, polar]}
+    notes: "设计稿只画外框 + 1 层参考球线框 + 水印；运行时由 C++/Metal 绘制，禁止设计稿画实时数据"
+
+  - id: progress
+    name: C/ProgressBar
+    implements: TransportBar
+    frame: {w: "fill", h: 8}
+    variants: {state: [idle, playing, dragging, buffering]}
+    tokens: {track: "#2A313B", fill: "color.accent.primary", knob: "color.text.primary"}
+
+  - id: timecode
+    name: C/Timecode
+    implements: TimecodeLabel
+    frame: {w: 80, h: 16}
+    variants: {role: [current, total]}
+    tokens: {font: typography.mono, current: "color.text.secondary", total: "color.text.muted"}
+
+  - id: volume
+    name: C/VolumeSlider
+    implements: juce::Slider（LinearHorizontal）
+    frame: {w: 120, h: 24}
+    variants: {state: [default, hover, dragging, muted]}
+
+  - id: switch
+    name: C/Switch
+    implements: juce::ToggleButton（自绘）
+    frame: {w: 44, h: 24}
+    variants: {state: [on, off, disabled]}
+    tokens: {on: "color.accent.primary", off: "#3A424E", knob: "#FFFFFF"}
+
+  - id: dropdown
+    name: C/Dropdown
+    implements: juce::ComboBox
+    frame: {w: 220, h: 32}
+    variants: {state: [default, open, focus, disabled], size: [md, sm]}
+
+  - id: badge
+    name: C/Badge
+    implements: BadgeView
+    frame: {w: "auto", h: 20}
+    variants: {tone: [neutral, info, success, warn, danger]}
+    tokens: {bg: "tone @ 18%", text: "tone"}
+    notes: "文字 11px；左右内边距 8"
+
+  - id: toast
+    name: C/Toast
+    implements: ToastOverlay
+    frame: {w: 360, h: 56}
+    variants: {tone: [info, success, warn, error], dismissible: [true, false]}
+    notes: "右下角，3s 自动消失；同时最多 2 条，超出排队"
+
+  - id: banner
+    name: C/Banner
+    implements: BannerBar
+    frame: {w: "fill", h: 40}
+    variants: {tone: [info, warn, error]}
+    notes: "贴顶显示，带关闭；用于降级提示"
+
+  - id: dialog
+    name: C/Dialog
+    implements: juce::DialogWindow（自绘）
+    frame: {w: 480, h: "auto"}
+    variants: {size: [sm, md], tone: [neutral, destructive]}
+    slots: [title, body, primaryAction, secondaryAction]
+    tokens: {bg: "color.bg.elevated", radius: radius.l}
+
+  - id: meterbar
+    name: C/MeterBar
+    implements: LevelBarView
+    frame: {w: 180, h: 12}
+    variants: {channels: [6, 8, 10, 12], orientation: [h, v]}
+    tokens: {track: "#0E1116", fill: "color.channel.*"}
+    notes: "仅工程模式；峰值保持线 1.5s"
+
+  - id: matrix
+    name: C/CorrelationMatrix
+    implements: CorrelationMatrixView
+    frame: {w: 264, h: 264}
+    variants: {size: [8, 12]}
+    notes: "色阶 -1 红褐 / 0 深灰 / +1 青；仅工程模式"
+
+  - id: speakerdot
+    name: C/SpeakerDot
+    implements: SpeakerDot（Metal 侧绘制）
+    frame: {w: 12, h: 12}
+    variants: {state: [idle, active, missing]}
+
+  - id: step
+    name: C/StepIndicator
+    implements: StepDots
+    frame: {w: 72, h: 8}
+    variants: {step: [1, 2, 3]}
+
+  - id: tooltip
+    name: C/Tooltip
+    implements: juce::TooltipWindow
+    frame: {w: "auto", h: 28}
+    variants: {side: [top, bottom]}
+
+  - id: empty
+    name: C/EmptyState
+    implements: EmptyStateView
+    frame: {w: 480, h: 240}
+    variants: {kind: [no-file, no-device, permission, error]}
+    slots: [icon, title, body, action]
+
+  - id: channelrow
+    name: C/ChannelRow
+    implements: ChannelMapRow
+    frame: {w: 848, h: 32}
+    variants: {state: [active, muted, missing, mismatch]}

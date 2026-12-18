@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1440" viewBox="0 0 2560 1440" data-name="A03_Presentation">
+<defs>
+<radialGradient id="rg1" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#B4703C" stop-opacity="0.1"/><stop offset="55%" stop-color="#1A130D" stop-opacity="0.5"/><stop offset="100%" stop-color="#050403" stop-opacity="1"/></radialGradient>
+<radialGradient id="rg2" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#F0C079" stop-opacity="0.22"/><stop offset="45%" stop-color="#B4703C" stop-opacity="0.1"/><stop offset="100%" stop-color="#000000" stop-opacity="0"/></radialGradient>
+<radialGradient id="rg3" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#B4703C" stop-opacity="0.18"/><stop offset="100%" stop-color="#000000" stop-opacity="0"/></radialGradient>
+<radialGradient id="rg4" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFF6E2" stop-opacity="0.98"/><stop offset="25%" stop-color="#F5D9A6" stop-opacity="0.85"/><stop offset="55%" stop-color="#D9A25A" stop-opacity="0.45"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0"/></radialGradient>
+</defs>
+<g data-name="A03_Presentation-root">
+<rect x="0" y="0" width="2560" height="1440" rx="0" fill="#050403"/>
+<rect x="0" y="0" width="2560" height="1440" rx="0" fill="url(#rg1)"/>
+<circle cx="1280.0" cy="720.0" r="666.5" fill="url(#rg2)"/>
+<circle cx="1280.0" cy="720.0" r="430" fill="none" stroke="#A9743A" stroke-width="1.1" stroke-opacity="0.55"/>
+<ellipse cx="1280.0" cy="720.0" rx="430" ry="150.5" fill="none" stroke="#A9743A" stroke-width="0.8" stroke-opacity="0.32"/>
+<ellipse cx="1280.0" cy="720.0" rx="150.5" ry="430" fill="none" stroke="#A9743A" stroke-width="0.8" stroke-opacity="0.28"/>
+<ellipse cx="1280.0" cy="720.0" rx="430" ry="292.40000000000003" fill="none" stroke="#A9743A" stroke-width="0.8" stroke-opacity="0.32"/>
+<ellipse cx="1280.0" cy="720.0" rx="292.40000000000003" ry="430" fill="none" stroke="#A9743A" stroke-width="0.8" stroke-opacity="0.28"/>
+<line x1="850.0" y1="720.0" x2="1710.0" y2="720.0" stroke="#A9743A" stroke-width="0.8" opacity="0.3"/>
+<line x1="1280.0" y1="290.0" x2="1280.0" y2="1150.0" stroke="#A9743A" stroke-width="0.8" opacity="0.3"/>
+<ellipse cx="1280.0" cy="1158.6" rx="266.6" ry="43.0" fill="url(#rg3)"/>
+<circle cx="1280.0" cy="720.0" r="180.6" fill="url(#rg4)"/>
+<circle cx="1280.0" cy="720.0" r="32.25" fill="#FFF8EA"/>
+<line x1="1280.0" y1="720.0" x2="1280.0" y2="333.0" stroke="#D9A25A" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1280.0" cy="333.0" r="10" fill="#D9A25A" opacity="0.1"/>
+<circle cx="1280.0" cy="333.0" r="3.4" fill="#D9A25A" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1473.5" y2="384.8481687354223" stroke="#B4703C" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1473.5" cy="384.8481687354223" r="10" fill="#B4703C" opacity="0.1"/>
+<circle cx="1473.5" cy="384.8481687354223" r="3.4" fill="#B4703C" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1615.1518312645778" y2="526.5" stroke="#F5D9A6" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1615.1518312645778" cy="526.5" r="10" fill="#F5D9A6" opacity="0.1"/>
+<circle cx="1615.1518312645778" cy="526.5" r="3.4" fill="#F5D9A6" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1667.0" y2="720.0" stroke="#6B4A24" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1667.0" cy="720.0" r="10" fill="#6B4A24" opacity="0.1"/>
+<circle cx="1667.0" cy="720.0" r="3.4" fill="#6B4A24" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1615.1518312645778" y2="913.5" stroke="#6FB7C9" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1615.1518312645778" cy="913.5" r="10" fill="#6FB7C9" opacity="0.1"/>
+<circle cx="1615.1518312645778" cy="913.5" r="3.4" fill="#6FB7C9" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1473.5" y2="1055.1518312645776" stroke="#6FB7C9" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1473.5" cy="1055.1518312645776" r="10" fill="#6FB7C9" opacity="0.1"/>
+<circle cx="1473.5" cy="1055.1518312645776" r="3.4" fill="#6FB7C9" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1280.0" y2="1107.0" stroke="#8FA98A" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1280.0" cy="1107.0" r="10" fill="#8FA98A" opacity="0.1"/>
+<circle cx="1280.0" cy="1107.0" r="3.4" fill="#8FA98A" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1086.5" y2="1055.1518312645778" stroke="#8FA98A" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1086.5" cy="1055.1518312645778" r="10" fill="#8FA98A" opacity="0.1"/>
+<circle cx="1086.5" cy="1055.1518312645778" r="3.4" fill="#8FA98A" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="944.8481687354222" y2="913.5" stroke="#9B7FA6" stroke-width="1.15" opacity="0.62"/>
+<circle cx="944.8481687354222" cy="913.5" r="10" fill="#9B7FA6" opacity="0.1"/>
+<circle cx="944.8481687354222" cy="913.5" r="3.4" fill="#9B7FA6" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="893.0" y2="720.0" stroke="#9B7FA6" stroke-width="1.15" opacity="0.62"/>
+<circle cx="893.0" cy="720.0" r="10" fill="#9B7FA6" opacity="0.1"/>
+<circle cx="893.0" cy="720.0" r="3.4" fill="#9B7FA6" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="944.8481687354223" y2="526.5" stroke="#C08A86" stroke-width="1.15" opacity="0.62"/>
+<circle cx="944.8481687354223" cy="526.5" r="10" fill="#C08A86" opacity="0.1"/>
+<circle cx="944.8481687354223" cy="526.5" r="3.4" fill="#C08A86" opacity="0.95"/>
+<line x1="1280.0" y1="720.0" x2="1086.4999999999998" y2="384.84816873542235" stroke="#C08A86" stroke-width="1.15" opacity="0.62"/>
+<circle cx="1086.4999999999998" cy="384.84816873542235" r="10" fill="#C08A86" opacity="0.1"/>
+<circle cx="1086.4999999999998" cy="384.84816873542235" r="3.4" fill="#C08A86" opacity="0.95"/>
+<text x="96" y="150" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="76" font-weight="500" fill="#F3EDE3" text-anchor="start" letter-spacing="2">01:24</text>
+<text x="96" y="196" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="18" font-weight="400" fill="#8A7D6E" text-anchor="start">／ 05:12</text>
+<text x="96" y="268" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="26" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="3">星河漫游 · 现场版</text>
+<text x="96" y="300" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="2.4">Stellar Drift · Live in 7.1.4</text>
+<line x1="96" y1="1240" x2="560" y2="1240" stroke="#A9743A" stroke-width="1" opacity="0.35"/>
+<text x="2464" y="150" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="20" font-weight="400" fill="#D9A25A" text-anchor="end" letter-spacing="2">7.1.4</text>
+<text x="2464" y="180" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="end" letter-spacing="1.6">沉浸渲染 · 已校准</text>
+<path d="M0 60 H120" fill="none" stroke="#A9743A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" opacity="0.25"/>
+<path d="M2560 1380 H2440" fill="none" stroke="#A9743A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" opacity="0.25"/>
+</g>
+</svg>

@@ -1,0 +1,32 @@
+# ---- build output ----
+build/
+out/
+cmake-build-*/
+*.user
+*.vcxproj*
+*.sln
+.vs/
+
+# ---- third-party checkouts (submodules are tracked via .gitmodules) ----
+libs/third_party/JUCE/
+libs/third_party/_deps/
+
+# ---- local caches / scratch ----
+.cache/
+*.log
+*.lumenproj.bak
+recovery.json
+
+# ---- secrets (never commit) ----
+scripts/macos/env.sh
+.env
+*.p12
+*.pem
+
+# ---- OS noise ----
+Thumbs.db
+.DS_Store
+# ---- binary design inputs (fonts shipped separately) ----
+Docs/Luminous-Fonts/
+*.ttf
+*.otf

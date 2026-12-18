@@ -1,0 +1,280 @@
+# Luminous Player · 依赖清单 v1.0
+# 机器可读。Agent 用法：
+#   1) 读本文件 -> 按 platform 执行 install 命令
+#   2) 跑 `python3 check_deps.py` 校验
+#   3) 全部 ok 后再开始编码/设计
+#
+# 字段说明：
+#   id          唯一标识
+#   kind        tool | lib | font | asset | service
+#   required    true = 缺了不能开工
+#   version     版本约束（pin 表示必须锁定）
+#   source      获取地址（官方优先）
+#   install     分平台安装方式
+#   verify      校验命令（返回 0 即通过）
+#   confidence  high = 已验证官方地址；medium = 地址可能变，需先探活；low = 需人工确认
+#   notes       坑点
+
+meta:
+  product: Luminous Player
+  doc_version: "1.0"
+  updated: "2026-12-18"
+  target_os: [macos, windows]
+  runtime_min: { macos: "14.2", reason: "Core Audio Process Tap 需要 14.2+" }
+
+fonts:
+  manifest: fonts.json          # 字体单独成文件，含 family 名与 asset 规则
+  install_dir:
+    macos: "~/Library/Fonts"
+    windows: "%LOCALAPPDATA%\\Microsoft\\Windows\\Fonts"
+  fetch: "python3 fetch_fonts.py --all"      # 自动下载并解压到 cache/fonts/
+  install_cmd:
+    macos: "bash install_macos.sh --fonts"
+    windows: "powershell -ExecutionPolicy Bypass -File install_windows.ps1 -Fonts"
+
+deps:
+  # ---------- 系统与工具链 ----------
+  - id: xcode-clt
+    kind: tool
+    required: true
+    platform: [macos]
+    version: ">= 15.0 (推荐 16.x)"
+    source: "App Store / developer.apple.com"
+    install:
+      macos: "xcode-select --install"
+    verify: "xcodebuild -version"
+    confidence: high
+    notes: "签名与公证必须用完整 Xcode，不只是 CLT；本机只装 CLT 时 notarytool 可能缺失"
+
+  - id: cmake
+    kind: tool
+    required: true
+    platform: [macos, windows]
+    version: ">= 3.28"
+    source: "https://cmake.org/download/"
+    install:
+      macos: "brew install cmake"
+      windows: "winget install --id Kitware.CMake -e"
+    verify: "cmake --version"
+    confidence: high
+
+  - id: ninja
+    kind: tool
+    required: false
+    platform: [macos, windows]
+    version: ">= 1.11"
+    install:
+      macos: "brew install ninja"
+      windows: "winget install --id Ninja-build.Ninja -e"
+    verify: "ninja --version"
+    confidence: high
+    notes: "可选用 Ninja 代替 Xcode generator，增量编译更快"
+
+  - id: visual-studio
+    kind: tool
+    required: true
+    platform: [windows]
+    version: "VS 2022 17.10+（含 C++ 桌面开发工作负载）"
+    source: "https://visualstudio.microsoft.com/"
+    install:
+      windows: "winget install --id Microsoft.VisualStudio.2022.Community -e --override \"--add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended\""
+    verify: "where cl"
+    confidence: high
+
+  - id: vcpkg
+    kind: tool
+    required: false
+    platform: [windows, macos]
+    version: "baseline 锁定（见 vcpkg.json）"
+    source: "https://github.com/microsoft/vcpkg"
+    install:
+      windows: "git clone https://github.com/microsoft/vcpkg C:\\dev\\vcpkg && C:\\dev\\vcpkg\\bootstrap-vcpkg.bat"
+      macos: "git clone https://github.com/microsoft/vcpkg ~/dev/vcpkg && ~/dev/vcpkg/bootstrap-vcpkg.sh"
+    verify: "vcpkg version"
+    confidence: high
+    notes: "只在 Windows 侧用于第 3 方 C++ 依赖；Mac 侧用 Homebrew，避免两套工具链打架"
+
+  - id: homebrew
+    kind: tool
+    required: true
+    platform: [macos]
+    version: ">= 4.0"
+    source: "https://brew.sh"
+    install:
+      macos: "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+    verify: "brew --version"
+    confidence: high
+
+  - id: git
+    kind: tool
+    required: true
+    platform: [macos, windows]
+    version: ">= 2.40"
+    install:
+      macos: "brew install git"
+      windows: "winget install --id Git.Git -e"
+    verify: "git --version"
+    confidence: high
+
+  - id: python
+    kind: tool
+    required: true
+    platform: [macos, windows]
+    version: ">= 3.11"
+    install:
+      macos: "brew install python@3.12"
+      windows: "winget install --id Python.Python.3.12 -e"
+    verify: "python3 --version || python --version"
+    confidence: high
+    notes: "脚本（探针/字体下载/报告）依赖 3.11+；不要用系统自带 3.9"
+
+  - id: rust
+    kind: tool
+    required: true
+    platform: [macos, windows]
+    version: ">= 1.83 (stable)"
+    source: "https://rustup.rs"
+    install:
+      macos: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
+      windows: "winget install --id Rustlang.Rustup -e"
+    verify: "cargo --version"
+    confidence: high
+    notes: "OpenJOC / truehdd 是 Rust 生态，必须装；Windows 上要 MSVC toolchain"
+
+  - id: ffmpeg-cli
+    kind: tool
+    required: true
+    platform: [macos, windows]
+    version: ">= 7.0（与链接库版本一致）"
+    install:
+      macos: "brew install ffmpeg"
+      windows: "winget install --id Gyan.FFmpeg -e"
+    verify: "ffmpeg -version"
+    confidence: high
+    notes: "仅用于探针调试与样片生成；产品内走 libav* 静态/动态链接，不走命令行"
+
+  # ---------- C++ 库 ----------
+  - id: juce
+    kind: lib
+    required: true
+    version: "8.0.x（pin）"
+    source: "https://github.com/juce-framework/JUCE"
+    install:
+      both: "git submodule add https://github.com/juce-framework/JUCE libs/third_party/JUCE && git checkout 8.0.4"
+    verify: "test -f libs/third_party/JUCE/CMakeLists.txt"
+    confidence: high
+    notes: "用 submodule 而不是 find_package，保证两平台一致；JUCE 8 的 Direct2D 在 Windows 上有渲染差异，注意 UI 截图对比"
+
+  - id: ffmpeg-libs
+    kind: lib
+    required: true
+    version: "n7.1.x（pin tag）"
+    source: "https://ffmpeg.org/download.html"
+    install:
+      macos: "brew install ffmpeg && 或按 scripts/build_ffmpeg.sh 自行编译（LGPL，disable-gpl）"
+      windows: "vcpkg install ffmpeg[core,avformat,avcodec,swresample]:x64-windows"
+    verify: "ffmpeg -version | head -1"
+    confidence: high
+    notes: "必须 --disable-gpl 以保留 LGPL 分发空间；动态链接，并在 App 内提供源码获取说明"
+
+  - id: spdlog
+    kind: lib
+    required: true
+    version: "1.15.x"
+    install:
+      both: "vcpkg install spdlog:x64-windows / brew install spdlog（或 submodule）"
+    verify: "grep -r spdlog libs/immersive-core/CMakeLists.txt"
+    confidence: high
+
+  - id: nlohmann-json
+    kind: lib
+    required: true
+    version: "3.11.3"
+    install:
+      both: "submodule 或 vcpkg install nlohmann-json"
+    verify: "grep -r nlohmann libs/immersive-core/CMakeLists.txt"
+    confidence: high
+    notes: "工程文件 .lumenproj 用它序列化"
+
+  - id: catch2
+    kind: lib
+    required: false
+    version: "3.7.x"
+    install:
+      both: "submodule 或 vcpkg install catch2"
+    verify: "ctest --version"
+    confidence: high
+
+  - id: openjoc
+    kind: lib
+    required: true
+    version: "pin 到具体 commit（见第 14 章 V-02）"
+    source: "搜索关键词：openjoc eac3 joc rust（以仓库 README 为准）"
+    install:
+      both: "git submodule add <repo> libs/third_party/openjoc（确认 crate-type 是否含 cdylib/staticlib）"
+    verify: "ls libs/third_party/openjoc/Cargo.toml"
+    confidence: low
+    notes: "⚠️ 地址与接口形态未最终确认。集成前必须核实：①LICENSE ②是否有 C ABI ③是否支持自定义扬声器坐标。若只有 CLI，先走子进程 + 管道方案，接口留在 IOpenJocBackend 后面"
+
+  - id: truehdd
+    kind: lib
+    required: false
+    version: "评估中"
+    source: "搜索关键词：truehdd rust truehd decoder"
+    install:
+      both: "cargo add truehdd（或 submodule）"
+    verify: "ls libs/third_party/truehdd"
+    confidence: low
+    notes: "⚠️ 仅用于 bed 解码（L1）；MAT 对象渲染无成熟开源实现，不要承诺"
+
+  # ---------- 打包与分发 ----------
+  - id: create-dmg
+    kind: tool
+    required: false
+    platform: [macos]
+    version: ">= 1.2"
+    install:
+      macos: "brew install create-dmg"
+    verify: "create-dmg --version"
+    confidence: high
+
+  - id: notarytool
+    kind: tool
+    required: true
+    platform: [macos]
+    version: "随 Xcode"
+    install:
+      macos: "xcrun notarytool --version"
+    verify: "xcrun notarytool --version"
+    confidence: high
+    notes: "需要 App Store Connect API Key 或 app-specific password，存 keychain profile，不入库"
+
+  # ---------- 设计与文档 ----------
+  - id: mastergo
+    kind: tool
+    required: true
+    platform: [windows, macos]
+    version: "最新桌面客户端"
+    source: "https://mastergo.com"
+    install:
+      both: "官网下载客户端，登录后打开 mastergo/ 设计包"
+    verify: "人工确认可打开设计文件"
+    confidence: high
+    notes: "无公开文件写入 API；导入走 SVG + tokens.json + YAML 协议"
+
+  # ---------- 运行时能力（非安装项，但要检查） ----------
+  - id: coreaudio-process-tap
+    kind: service
+    required: false
+    platform: [macos]
+    version: "macOS 14.2+"
+    verify: "sw_vers -productVersion"
+    confidence: medium
+    notes: "Engine B 的捕获能力依赖它；< 14.2 自动降级虚拟设备方案（见 V-04）"
+
+  - id: dolby-atmos-renderer
+    kind: service
+    required: false
+    version: "商业授权"
+    confidence: high
+    notes: "本期不使用；若未来取得官方套件，只替换 ic::Renderer 实现，Session 接口不变"

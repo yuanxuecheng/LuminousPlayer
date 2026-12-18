@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="560" viewBox="0 0 720 560" data-name="A04_Engine">
+<defs>
+<linearGradient id="lg1" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#171310" stop-opacity="1"/><stop offset="100%" stop-color="#0C0A08" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg2" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.9"/><stop offset="50%" stop-color="#3A2E22" stop-opacity="0.5"/><stop offset="100%" stop-color="#8A6A3E" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg3" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#241A12" stop-opacity="1"/><stop offset="100%" stop-color="#151110" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg4" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.9"/><stop offset="100%" stop-color="#8A5F30" stop-opacity="0.7"/></linearGradient>
+<linearGradient id="lg5" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.9"/><stop offset="100%" stop-color="#3A2E22" stop-opacity="0.6"/></linearGradient>
+<linearGradient id="lg6" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F0C079" stop-opacity="1"/><stop offset="55%" stop-color="#D9A25A" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></linearGradient>
+</defs>
+<g data-name="A04_Engine-root">
+<rect x="0" y="0" width="720" height="560" rx="0" fill="url(#lg1)"/>
+<rect x="0.5" y="0.5" width="719" height="559" rx="0" fill="none" stroke="url(#lg2)" stroke-width="1"/>
+<text x="40" y="62" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="22" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="2">播放方式</text>
+<text x="40" y="88" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.8">不确定就选自动，之后可随时改</text>
+<line x1="40" y1="108" x2="680" y2="108" stroke="#33291F" stroke-width="1" opacity="0.5"/>
+<rect x="40" y="130" width="640" height="104" rx="12" fill="url(#lg3)"/>
+<rect x="40.5" y="130.5" width="639" height="103" rx="12" fill="none" stroke="url(#lg4)" stroke-width="1.2"/>
+<line x1="56" y1="131" x2="664" y2="131" stroke="#FFE9C0" stroke-width="1" opacity="0.16"/>
+<circle cx="70" cy="182" r="9" fill="none" stroke="#D9A25A" stroke-width="1.2"/>
+<circle cx="70" cy="182" r="4" fill="#F5D9A6"/>
+<circle cx="70" cy="182" r="14" fill="none" stroke="#D9A25A" stroke-width="0.8" opacity="0.25"/>
+<text x="96" y="174" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="15" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">自动</text>
+<text x="96" y="198" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.3">让播放器自己判断，通常效果最好</text>
+<rect x="96" y="208" width="42" height="18" rx="9" fill="#2A1F14"/>
+<text x="117" y="221" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#F5D9A6" text-anchor="middle" letter-spacing="0.6">推荐</text>
+<rect x="40" y="250" width="640" height="104" rx="12" fill="#151110"/>
+<rect x="40.5" y="250.5" width="639" height="103" rx="12" fill="none" stroke="#33291F" stroke-width="1"/>
+<circle cx="70" cy="302" r="9" fill="none" stroke="#8A7D6E" stroke-width="1.2"/>
+<text x="96" y="294" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="15" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">沉浸渲染</text>
+<text x="96" y="318" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.3">逐只音箱精确还原，画面最准</text>
+<rect x="40" y="370" width="640" height="104" rx="12" fill="#151110"/>
+<rect x="40.5" y="370.5" width="639" height="103" rx="12" fill="none" stroke="#33291F" stroke-width="1"/>
+<circle cx="70" cy="422" r="9" fill="none" stroke="#8A7D6E" stroke-width="1.2"/>
+<text x="96" y="414" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="15" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">系统渲染</text>
+<text x="96" y="438" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.3">交给 macOS 播放，最省事，部分能力受限</text>
+<line x1="40" y1="464" x2="680" y2="464" stroke="#33291F" stroke-width="1" opacity="0.4"/>
+<rect x="40" y="488" width="120" height="40" rx="8" fill="none" stroke="url(#lg5)" stroke-width="1"/>
+<text x="100.0" y="512.32" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#C6B8A6" text-anchor="middle">取消</text>
+<rect x="174" y="488" width="150" height="40" rx="8" fill="url(#lg6)"/>
+<line x1="182" y1="489" x2="316" y2="489" stroke="#FFE9C0" stroke-width="1" opacity="0.35"/>
+<text x="249.0" y="512.32" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="600" fill="#1A1208" text-anchor="middle">应用</text>
+<text x="680" y="514" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="end">自动  ·  当前文件：MP4 / 空间音频</text>
+</g>
+</svg>

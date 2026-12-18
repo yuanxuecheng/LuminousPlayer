@@ -1,0 +1,338 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" data-name="A07_Engineering">
+<defs>
+<radialGradient id="rg1" cx="50%" cy="18%" r="75%"><stop offset="0%" stop-color="#2A1F14" stop-opacity="0.55"/><stop offset="60%" stop-color="#141110" stop-opacity="0.15"/><stop offset="100%" stop-color="#0A0806" stop-opacity="0"/></radialGradient>
+<radialGradient id="rg2" cx="50%" cy="50%" r="72%"><stop offset="55%" stop-color="#000000" stop-opacity="0"/><stop offset="100%" stop-color="#000000" stop-opacity="0.75"/></radialGradient>
+<linearGradient id="lg3" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg4" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg5" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg6" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg7" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg8" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg9" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg10" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg11" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg12" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg13" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg14" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg15" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg16" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg17" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg18" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#A9743A" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="lg19" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg20" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg21" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F0C079" stop-opacity="1"/><stop offset="55%" stop-color="#D9A25A" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg22" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.9"/><stop offset="100%" stop-color="#3A2E22" stop-opacity="0.6"/></linearGradient>
+<linearGradient id="lg23" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg24" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+</defs>
+<g data-name="A07_Engineering-root">
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="#0A0806" data-name="bg-base"/>
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="url(#rg1)"/>
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="url(#rg2)" data-name="vignette"/>
+<rect x="0" y="0" width="1440" height="64" rx="0" fill="#0D0B09"/>
+<line x1="0" y1="64" x2="1440" y2="64" stroke="#33291F" stroke-width="1"/>
+<text x="32" y="40" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="14" font-weight="400" fill="#E8C88F" text-anchor="start" letter-spacing="2">工程模式</text>
+<text x="120" y="40" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">a-cinema-scene.mp4  ·  7.1.4  ·  Engine A</text>
+<text x="1408" y="40" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="end" letter-spacing="0.6">Cmd+Shift+E   返回</text>
+<rect x="24" y="88" width="300" height="788" rx="14" fill="url(#lg3)" data-name="meters"/>
+<rect x="24.5" y="88.5" width="299" height="787" rx="14" fill="none" stroke="url(#lg4)" stroke-width="1"/>
+<line x1="38" y1="89" x2="310" y2="89" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<text x="48" y="122" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="13" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">通道电平</text>
+<text x="48" y="163" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">L</text>
+<rect x="84" y="154" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="154" width="48.0" height="10" rx="5" fill="#D9A25A" opacity="0.92"/>
+<line x1="219.0" y1="151" x2="219.0" y2="167" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="163" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-17.0</text>
+<text x="48" y="219" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">R</text>
+<rect x="84" y="210" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="210" width="107.49988862714811" height="10" rx="5" fill="#B4703C" opacity="0.92"/>
+<line x1="219.0" y1="207" x2="219.0" y2="223" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="219" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-18.1</text>
+<text x="48" y="275" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">C</text>
+<rect x="84" y="266" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="266" width="63.332466121609876" height="10" rx="5" fill="#F5D9A6" opacity="0.92"/>
+<line x1="219.0" y1="263" x2="219.0" y2="279" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="275" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-19.2</text>
+<text x="48" y="331" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">LFE</text>
+<rect x="84" y="322" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="322" width="103.54888093966396" height="10" rx="5" fill="#6B4A24" opacity="0.92"/>
+<line x1="219.0" y1="319" x2="219.0" y2="335" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="331" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-20.3</text>
+<text x="48" y="387" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Ls</text>
+<rect x="84" y="378" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="378" width="77.64680106831649" height="10" rx="5" fill="#6FB7C9" opacity="0.92"/>
+<line x1="219.0" y1="375" x2="219.0" y2="391" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="387" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-21.4</text>
+<text x="48" y="443" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Rs</text>
+<rect x="84" y="434" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="434" width="95.90922675740943" height="10" rx="5" fill="#6FB7C9" opacity="0.92"/>
+<line x1="219.0" y1="431" x2="219.0" y2="447" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="443" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-22.5</text>
+<text x="48" y="499" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Lb</text>
+<rect x="84" y="490" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="490" width="89.99248125561253" height="10" rx="5" fill="#8FA98A" opacity="0.92"/>
+<line x1="219.0" y1="487" x2="219.0" y2="503" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="499" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-23.6</text>
+<text x="48" y="555" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Rb</text>
+<rect x="84" y="546" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="546" width="85.088226734222" height="10" rx="5" fill="#8FA98A" opacity="0.92"/>
+<line x1="219.0" y1="543" x2="219.0" y2="559" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="555" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-17.7</text>
+<text x="48" y="611" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Ltf</text>
+<rect x="84" y="602" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="602" width="99.54970889138974" height="10" rx="5" fill="#9B7FA6" opacity="0.92"/>
+<line x1="219.0" y1="599" x2="219.0" y2="615" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="611" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-18.8</text>
+<text x="48" y="667" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Rtf</text>
+<rect x="84" y="658" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="658" width="71.80443438783682" height="10" rx="5" fill="#9B7FA6" opacity="0.92"/>
+<line x1="219.0" y1="655" x2="219.0" y2="671" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="667" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-19.9</text>
+<text x="48" y="723" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Ltr</text>
+<rect x="84" y="714" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="714" width="105.68384951277342" height="10" rx="5" fill="#C08A86" opacity="0.92"/>
+<line x1="219.0" y1="711" x2="219.0" y2="727" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="723" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-20.0</text>
+<text x="48" y="779" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">Rtr</text>
+<rect x="84" y="770" width="150" height="10" rx="5" fill="#100D0B"/>
+<rect x="84" y="770" width="56.93994154885193" height="10" rx="5" fill="#C08A86" opacity="0.92"/>
+<line x1="219.0" y1="767" x2="219.0" y2="783" stroke="#F3EDE3" stroke-width="1" opacity="0.35"/>
+<text x="316" y="779" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="end">-21.1</text>
+<rect x="348" y="88" width="604" height="470" rx="14" fill="url(#lg5)" data-name="matrix"/>
+<rect x="348.5" y="88.5" width="603" height="469" rx="14" fill="none" stroke="url(#lg6)" stroke-width="1"/>
+<line x1="362" y1="89" x2="938" y2="89" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<text x="372" y="122" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="13" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">通道相关矩阵</text>
+<text x="422.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">L</text>
+<text x="400" y="165" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">L</text>
+<text x="446.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">R</text>
+<text x="400" y="189" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">R</text>
+<text x="470.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">C</text>
+<text x="400" y="213" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">C</text>
+<text x="494.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">LFE</text>
+<text x="400" y="237" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">LFE</text>
+<text x="518.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Ls</text>
+<text x="400" y="261" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Ls</text>
+<text x="542.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Rs</text>
+<text x="400" y="285" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Rs</text>
+<text x="566.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Lb</text>
+<text x="400" y="309" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Lb</text>
+<text x="590.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Rb</text>
+<text x="400" y="333" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Rb</text>
+<text x="614.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Ltf</text>
+<text x="400" y="357" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Ltf</text>
+<text x="638.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Rtf</text>
+<text x="400" y="381" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Rtf</text>
+<text x="662.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Ltr</text>
+<text x="400" y="405" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Ltr</text>
+<text x="686.0" y="142" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="middle">Rtr</text>
+<text x="400" y="429" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="7" font-weight="400" fill="#8A7D6E" text-anchor="end">Rtr</text>
+<rect x="410" y="150" width="21" height="21" rx="3" fill="url(#lg7)"/>
+<rect x="434" y="150" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="458" y="150" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="482" y="150" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="506" y="150" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="530" y="150" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="554" y="150" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="578" y="150" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="602" y="150" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="626" y="150" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="650" y="150" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="674" y="150" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="410" y="174" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="434" y="174" width="21" height="21" rx="3" fill="url(#lg8)"/>
+<rect x="458" y="174" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="482" y="174" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="506" y="174" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="530" y="174" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="554" y="174" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="578" y="174" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="602" y="174" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="626" y="174" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="650" y="174" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="674" y="174" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="410" y="198" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="434" y="198" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="458" y="198" width="21" height="21" rx="3" fill="url(#lg9)"/>
+<rect x="482" y="198" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="506" y="198" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="530" y="198" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="554" y="198" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="578" y="198" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="602" y="198" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="626" y="198" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="650" y="198" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="674" y="198" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="410" y="222" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="434" y="222" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="458" y="222" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="482" y="222" width="21" height="21" rx="3" fill="url(#lg10)"/>
+<rect x="506" y="222" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="530" y="222" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="554" y="222" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="578" y="222" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="602" y="222" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="626" y="222" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="650" y="222" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="674" y="222" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="410" y="246" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="434" y="246" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="458" y="246" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="482" y="246" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="506" y="246" width="21" height="21" rx="3" fill="url(#lg11)"/>
+<rect x="530" y="246" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="554" y="246" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="578" y="246" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="602" y="246" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="626" y="246" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="650" y="246" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="674" y="246" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="410" y="270" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="434" y="270" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="458" y="270" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="482" y="270" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="506" y="270" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="530" y="270" width="21" height="21" rx="3" fill="url(#lg12)"/>
+<rect x="554" y="270" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="578" y="270" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="602" y="270" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="626" y="270" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="650" y="270" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="674" y="270" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="410" y="294" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="434" y="294" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="458" y="294" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="482" y="294" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="506" y="294" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="530" y="294" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="554" y="294" width="21" height="21" rx="3" fill="url(#lg13)"/>
+<rect x="578" y="294" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="602" y="294" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="626" y="294" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="650" y="294" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="674" y="294" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="410" y="318" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="434" y="318" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="458" y="318" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="482" y="318" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="506" y="318" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="530" y="318" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="554" y="318" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="578" y="318" width="21" height="21" rx="3" fill="url(#lg14)"/>
+<rect x="602" y="318" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="626" y="318" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="650" y="318" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="674" y="318" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="410" y="342" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="434" y="342" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="458" y="342" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="482" y="342" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="506" y="342" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="530" y="342" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="554" y="342" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="578" y="342" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="602" y="342" width="21" height="21" rx="3" fill="url(#lg15)"/>
+<rect x="626" y="342" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="650" y="342" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="674" y="342" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="410" y="366" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="434" y="366" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="458" y="366" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="482" y="366" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="506" y="366" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="530" y="366" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="554" y="366" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="578" y="366" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="602" y="366" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="626" y="366" width="21" height="21" rx="3" fill="url(#lg16)"/>
+<rect x="650" y="366" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="674" y="366" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="410" y="390" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="434" y="390" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="458" y="390" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="482" y="390" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="506" y="390" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="530" y="390" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="554" y="390" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="578" y="390" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="602" y="390" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="626" y="390" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="650" y="390" width="21" height="21" rx="3" fill="url(#lg17)"/>
+<rect x="674" y="390" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="410" y="414" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="434" y="414" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="458" y="414" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="482" y="414" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="506" y="414" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="530" y="414" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="554" y="414" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="578" y="414" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="602" y="414" width="21" height="21" rx="3" fill="#2A2218"/>
+<rect x="626" y="414" width="21" height="21" rx="3" fill="#574327"/>
+<rect x="650" y="414" width="21" height="21" rx="3" fill="#9A7442"/>
+<rect x="674" y="414" width="21" height="21" rx="3" fill="url(#lg18)"/>
+<text x="372" y="600" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">r &lt; -0.5 反相告警   ·   对角线恒为 1   ·   暖色为同相</text>
+<rect x="348" y="574" width="604" height="302" rx="14" fill="url(#lg19)" data-name="metrics"/>
+<rect x="348.5" y="574.5" width="603" height="301" rx="14" fill="none" stroke="url(#lg20)" stroke-width="1"/>
+<line x1="362" y1="575" x2="938" y2="575" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<text x="372" y="608" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="13" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">响度与声场</text>
+<text x="372" y="659" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">Momentary</text>
+<text x="560" y="659" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#F3EDE3" text-anchor="end">-18.4 LUFS</text>
+<line x1="372" y1="668" x2="560" y2="668" stroke="#241D16" stroke-width="1" opacity="0.7"/>
+<text x="372" y="699" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">Short-term</text>
+<text x="560" y="699" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#F3EDE3" text-anchor="end">-17.9 LUFS</text>
+<line x1="372" y1="708" x2="560" y2="708" stroke="#241D16" stroke-width="1" opacity="0.7"/>
+<text x="372" y="739" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">Integrated</text>
+<text x="560" y="739" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#F3EDE3" text-anchor="end">-16.2 LUFS</text>
+<line x1="372" y1="748" x2="560" y2="748" stroke="#241D16" stroke-width="1" opacity="0.7"/>
+<text x="372" y="779" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">True Peak</text>
+<text x="560" y="779" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#F3EDE3" text-anchor="end">-2.1 dBTP</text>
+<line x1="372" y1="788" x2="560" y2="788" stroke="#241D16" stroke-width="1" opacity="0.7"/>
+<text x="372" y="819" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">LRA</text>
+<text x="560" y="819" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#F3EDE3" text-anchor="end">6.8 LU</text>
+<text x="700" y="652" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.6">扩散度</text>
+<text x="700" y="700" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="38" font-weight="400" fill="#F5D9A6" text-anchor="start">0.42</text>
+<text x="700" y="730" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">方位 -12° / 仰角 +8°</text>
+<text x="700" y="760" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8FA98A" text-anchor="start">立体感良好，前后层次清晰</text>
+<rect x="700" y="790" width="140" height="38" rx="8" fill="url(#lg21)"/>
+<line x1="708" y1="791" x2="832" y2="791" stroke="#FFE9C0" stroke-width="1" opacity="0.35"/>
+<text x="770.0" y="812.96" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="600" fill="#1A1208" text-anchor="middle">导出报告</text>
+<rect x="852" y="790" width="76" height="38" rx="8" fill="none" stroke="url(#lg22)" stroke-width="1"/>
+<text x="890.0" y="812.96" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#C6B8A6" text-anchor="middle">CSV</text>
+<rect x="976" y="88" width="440" height="788" rx="14" fill="url(#lg23)" data-name="side"/>
+<rect x="976.5" y="88.5" width="439" height="787" rx="14" fill="none" stroke="url(#lg24)" stroke-width="1"/>
+<line x1="990" y1="89" x2="1402" y2="89" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<text x="1000" y="122" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="13" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">检查结果</text>
+<rect x="1000" y="150" width="392" height="72" rx="10" fill="#141110" stroke="#33291F" stroke-width="1"/>
+<circle cx="1024" cy="186" r="4" fill="#D9A25A"/>
+<text x="1042" y="182" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.3">Ls 与 Lb 相关系数偏低  -0.71</text>
+<text x="1042" y="202" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start">00:42:10</text>
+<rect x="1000" y="238" width="392" height="72" rx="10" fill="#141110" stroke="#33291F" stroke-width="1"/>
+<circle cx="1024" cy="274" r="4" fill="#8FA98A"/>
+<text x="1042" y="270" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.3">12 通道全部有信号</text>
+<text x="1042" y="290" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start">全程</text>
+<rect x="1000" y="326" width="392" height="72" rx="10" fill="#141110" stroke="#33291F" stroke-width="1"/>
+<circle cx="1024" cy="362" r="4" fill="#D9A25A"/>
+<text x="1042" y="358" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.3">真峰余量 2.1 dB 偏小</text>
+<text x="1042" y="378" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start">00:58:30</text>
+<text x="1000" y="440" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="1.4">内容信息</text>
+<text x="1000" y="470" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">容器</text>
+<text x="1092" y="470" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">MP4</text>
+<text x="1000" y="504" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">视频</text>
+<text x="1092" y="504" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">HEVC 3840×2160</text>
+<text x="1000" y="538" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">音频</text>
+<text x="1092" y="538" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">E-AC-3 + JOC</text>
+<text x="1000" y="572" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">时长</text>
+<text x="1092" y="572" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">05:12.400</text>
+<text x="1000" y="606" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">码率</text>
+<text x="1092" y="606" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="400" fill="#C6B8A6" text-anchor="start">768 kb/s</text>
+<line x1="1000" y1="650" x2="1392" y2="650" stroke="#33291F" stroke-width="1" opacity="0.4"/>
+<text x="1000" y="682" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="1.4">处理状态</text>
+<text x="1000" y="712" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8FA98A" text-anchor="start">实时分析 100 fps  ·  零丢帧</text>
+<text x="1000" y="736" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start">缓存 62%  ·  GPU 14%</text>
+<rect x="0" y="870" width="1440" height="30" rx="0" fill="#080706"/>
+<line x1="0" y1="870" x2="1440" y2="870" stroke="#241D16" stroke-width="1"/>
+<circle cx="20" cy="885" r="3" fill="#8FA98A"/>
+<text x="30" y="889" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">Engine A  ·  7.1.4  ·  USB 12ch  ·  IO 10.7 ms</text>
+<text x="1420" y="889" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="10" font-weight="400" fill="#8A7D6E" text-anchor="end" letter-spacing="0.4">指标 100 fps</text>
+</g>
+</svg>

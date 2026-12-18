@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1400" viewBox="0 0 1440 1400" data-name="A10_Components">
+<defs>
+<radialGradient id="rg1" cx="50%" cy="18%" r="75%"><stop offset="0%" stop-color="#2A1F14" stop-opacity="0.55"/><stop offset="60%" stop-color="#141110" stop-opacity="0.15"/><stop offset="100%" stop-color="#0A0806" stop-opacity="0"/></radialGradient>
+<radialGradient id="rg2" cx="50%" cy="50%" r="72%"><stop offset="55%" stop-color="#000000" stop-opacity="0"/><stop offset="100%" stop-color="#000000" stop-opacity="0.75"/></radialGradient>
+<linearGradient id="lg3" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F0C079" stop-opacity="1"/><stop offset="55%" stop-color="#D9A25A" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg4" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.9"/><stop offset="100%" stop-color="#3A2E22" stop-opacity="0.6"/></linearGradient>
+<radialGradient id="rg5" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></radialGradient>
+<radialGradient id="rg6" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></radialGradient>
+<radialGradient id="rg7" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></radialGradient>
+<linearGradient id="lg8" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#A9743A" stop-opacity="1"/><stop offset="100%" stop-color="#F5D9A6" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg9" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg10" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg11" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="0.95"/><stop offset="100%" stop-color="#8A5F30" stop-opacity="0.6"/></linearGradient>
+<linearGradient id="lg12" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg13" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg14" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1A1512" stop-opacity="1"/><stop offset="100%" stop-color="#100D0B" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg15" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6B5232" stop-opacity="0.9"/><stop offset="50%" stop-color="#33291F" stop-opacity="0.6"/><stop offset="100%" stop-color="#2A2119" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg16" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#171310" stop-opacity="1"/><stop offset="100%" stop-color="#0D0B09" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg17" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.8"/><stop offset="100%" stop-color="#33291F" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="lg18" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F0C079" stop-opacity="1"/><stop offset="55%" stop-color="#D9A25A" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></linearGradient>
+<linearGradient id="lg19" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#8A6A3E" stop-opacity="0.9"/><stop offset="100%" stop-color="#3A2E22" stop-opacity="0.6"/></linearGradient>
+<linearGradient id="lg20" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F5D9A6" stop-opacity="1"/><stop offset="100%" stop-color="#A9743A" stop-opacity="1"/></linearGradient>
+</defs>
+<g data-name="A10_Components-root">
+<rect x="0" y="0" width="1440" height="1400" rx="0" fill="#0A0806" data-name="bg-base"/>
+<rect x="0" y="0" width="1440" height="1400" rx="0" fill="url(#rg1)"/>
+<rect x="0" y="0" width="1440" height="1400" rx="0" fill="url(#rg2)" data-name="vignette"/>
+<text x="56" y="76" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="30" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="4">组件总览</text>
+<text x="56" y="104" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="1">v1.2 · 黑金语言  ·  颜色与字号均引用 token  ·  全部 Auto Layout</text>
+<line x1="56" y1="126" x2="1384" y2="126" stroke="#33291F" stroke-width="1" opacity="0.5"/>
+<text x="56" y="178" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">BUTTONS</text>
+<rect x="56" y="196" width="128" height="38" rx="8" fill="url(#lg3)"/>
+<line x1="64" y1="197" x2="176" y2="197" stroke="#FFE9C0" stroke-width="1" opacity="0.35"/>
+<text x="120.0" y="219.32" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="600" fill="#1A1208" text-anchor="middle">主要操作</text>
+<rect x="196" y="196" width="128" height="38" rx="8" fill="none" stroke="url(#lg4)" stroke-width="1"/>
+<text x="260.0" y="219.32" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#C6B8A6" text-anchor="middle">次要操作</text>
+<text x="340" y="222" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#C6B8A6" text-anchor="start" letter-spacing="0.6">幽灵按钮</text>
+<rect x="430" y="196" width="116" height="38" rx="8" fill="#5A2A20"/>
+<text x="488" y="221" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#F0D6CE" text-anchor="middle">危险</text>
+<rect x="558" y="196" width="116" height="38" rx="8" fill="#151110" stroke="#33291F" stroke-width="1"/>
+<text x="616" y="221" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="12" font-weight="400" fill="#8A7D6E" text-anchor="middle">禁用</text>
+<text x="56" y="286" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">PLAYBACK</text>
+<circle cx="76" cy="330" r="26" fill="url(#rg5)"/>
+<circle cx="76" cy="330" r="26" fill="none" stroke="#FFE9C0" stroke-width="1" opacity="0.45"/>
+<path d="M70 321 L70 339 L85 330 Z" fill="#1A1208"/>
+<circle cx="156" cy="330" r="26" fill="url(#rg6)"/>
+<circle cx="156" cy="330" r="26" fill="none" stroke="#FFE9C0" stroke-width="1" opacity="0.45"/>
+<rect x="149" y="321" width="5" height="18" rx="1" fill="#1A1208"/>
+<rect x="158" y="321" width="5" height="18" rx="1" fill="#1A1208"/>
+<circle cx="236" cy="330" r="26" fill="url(#rg7)"/>
+<circle cx="236" cy="330" r="26" fill="none" stroke="#FFE9C0" stroke-width="1" opacity="0.45"/>
+<path d="M236 318 a12 12 0 1 1 -8.5 3.5" fill="none" stroke="#1A1208" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="340" y="286" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">PROGRESS / TIMECODE</text>
+<rect x="340" y="318" width="420" height="3" rx="2" fill="#2A241D"/>
+<rect x="340" y="318" width="180" height="3" rx="2" fill="url(#lg8)"/>
+<circle cx="520" cy="319.5" r="5" fill="#FFF6E2"/>
+<circle cx="520" cy="319.5" r="10" fill="none" stroke="#D9A25A" stroke-width="0.8" opacity="0.3"/>
+<text x="340" y="344" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start">01:24</text>
+<text x="760" y="344" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="11" font-weight="400" fill="#8A7D6E" text-anchor="end">/ 05:12</text>
+<text x="56" y="406" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">ROOM CARDS</text>
+<rect x="56" y="424" width="212" height="140" rx="14" fill="url(#lg9)" data-name="room-1"/>
+<rect x="56.5" y="424.5" width="211" height="139" rx="14" fill="none" stroke="url(#lg10)" stroke-width="1"/>
+<line x1="70" y1="425" x2="254" y2="425" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<rect x="56.5" y="424.5" width="211" height="139" rx="14" fill="none" stroke="url(#lg11)" stroke-width="1.4"/>
+<circle cx="162" cy="474" r="22" fill="none" stroke="#D9A25A" stroke-width="1" stroke-opacity="0.85"/>
+<circle cx="162" cy="474" r="9" fill="none" stroke="#D9A25A" stroke-width="1" stroke-opacity="0.85"/>
+<circle cx="162" cy="474" r="3" fill="#F5D9A6"/>
+<text x="162" y="522" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="16" font-weight="400" fill="#F3EDE3" text-anchor="middle" letter-spacing="1.5">5.1.4</text>
+<text x="162" y="544" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="middle" letter-spacing="0.8">10 只</text>
+<rect x="292" y="424" width="212" height="140" rx="14" fill="url(#lg12)" data-name="room-2"/>
+<rect x="292.5" y="424.5" width="211" height="139" rx="14" fill="none" stroke="url(#lg13)" stroke-width="1"/>
+<line x1="306" y1="425" x2="490" y2="425" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<circle cx="398" cy="474" r="22" fill="none" stroke="#6B4A24" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="398" cy="474" r="9" fill="none" stroke="#6B4A24" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="398" cy="474" r="3" fill="#6B4A24"/>
+<text x="398" y="522" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="16" font-weight="400" fill="#F3EDE3" text-anchor="middle" letter-spacing="1.5">7.1.4</text>
+<text x="398" y="544" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="middle" letter-spacing="0.8">12 只</text>
+<rect x="528" y="424" width="212" height="140" rx="14" fill="url(#lg14)" data-name="room-3"/>
+<rect x="528.5" y="424.5" width="211" height="139" rx="14" fill="none" stroke="url(#lg15)" stroke-width="1"/>
+<line x1="542" y1="425" x2="726" y2="425" stroke="#F5D9A6" stroke-width="1" opacity="0.1"/>
+<circle cx="634" cy="474" r="22" fill="none" stroke="#6B4A24" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="634" cy="474" r="9" fill="none" stroke="#6B4A24" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="634" cy="474" r="3" fill="#6B4A24"/>
+<text x="634" y="522" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="16" font-weight="400" fill="#F3EDE3" text-anchor="middle" letter-spacing="1.5">自定义</text>
+<text x="634" y="544" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="middle" letter-spacing="0.8">按摆位</text>
+<text x="800" y="406" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">BADGES</text>
+<rect x="800" y="424" width="74" height="22" rx="11" fill="none" stroke="#F5D9A6" stroke-width="1"/>
+<text x="837.0" y="439" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#F5D9A6" text-anchor="middle" letter-spacing="0.6">空间音频</text>
+<rect x="884" y="424" width="61" height="22" rx="11" fill="none" stroke="#8FA98A" stroke-width="1"/>
+<text x="914.5" y="439" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8FA98A" text-anchor="middle" letter-spacing="0.6">已校准</text>
+<rect x="955" y="424" width="48" height="22" rx="11" fill="none" stroke="#D9A25A" stroke-width="1"/>
+<text x="979.0" y="439" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#D9A25A" text-anchor="middle" letter-spacing="0.6">降级</text>
+<rect x="1013" y="424" width="61" height="22" rx="11" fill="none" stroke="#C9563F" stroke-width="1"/>
+<text x="1043.5" y="439" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#C9563F" text-anchor="middle" letter-spacing="0.6">不支持</text>
+<rect x="1084" y="424" width="87" height="22" rx="11" fill="none" stroke="#C6B8A6" stroke-width="1"/>
+<text x="1127.5" y="439" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="middle" letter-spacing="0.6">7.1.4</text>
+<text x="56" y="626" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">METERS（工程模式）</text>
+<text x="56" y="658" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">L</text>
+<rect x="88" y="650" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="650" width="54.4" height="9" rx="4.5" fill="#D9A25A" opacity="0.92"/>
+<text x="268" y="658" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-17</text>
+<text x="56" y="692" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">R</text>
+<rect x="88" y="684" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="684" width="71.4" height="9" rx="4.5" fill="#B4703C" opacity="0.92"/>
+<text x="268" y="692" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-18</text>
+<text x="56" y="726" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">C</text>
+<rect x="88" y="718" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="718" width="88.4" height="9" rx="4.5" fill="#F5D9A6" opacity="0.92"/>
+<text x="268" y="726" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-19</text>
+<text x="56" y="760" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">LFE</text>
+<rect x="88" y="752" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="752" width="105.40000000000002" height="9" rx="4.5" fill="#6B4A24" opacity="0.92"/>
+<text x="268" y="760" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-20</text>
+<text x="56" y="794" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">Ls</text>
+<rect x="88" y="786" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="786" width="122.39999999999999" height="9" rx="4.5" fill="#6FB7C9" opacity="0.92"/>
+<text x="268" y="794" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-21</text>
+<text x="56" y="828" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#C6B8A6" text-anchor="start">Rs</text>
+<rect x="88" y="820" width="170" height="9" rx="4.5" fill="#100D0B"/>
+<rect x="88" y="820" width="139.4" height="9" rx="4.5" fill="#6FB7C9" opacity="0.92"/>
+<text x="268" y="828" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="start">-22</text>
+<text x="420" y="626" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">DIALOG</text>
+<rect x="420" y="644" width="460" height="196" rx="14" fill="url(#lg16)"/>
+<rect x="420.5" y="644.5" width="459" height="195" rx="14" fill="none" stroke="url(#lg17)" stroke-width="1"/>
+<text x="448" y="688" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="16" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">这个文件暂时放不出来</text>
+<text x="448" y="716" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#C6B8A6" text-anchor="start">文件使用 MKV 封装，系统播放器不支持。</text>
+<text x="448" y="738" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#C6B8A6" text-anchor="start">已自动改用沉浸渲染，可直接继续。</text>
+<rect x="448" y="784" width="150" height="38" rx="8" fill="url(#lg18)"/>
+<line x1="456" y1="785" x2="590" y2="785" stroke="#FFE9C0" stroke-width="1" opacity="0.35"/>
+<text x="523.0" y="806.96" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="600" fill="#1A1208" text-anchor="middle">改用沉浸渲染</text>
+<rect x="610" y="784" width="96" height="38" rx="8" fill="none" stroke="url(#lg19)" stroke-width="1"/>
+<text x="658.0" y="806.96" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#C6B8A6" text-anchor="middle">取消</text>
+<text x="920" y="626" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">TOAST / SWITCH</text>
+<rect x="920" y="644" width="464" height="58" rx="12" fill="#151110" stroke="#33291F" stroke-width="1"/>
+<circle cx="946" cy="673" r="4" fill="#F5D9A6"/>
+<text x="962" y="678" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.4">已切换到沉浸渲染</text>
+<rect x="920" y="720" width="54" height="28" rx="14" fill="url(#lg20)"/>
+<circle cx="956" cy="734" r="10" fill="#FFF6E2"/>
+<rect x="1020" y="720" width="54" height="28" rx="14" fill="#241D16"/>
+<circle cx="1038" cy="734" r="10" fill="#8A7D6E"/>
+<text x="56" y="900" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">COLOR TOKENS</text>
+<rect x="56" y="920" width="64" height="64" rx="8" fill="#0A0806" stroke="#33291F" stroke-width="1"/>
+<text x="88" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">bg.base</text>
+<rect x="130" y="920" width="64" height="64" rx="8" fill="#141110" stroke="#33291F" stroke-width="1"/>
+<text x="162" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">bg.panel</text>
+<rect x="204" y="920" width="64" height="64" rx="8" fill="#1C1714" stroke="#33291F" stroke-width="1"/>
+<text x="236" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">bg.elevated</text>
+<rect x="278" y="920" width="64" height="64" rx="8" fill="#070605" stroke="#33291F" stroke-width="1"/>
+<text x="310" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">bg.inset</text>
+<rect x="352" y="920" width="64" height="64" rx="8" fill="#F5D9A6" stroke="#33291F" stroke-width="1"/>
+<text x="384" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">gold.1</text>
+<rect x="426" y="920" width="64" height="64" rx="8" fill="#D9A25A" stroke="#33291F" stroke-width="1"/>
+<text x="458" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">gold.2</text>
+<rect x="500" y="920" width="64" height="64" rx="8" fill="#A9743A" stroke="#33291F" stroke-width="1"/>
+<text x="532" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">gold.3</text>
+<rect x="574" y="920" width="64" height="64" rx="8" fill="#6B4A24" stroke="#33291F" stroke-width="1"/>
+<text x="606" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">gold.4</text>
+<rect x="648" y="920" width="64" height="64" rx="8" fill="#B4703C" stroke="#33291F" stroke-width="1"/>
+<text x="680" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">copper</text>
+<rect x="722" y="920" width="64" height="64" rx="8" fill="#6FB7C9" stroke="#33291F" stroke-width="1"/>
+<text x="754" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">cool</text>
+<rect x="796" y="920" width="64" height="64" rx="8" fill="#8FA98A" stroke="#33291F" stroke-width="1"/>
+<text x="828" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">sage</text>
+<rect x="870" y="920" width="64" height="64" rx="8" fill="#9B7FA6" stroke="#33291F" stroke-width="1"/>
+<text x="902" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">plum</text>
+<rect x="944" y="920" width="64" height="64" rx="8" fill="#C08A86" stroke="#33291F" stroke-width="1"/>
+<text x="976" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">rose</text>
+<rect x="1018" y="920" width="64" height="64" rx="8" fill="#C9563F" stroke="#33291F" stroke-width="1"/>
+<text x="1050" y="1000" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="8" font-weight="400" fill="#8A7D6E" text-anchor="middle">danger</text>
+<text x="56" y="1064" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#A9743A" text-anchor="start" letter-spacing="2">TYPOGRAPHY</text>
+<text x="56" y="1096" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">SERIF 30/500</text>
+<text x="280" y="1100" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="30" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">把声音放进房间</text>
+<text x="56" y="1148" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">SERIF 20/500</text>
+<text x="280" y="1152" font-family="Noto Serif CJK SC, Source Han Serif SC, Songti SC, serif" font-size="20" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="1">星河漫游 · 现场版</text>
+<text x="56" y="1200" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">SANS 13/400</text>
+<text x="280" y="1204" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.2">逐只音箱精确还原，画面最准</text>
+<text x="56" y="1252" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">SANS 11/400</text>
+<text x="280" y="1256" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="11" font-weight="400" fill="#F3EDE3" text-anchor="start" letter-spacing="0.2">选择与你房间相符的布局</text>
+<text x="56" y="1330" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="9" font-weight="400" fill="#8A7D6E" text-anchor="start" letter-spacing="0.4">MONO 11 / 数值与时间码</text>
+<text x="280" y="1336" font-family="DejaVu Sans Mono, JetBrains Mono, Consolas, monospace" font-size="13" font-weight="400" fill="#E8C88F" text-anchor="start" letter-spacing="0.6">01:24.320    -18.4 LUFS    7.1.4</text>
+</g>
+</svg>

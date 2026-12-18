@@ -1,0 +1,96 @@
+# Luminous Player · 画板清单 v1.1（MasterGo 页面结构 + 断言）
+meta:
+  canvas_default: {w: 1280, h: 800}
+  grid: 8
+  pages: ["00_Cover", "01_Foundation", "02_Components", "03_Screens", "04_Prototype", "05_Handoff", "99_Archive"]
+
+artboards:
+  - id: A01
+    name: 欢迎 / 空状态
+    page: 03_Screens
+    file: frames/A01_Welcome.svg
+    size: {w: 1280, h: 800}
+    story: 未打开文件时；三入口（拖放 / 选择文件 / 最近播放）
+    asserts:
+      - 存在图层 drop-card
+      - 存在图层 recent
+      - 文案 "把文件拖到这里"
+    source: build_frames.py::a01
+
+  - id: A02
+    name: 播放中 · 主界面
+    page: 03_Screens
+    file: frames/A02_Playing.svg
+    size: {w: 1280, h: 800}
+    story: 播放态；可视化占 616 高；控制条 96；状态条 32
+    asserts:
+      - 顶栏高度 56
+      - 控制条 y=672
+      - 状态条 y=768
+    source: build_frames.py::a02
+
+  - id: A03
+    name: 演示全屏
+    page: 03_Screens
+    file: frames/A03_Presentation.svg
+    size: {w: 2560, h: 1440}
+    story: 展厅/投影；无控件；左下时间码与标题，右上布局标识
+    asserts:
+      - 无播放按钮
+      - 时间码字号 64
+    source: build_frames.py::a03
+
+  - id: A04
+    name: 播放方式（引擎选择）
+    page: 03_Screens
+    file: frames/A04_Engine.svg
+    size: {w: 640, h: 460}
+    story: 三选一卡片：自动 / 沉浸渲染 / 系统渲染；每卡一句人话解释
+    asserts:
+      - 三张卡片高度均 88
+      - 选中态描边 color.accent.primary
+    source: build_frames.py::a04
+
+  - id: A05
+    name: 设备与房间
+    page: 03_Screens
+    file: frames/A05_DeviceRoom.svg
+    size: {w: 860, h: 600}
+    story: 六种布局卡 + 逐只试音 + 延迟校准
+    asserts:
+      - 布局卡 150x120
+      - 试音按钮 12 格
+    source: build_frames.py::a05
+
+  - id: A07
+    name: 工程模式 · 分析
+    page: 03_Screens
+    file: frames/A07_Engineering.svg
+    size: {w: 1280, h: 800}
+    story: 12 通道电平 + 12×12 相关矩阵 + 响度/扩散度 + 检查结果 + 导出
+    asserts:
+      - 矩阵 12 行 12 列
+      - 存在 "导出报告" 按钮
+    source: build_frames.py::a07
+
+  - id: A08
+    name: 工程模式 · 通道映射
+    page: 03_Screens
+    file: frames/A08_ChannelMap.svg
+    size: {w: 900, h: 620}
+    story: 三层映射表（渲染 → 分析 → 设备）+ 异常行高亮 + 重新试音
+    asserts:
+      - 12 行通道
+      - 第 8 行状态为"注意"
+    source: build_frames.py::a08
+
+  - id: A10
+    name: 组件总览
+    page: 02_Components
+    file: frames/A10_Components.svg
+    size: {w: 1280, h: 1420}
+    story: 全部组件与变体 + token 色板 + 字阶样例
+    asserts:
+      - 组件区块 ≥ 8 组
+      - 色板 14 块
+    source: build_frames.py::a10

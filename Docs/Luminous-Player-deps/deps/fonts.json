@@ -1,0 +1,65 @@
+{
+  "schema": "lumen.fonts/1",
+  "note": "字体清单：Agent 读本文件即可自动下载。family 字段是 MasterGo / JUCE 里填写的名称，必须一致。asset_regex 用于匹配 GitHub release 资产名；otf_glob 用于在解压目录里定位要安装的字重文件。",
+  "fonts": [
+    {
+      "id": "source-han-serif-sc",
+      "role": "标题（宋体，奢华感）",
+      "family": "Source Han Serif SC",
+      "aliases": [
+        "Noto Serif CJK SC",
+        "思源宋体",
+        "Source Han Serif"
+      ],
+      "repo": "adobe-fonts/source-han-serif",
+      "asset_regex": "_SourceHanSerifSC\\.zip$",
+      "fallback_url": "https://github.com/adobe-fonts/source-han-serif/releases/latest",
+      "license": "SIL OFL 1.1",
+      "weights_to_use": [
+        "Medium",
+        "SemiBold",
+        "Bold"
+      ],
+      "why": "中文标题用宋体才有高级感；黑体会立刻掉成工具感",
+      "otf_glob": "**/SourceHanSerifSC-*.otf"
+    },
+    {
+      "id": "source-han-sans-sc",
+      "role": "正文 / 标签",
+      "family": "Source Han Sans SC",
+      "aliases": [
+        "Noto Sans CJK SC",
+        "思源黑体",
+        "Source Han Sans"
+      ],
+      "repo": "adobe-fonts/source-han-sans",
+      "asset_regex": "_SourceHanSansSC\\.zip$",
+      "fallback_url": "https://github.com/adobe-fonts/source-han-sans/releases/latest",
+      "license": "SIL OFL 1.1",
+      "weights_to_use": [
+        "Regular",
+        "Medium"
+      ],
+      "why": "界面正文与按钮，Windows/macOS 渲染差异最小",
+      "otf_glob": "**/SourceHanSansSC-*.otf"
+    },
+    {
+      "id": "jetbrains-mono",
+      "role": "等宽（时间码 / dB / 日志）",
+      "family": "JetBrains Mono",
+      "aliases": [
+        "JetBrainsMono"
+      ],
+      "repo": "JetBrains/JetBrainsMono",
+      "asset_regex": "^JetBrainsMono-.*\\.zip$",
+      "fallback_url": "https://github.com/JetBrains/JetBrainsMono/releases/latest",
+      "license": "SIL OFL 1.1",
+      "weights_to_use": [
+        "Regular",
+        "Medium"
+      ],
+      "why": "数字不抖动、字形窄，适合密集读数",
+      "otf_glob": "**/fonts/ttf/*.ttf"
+    }
+  ]
+}
