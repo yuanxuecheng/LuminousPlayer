@@ -19,7 +19,9 @@ add_subdirectory(libs/immersive-core)
 
 # ---- 应用侧核心 / 媒体 / CLI ----
 add_subdirectory(libs/core)
+add_subdirectory(libs/platform/mock)
 add_subdirectory(libs/media/probe)
+add_subdirectory(libs/media/ffmpeg)
 
 if(LP_BUILD_CLI)
   add_subdirectory(apps/lp-cli)

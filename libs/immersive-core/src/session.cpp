@@ -219,7 +219,9 @@ struct Session::Impl {
           if (!planar[d]) continue;
           for (int i = done; i < frames; ++i) planar[d][i] = 0.0f;
         }
-        self->underruns.fetch_add(static_cast<uint64_t>(frames - done), std::memory_order_relaxed);
+        // 已到 EOF 的尾块补零属于正常收尾，不计入欠载
+        if (!self->eof.load(std::memory_order_acquire))
+          self->underruns.fetch_add(static_cast<uint64_t>(frames - done), std::memory_order_relaxed);
         break;
       }
       for (int d = 0; d < channels; ++d) {
@@ -456,6 +458,23 @@ struct Session::Impl {
     return true;
   }
 
+  // 起播预卷：等解码线程把环形缓冲填到 minFloats（最多等 timeoutMs），避免设备一启动就欠载
+  void preroll(size_t minFloats, int timeoutMs) {
+    if (minFloats == 0) return;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (ring.size() < minFloats && !eof.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+
+  size_t prerollFloats() const noexcept {
+    if (renderChannels <= 0 || sampleRate <= 0) return 0;
+    const size_t want = static_cast<size_t>(static_cast<double>(sampleRate) * 0.2) * static_cast<size_t>(renderChannels);
+    const size_t capHalf = ring.capacity() / 2;
+    return std::min(want, capHalf);
+  }
+
   bool startOutput() {
     if (!output) return true;
     if (outputStarted.load()) return true;
@@ -623,12 +642,14 @@ bool Session::play() {
   }
   if (!s.analyzer) s.ensureDecoderOpen();
 
+  if (!s.analysisThread.joinable()) s.startAnalysisThread();
+  if (!s.decodeThread.joinable()) s.startDecodeThread();
+  s.preroll(s.prerollFloats(), 2000);
   if (!s.startOutput()) {
+    s.joinDecodeThread();
     s.emit(EventType::ErrorRaised, 0, "E_PROBE_FAIL", "audio output start failed");
     return false;
   }
-  if (!s.analysisThread.joinable()) s.startAnalysisThread();
-  if (!s.decodeThread.joinable()) s.startDecodeThread();
   s.setState(SessionState::Playing);
   s.emit(EventType::Playing, s.positionUs());
   return true;
@@ -670,9 +691,12 @@ bool Session::seek(int64_t ptsUs) {
   s.setState(SessionState::Paused);
   s.emit(EventType::Seeked, ptsUs);
   if (wasPlaying) {
+    s.startDecodeThread();
+    s.preroll(s.prerollFloats(), 2000);
     if (s.startOutput()) {
-      s.startDecodeThread();
       s.setState(SessionState::Playing);
+    } else {
+      s.joinDecodeThread();
     }
   }
   return true;

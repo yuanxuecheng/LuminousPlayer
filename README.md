@@ -4,7 +4,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 设计输入：`Docs/Luminous-Player-PRD.md`（v1.3）、`Docs/mastergo-design-pack/mastergo/`（v1.2 黑金设计包）。
 
-## 当前状态（M0 + M1 过渡探针）
+## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出）
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
@@ -14,7 +14,10 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | lp-core（JSON 解析 + 日志） | ✅ | `libs/core` |
 | M01 过渡探针 `FfprobeCliProbe`（ffprobe JSON → MediaInfo） | ✅ | `libs/media/probe` |
 | `lp-cli probe` | ✅ | `apps/lp-cli` |
-| lp_unit_tests（JSON / 探针解析 / WAVE 掩码） | ✅ 6/6 | `tests/unit` |
+| M03/M07/M10 过渡实现：`FfmpegCliDecoder`（调用 ffmpeg 进程解码 f32le → planar）+ `lp::WavWriter`（32-bit float WAVE_FORMAT_EXTENSIBLE 多声道）+ Mock 平台后端（`MockAudioOutput` / `NullCapture` / `MockSignalDecoder`） | ✅ | `libs/media/ffmpeg`、`libs/core`、`libs/platform/mock` |
+| `lp-cli decode`（Session + 探针 + 解码 + 通道映射 + Mock 输出/WAV） | ✅ | `apps/lp-cli` |
+| M2 端到端验证脚本（逐声道主频校验） | ✅ 4/4 PASS | `scripts/verify_m2.ps1` |
+| lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射） | ✅ 10/10 | `tests/unit` |
 | JUCE 8.0.4（浅克隆 gitee 镜像） | ✅ | `libs/third_party/JUCE`（不入库） |
 | JUCE 应用外壳（A01 欢迎 + A02 主界面壳，v1.2 黑金） | ✅ M0 骨架 | `apps/LuminousPlayer` |
 
@@ -51,6 +54,21 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
 - 退出码：0 成功；2 探针失败/容器未知；3 无音轨；64 参数错误。
 - 本阶段 JOC 仅做**编码参数/标签级**检测（置信度 ≤ MEDIUM，并给出 `WARN_JOC_UNVERIFIED`）；TrueHD+Atmos 只给 `MAYBE`，绝不给 `YES`（PRD §6.1.2）。码流级（EC3 syncframe / dec3 / MLP major sync）解析在后续 M1 迭代补齐。
 
+### decode（M2：解码 → 通道映射 → Mock 多通道输出 → WAV）
+
+```powershell
+& $cli decode build/testmedia/tones_7_1.wav --target 7.1.4 --out build/testmedia/out.wav        # 文本摘要
+& $cli decode build/testmedia/tones_7_1.wav --target 7.1.4 --json                               # JSON 摘要
+& $cli decode <file> --target 5.1 --device-ch 6 --seconds 1.5                                   # 6 通道 Mock 设备，最多播 1.5 s
+pwsh scripts/verify_m2.ps1                                                                       # 生成分频样片并做逐声道主频校验
+```
+
+- 参数：`--out <wav>`（32-bit float + dwChannelMask，设备布局顺序）、`--target 2.0|5.1|7.1|5.1.4|7.1.4|9.1.6`（默认 7.1.4）、`--device-ch N`（默认 12）、`--seconds N`、`--json`。
+- 管道：`FfprobeCliProbe` → `FfmpegCliDecoder`（`ffmpeg -f f32le -acodec pcm_f32le` 子进程，ffmpeg 原生通道顺序按名字映射为规范通道名 L/R/C/LFE/Ls/Rs/Lb/Rb/Ltf/Rtf/Ltr/Rtr）→ `ic::Session`（三层布局 `buildChannelMap`，仅按通道名对齐，**不做隐式重混**）→ `MockAudioOutput`（默认 12ch 设备布局 7.1.4）→ `WavWriter`/ISA 分析。
+- 起播预卷：`Session::play()` 先启动解码线程并等待环形缓冲预填 200 ms（或 EOF）再启动输出，避免设备一开就欠载；EOF 尾块补零不计入欠载。
+- `ffmpeg` 查找顺序：环境变量 `LP_FFMPEG` → `PATH`。退出码：0 成功；2 探针失败；3 无音轨；4 会话打开/输出启动失败；5 写 WAV 失败；6 解码/运行期错误；64 参数错误。
+- 过渡说明：本机只有 ffmpeg/ffprobe 可执行文件、无开发头文件与导入库，故 M03 用子进程封装 `FfmpegCliDecoder` 实现 `ic::IDecoder` 契约，后续获取 FFmpeg 开发包后替换为进程内 `libavcodec` 解码器，Session/CLI/GUI 无需改动；M10 正式实现为 macOS CoreAudio HAL，Windows 上以 `MockAudioOutput` + WAV 落盘闭环验证（验收标准：bed 多声道各声道按规范名字正确出声）。
+
 ## 目录
 
 ```
@@ -59,11 +77,12 @@ cmake/                     （预留 FindFFmpeg / 工具链）
 libs/immersive-core/       ★ 独立内核（对外头 include/ic，自测 tests/）
 libs/core/                 lp-core：json、log
 libs/media/probe/          FfprobeCliProbe
-libs/platform/mock/        （待 M0+：Mock 音频输出/解码器；当前 Mock 在 ic_selftest 内）
+libs/platform/mock/        Mock 音频输出 / NullCapture / MockSignalDecoder（Windows/Linux 调试后端）
+libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡：ffmpeg 子进程解码）
 libs/viz/                  （待 M5：LuminousModel）
 apps/LuminousPlayer/       JUCE 应用（M0 界面骨架）
 apps/lp-cli/               lp-cli
 tests/unit/                lp_unit_tests
-scripts/                   fetch_juce.ps1 / gen_test_media.ps1
+scripts/                   fetch_juce.ps1 / gen_test_media.ps1 / gen_m2_tones.ps1 / verify_m2.ps1
 Docs/                      PRD、设计包、字体、依赖清单
 ```
