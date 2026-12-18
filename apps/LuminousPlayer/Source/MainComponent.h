@@ -7,6 +7,7 @@ using namespace lp::theme;
 #include "PlayerEngine.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
 
 class LuminousVizView;
@@ -19,13 +20,19 @@ class MainComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget {
 public:
   explicit MainComponent(juce::String openFilePath = {}, bool demo = false,
-                         bool classicViz = false);
+                         bool classicViz = false, bool presentation = false);
   ~MainComponent() override;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
   void mouseDown(const juce::MouseEvent& e) override;
   bool keyPressed(const juce::KeyPress& key) override;
+
+  // A03 演示全屏（供 Main.cpp / 快捷键 / ⛶ 图标调用）
+  void enterPresentation();
+  void exitPresentation();
+  void togglePresentation();
+  bool isPresenting() const noexcept { return presentation_; }
 
   bool isInterestedInFileDrag(const juce::StringArray& files) override;
   void filesDropped(const juce::StringArray& files, int x, int y) override;
@@ -35,10 +42,26 @@ public:
 private:
   enum class View { Welcome, Player };
 
+  // A03 覆盖层（经典视图路径）：透明子组件，浮在 JUCE 自绘背景之上。
+  // 注意：体积渲染（OpenGL 子窗口）路径不能靠它——GL 是原生子 HWND 会盖住兄弟组件，
+  // 那条路径由 paintPresentationOverlayTo 经 LuminousVizView::setOverlayPainter 合成进 GL 帧。
+  class PresentationOverlay final : public juce::Component {
+  public:
+    explicit PresentationOverlay(MainComponent& owner);
+    void paint(juce::Graphics& g) override;
+  private:
+    MainComponent& owner_;
+  };
+
   void timerCallback() override;
   void layoutFor(int w, int h);
   void paintWelcome(juce::Graphics& g);
   void paintPlayer(juce::Graphics& g);
+  void paintPresentationBackground(juce::Graphics& g);
+  void paintPresentationOverlay(juce::Graphics& g);
+  // 与具体画布尺寸解耦的覆盖层绘制（GL 纹理、经典视图 overlay 组件共用）
+  void paintPresentationOverlayTo(juce::Graphics& g, float w, float h);
+  void updatePresentationOverlayMode();
   void paintSphere(juce::Graphics& g, juce::Rectangle<float> area);
   void loadFile(const juce::File& f);
   void loadDemo();
@@ -46,14 +69,36 @@ private:
   void goWelcome();
   void toggleVizMode();
   void syncVizLayout();
+  void seekBy(double deltaSec);
+  void updatePresentationCursor();
 
   PlayerEngine engine_;
   View view_ = View::Welcome;
   // 中区可视化：默认「体积渲染」（复用原 Luminous 的 AudioAnalyzer + VolumeRenderer 成型方案），
   // 可切换回 M2 的「经典金球」（2D 射线视图，见 paintSphere）——两套共用同一个真实引擎数据源
   std::unique_ptr<LuminousVizView> viz_;
+  std::unique_ptr<PresentationOverlay> overlay_;
   bool volumeViz_ = true;
   juce::String vizLayoutKey_;
+  // A03 演示全屏状态（隐藏全部控件，仅可视化 + 巨型时间码 + 标题；3 s 无鼠标移动隐藏光标）
+  bool presentation_ = false;
+  // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧
+  std::atomic<bool> glOverlayActive_{false};
+  // 演示模式文字快照：GL 线程不能裸读消息线程正在改写的 juce::String，统一经锁拷贝
+  struct PresentationModel {
+    double posSec = 0.0;
+    double durSec = 0.0;
+    juce::String trackName;
+    juce::String trackSub;
+    juce::String layoutText;
+    juce::String engineLabel;
+  };
+  mutable juce::CriticalSection presentationModelLock_;
+  PresentationModel presentationModel_;
+  void publishPresentationModel();
+  double lastMouseActivityMs_ = 0.0;
+  bool cursorHidden_ = false;
+  juce::Point<float> lastMouseScreenPos_;
   bool playing_ = false;
   bool dragOver_ = false;
   double phase_ = 0.0;
@@ -77,11 +122,14 @@ private:
   juce::String errorText_{" "};
   juce::String hintText_{""};
   juce::String stateText_{"IDLE"};
+  juce::String layoutText_{"7.1.4"};
+  juce::String engineLabel_{U8("沉浸渲染")};
   bool demo_ = false;
 
   // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）
   juce::Rectangle<int> topBar_, leftBar_, rightBar_, center_, transport_, statusBar_;
   juce::Rectangle<int> logoRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
   juce::Rectangle<int> vizToggleRect_, vizRect_;
+  juce::Rectangle<int> topFullRect_, ctrlFullRect_;
   std::unique_ptr<juce::FileChooser> chooser_;
 };

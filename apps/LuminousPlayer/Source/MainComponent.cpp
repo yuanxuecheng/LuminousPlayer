@@ -50,7 +50,14 @@ void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radi
 
 } // namespace
 
-MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz) {
+MainComponent::PresentationOverlay::PresentationOverlay(MainComponent& owner) : owner_(owner) {
+  setInterceptsMouseClicks(false, false);
+  setOpaque(false);
+}
+
+void MainComponent::PresentationOverlay::paint(juce::Graphics& g) { owner_.paintPresentationOverlay(g); }
+
+MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz, bool presentation) {
   setOpaque(true);
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
@@ -59,12 +66,28 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   viz_ = std::make_unique<LuminousVizView>(engine_);
   addChildComponent(*viz_);
   viz_->setVisible(false);
+  // A03 覆盖层（经典视图路径）：透明子组件浮在自绘球体之上
+  overlay_ = std::make_unique<PresentationOverlay>(*this);
+  addChildComponent(*overlay_);
+  overlay_->setVisible(false);
+  // A03 覆盖层（体积渲染路径）：GL 上下文在 Windows 上是独立原生子窗口，会盖住 JUCE 兄弟组件，
+  // 所以文字必须由 GL 线程在每帧末尾合成（见 LuminousVizView::renderOverlayGl）。
+  viz_->setOverlayPainter([this](juce::Graphics& g, int w, int h) {
+    if (glOverlayActive_.load(std::memory_order_relaxed)) paintPresentationOverlayTo(g, static_cast<float>(w), static_cast<float>(h));
+  });
   startTimerHz(30);
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
     loadDemo();
   } else if (openFilePath.isNotEmpty() && juce::File(openFilePath).existsAsFile()) {
     loadFile(juce::File(openFilePath));
+  }
+  if (presentation && view_ == View::Player) {
+    // 窗口尚未显示/全屏，等消息循环开始后再进入演示模式
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::MessageManager::callAsync([safe] {
+      if (safe) safe->enterPresentation();
+    });
   }
 }
 
@@ -94,6 +117,8 @@ void MainComponent::timerCallback() {
       trackSub_ = juce::String::fromUTF8(s.codecText.c_str());
       sampleRateText_ = juce::String(s.deviceSampleRate > 0 ? s.deviceSampleRate : 0) + " Hz · float32";
     }
+    layoutText_ = viewLayoutName(s.renderLayout);
+    engineLabel_ = (s.engine == "B") ? U8("系统渲染") : U8("沉浸渲染");
     badgeText_ = U8("空间音频 · ") + viewLayoutName(s.renderLayout);
     statusLeft_ = U8("引擎 ") + juce::String(s.engine) + U8(" · 渲染 ") + viewLayoutName(s.renderLayout) + " (" +
                   juce::String(s.renderChannels) + U8("ch) → 设备 ") + viewLayoutName(s.deviceLayout) + " (" +
@@ -137,12 +162,49 @@ void MainComponent::timerCallback() {
   if (playing_) {
     diffusion_ += (juce::jlimit(0.0f, 1.0f, s.diffuseness) - diffusion_) * 0.25f;
   }
+  publishPresentationModel();
+  updatePresentationCursor();
+  if (presentation_ && overlay_) overlay_->repaint();
   repaint();
+}
+
+void MainComponent::publishPresentationModel() {
+  const juce::ScopedLock l(presentationModelLock_);
+  presentationModel_.posSec = posSec_;
+  presentationModel_.durSec = durSec_;
+  presentationModel_.trackName = trackName_;
+  presentationModel_.trackSub = trackSub_;
+  presentationModel_.layoutText = layoutText_;
+  presentationModel_.engineLabel = engineLabel_;
+}
+
+void MainComponent::updatePresentationCursor() {
+  if (!presentation_) return;
+  const auto p = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+  const double now = juce::Time::getMillisecondCounterHiRes();
+  if (p.getDistanceFrom(lastMouseScreenPos_) > 0.5f) {
+    lastMouseScreenPos_ = p;
+    lastMouseActivityMs_ = now;
+  }
+  const bool shouldHide = (now - lastMouseActivityMs_) > 3000.0;
+  if (shouldHide != cursorHidden_) {
+    cursorHidden_ = shouldHide;
+    const juce::MouseCursor c(shouldHide ? juce::MouseCursor::NoCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor(c);
+    if (viz_) viz_->setMouseCursor(c);
+  }
 }
 
 void MainComponent::resized() { layoutFor(getWidth(), getHeight()); }
 
 void MainComponent::layoutFor(int w, int h) {
+  // A03 演示全屏：可视化铺满整窗（覆盖层与 viz 均全屏）
+  if (presentation_) {
+    vizRect_ = {0, 0, w, h};
+    if (viz_) viz_->setBounds(vizRect_);
+    if (overlay_) overlay_->setBounds(getLocalBounds());
+    return;
+  }
   topBar_ = {0, 0, w, kTopBarH};
   statusBar_ = {0, h - kStatusH, w, kStatusH};
   transport_ = {0, h - kStatusH - kTransportH, w, kTransportH};
@@ -167,9 +229,12 @@ void MainComponent::layoutFor(int w, int h) {
   playBtn_ = {leftBar_.getRight() + 28, ty, 52, 52};
   progressRect_ = {playBtn_.getRight() + 110, transport_.getY() + kTransportH / 2 - 3, w - playBtn_.getRight() - 110 - 240, 6};
   backRect_ = {0, 0, 220, kTopBarH};
+  topFullRect_ = {topBar_.getRight() - 60, 0, 36, kTopBarH};
+  ctrlFullRect_ = {progressRect_.getRight() + 136, transport_.getY(), 30, kTransportH};
 }
 
 void MainComponent::mouseDown(const juce::MouseEvent& e) {
+  if (presentation_) return; // 演示模式无控件（ESC / F 退出，Space 播放暂停）
   const auto p = e.getPosition();
   if (view_ == View::Welcome) {
     if (chooseBtn_.contains(p) || dropZone_.contains(p)) openChooser();
@@ -184,10 +249,35 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
     goWelcome();
   } else if (vizToggleRect_.expanded(4).contains(p)) {
     toggleVizMode();
+  } else if (topFullRect_.expanded(4).contains(p) || ctrlFullRect_.expanded(4).contains(p)) {
+    enterPresentation();
   }
 }
 
+void MainComponent::seekBy(double deltaSec) {
+  if (durSec_ <= 0.0) return;
+  const double target = juce::jlimit(0.0, durSec_, posSec_ + deltaSec);
+  posSec_ = target;
+  engine_.seekFraction(static_cast<float>(target / durSec_));
+  repaint();
+}
+
 bool MainComponent::keyPressed(const juce::KeyPress& key) {
+  if (presentation_) {
+    // A03：ESC / F 退出，Space 播放暂停，←/→ ±5 s，V 切换视图（不出现控件）
+    if (key == juce::KeyPress::escapeKey || key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') {
+      exitPresentation();
+      return true;
+    }
+    if (key == juce::KeyPress::spaceKey || key == juce::KeyPress::returnKey) {
+      engine_.togglePlay();
+      return true;
+    }
+    if (key.getKeyCode() == juce::KeyPress::leftKey) { seekBy(-5.0); return true; }
+    if (key.getKeyCode() == juce::KeyPress::rightKey) { seekBy(5.0); return true; }
+    if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
+    return false;
+  }
   if (key == juce::KeyPress::returnKey) {
     if (view_ == View::Welcome) {
       // 无文件时回车进入 Mock 演示（真实 Session/ISA 指标驱动）
@@ -205,9 +295,11 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     goWelcome();
     return true;
   }
-  if (view_ == View::Player && (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V')) {
-    toggleVizMode();
-    return true;
+  if (view_ == View::Player) {
+    if (key.getKeyCode() == juce::KeyPress::leftKey) { seekBy(-5.0); return true; }
+    if (key.getKeyCode() == juce::KeyPress::rightKey) { seekBy(5.0); return true; }
+    if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
+    if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { enterPresentation(); return true; }
   }
   return false;
 }
@@ -227,6 +319,7 @@ void MainComponent::fileDragEnter(const juce::StringArray&, int, int) { dragOver
 void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; repaint(); }
 
 void MainComponent::goWelcome() {
+  if (presentation_) exitPresentation();
   engine_.close();
   view_ = View::Welcome;
   if (viz_) viz_->setVisible(false);
@@ -291,7 +384,116 @@ void MainComponent::toggleVizMode() {
     if (volumeViz_) syncVizLayout();
     viz_->setVisible(volumeViz_ && view_ == View::Player);
   }
+  updatePresentationOverlayMode();
   repaint();
+}
+
+// 根据当前（演示模式 × 可视化类型）选择覆盖层承载方式：
+//   体积渲染 → 纹理合成进 GL 帧（原生 GL 子窗口会遮挡普通组件）
+//   经典金球 → PresentationOverlay 透明子组件（由 JUCE 窗口统一绘制）
+void MainComponent::updatePresentationOverlayMode() {
+  const bool glOverlay = presentation_ && volumeViz_;
+  glOverlayActive_.store(glOverlay, std::memory_order_relaxed);
+  if (overlay_) {
+    overlay_->setVisible(presentation_ && !volumeViz_);
+    if (presentation_ && !volumeViz_) overlay_->toFront(false);
+  }
+  if (viz_) viz_->invalidateOverlay();
+}
+
+// ---------------- A03 演示全屏（PRD §6.9 大屏模式 + §7.5/§7.8） ----------------
+// 画板 A03_Presentation（2560×1440）：仅可视化 + 左上巨型时间码 / 标题 + 右上布局标识，
+// 无任何控件；3 s 无鼠标移动隐藏光标；ESC / F 退出；Space 播放暂停；←/→ ±5 s。
+void MainComponent::enterPresentation() {
+  if (view_ != View::Player || presentation_) return;
+  presentation_ = true;
+  publishPresentationModel();
+  lastMouseActivityMs_ = juce::Time::getMillisecondCounterHiRes();
+  lastMouseScreenPos_ = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+  cursorHidden_ = false;
+  if (viz_) viz_->setVisible(volumeViz_);
+  updatePresentationOverlayMode();
+  layoutFor(getWidth(), getHeight());
+  if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>()) dw->setFullScreen(true);
+  grabKeyboardFocus();
+  repaint();
+}
+
+void MainComponent::exitPresentation() {
+  if (!presentation_) return;
+  presentation_ = false;
+  if (cursorHidden_) {
+    cursorHidden_ = false;
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+    if (viz_) viz_->setMouseCursor(juce::MouseCursor::NormalCursor);
+  }
+  updatePresentationOverlayMode();
+  if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>()) dw->setFullScreen(false);
+  layoutFor(getWidth(), getHeight());
+  if (viz_) viz_->setVisible(volumeViz_ && view_ == View::Player);
+  grabKeyboardFocus();
+  repaint();
+}
+
+void MainComponent::togglePresentation() {
+  if (presentation_) exitPresentation();
+  else enterPresentation();
+}
+
+void MainComponent::paintPresentationBackground(juce::Graphics& g) {
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  g.fillAll(hex(0x050403));
+  juce::ColourGradient grad(hex(0xB4703C, 0.10f), w * 0.5f, h * 0.50f, hex(0x050403, 1.0f), w * 0.5f,
+                            h * 0.50f + juce::jmax(w, h) * 0.62f, true);
+  grad.addColour(0.55, hex(0x1A130D, 0.5f));
+  g.setGradientFill(grad);
+  g.fillRect(getLocalBounds());
+}
+
+void MainComponent::paintPresentationOverlay(juce::Graphics& g) {
+  paintPresentationOverlayTo(g, static_cast<float>(getWidth()), static_cast<float>(getHeight()));
+}
+
+void MainComponent::paintPresentationOverlayTo(juce::Graphics& g, float w, float h) {
+  PresentationModel m;
+  {
+    const juce::ScopedLock l(presentationModelLock_);
+    m = presentationModel_;
+  }
+  const float s = h / 1440.0f; // 以 A03 画板 2560×1440 为基准等比缩放
+  const float padX = 96.0f * s;
+
+  auto textAtBaseline = [&g, w](const juce::String& text, float x, float baselineY, const juce::Font& font,
+                                juce::Colour colour, bool rightAlign) {
+    g.setFont(font);
+    g.setColour(colour);
+    const float asc = font.getAscent();
+    const float hh = asc + font.getDescent() + 8.0f;
+    if (rightAlign)
+      g.drawText(text, juce::Rectangle<float>(0.0f, baselineY - asc, x, hh), juce::Justification::centredRight, false);
+    else
+      g.drawText(text, juce::Rectangle<float>(x, baselineY - asc, w - x, hh), juce::Justification::centredLeft, false);
+  };
+
+  // 左上：巨型时间码 / 总时长 / 标题 / 副题（A03：76 / 18 / 26 / 12 @2560×1440）
+  textAtBaseline(fmtTime(m.posSec), padX, 150.0f * s, serif(76.0f * s, 0.03f), textPrimary, false);
+  textAtBaseline(U8("／ ") + fmtTime(m.durSec), padX, 196.0f * s, mono(18.0f * s, 0.02f), textMuted, false);
+  textAtBaseline(m.trackName, padX, 268.0f * s, serif(26.0f * s, 0.12f), textPrimary, false);
+  {
+    const juce::String sub = m.trackSub.isNotEmpty() ? m.trackSub : m.layoutText;
+    textAtBaseline(sub, padX, 300.0f * s, sans(12.0f * s, 0.18f), textMuted, false);
+  }
+
+  // 右上：布局标识 + 渲染方式
+  textAtBaseline(m.layoutText, w - padX, 150.0f * s, mono(20.0f * s, 0.10f), gold2, true);
+  textAtBaseline(m.engineLabel + U8(" · 已校准"), w - padX, 180.0f * s, sans(11.0f * s, 0.14f), textMuted, true);
+
+  // 装饰细金线：左下长线 + 两角极细线
+  g.setColour(gold3.withAlpha(0.35f));
+  g.drawLine(padX, 1240.0f * s, 560.0f * s, 1240.0f * s, 1.0f);
+  g.setColour(gold3.withAlpha(0.25f));
+  g.drawLine(0.0f, 60.0f * s, 120.0f * s, 60.0f * s, 1.0f);
+  g.drawLine(w, h - 60.0f * s, w - 120.0f * s, h - 60.0f * s, 1.0f);
 }
 
 void MainComponent::openChooser() {
@@ -304,6 +506,11 @@ void MainComponent::openChooser() {
 }
 
 void MainComponent::paint(juce::Graphics& g) {
+  if (presentation_) {
+    paintPresentationBackground(g);
+    if (!volumeViz_) paintSphere(g, getLocalBounds().toFloat());
+    return;
+  }
   layoutFor(getWidth(), getHeight());
   juce::ColourGradient bg(bgBase, 0.0f, 0.0f, bgDeep, 0.0f, static_cast<float>(getHeight()), false);
   g.setGradientFill(bg);
@@ -739,11 +946,13 @@ void MainComponent::paintSphere(juce::Graphics& g, juce::Rectangle<float> area) 
   }
   g.restoreState();
 
-  // 对象掠过提示（居中 11px，位于球下）
-  g.setColour(textMuted);
-  g.setFont(sans(11.0f, 0.08f));
-  const juce::String hint = playing_ ? (demo_ ? U8("Mock 7.1.4 · 实时分析") : U8("播放中 · 实时分析"))
-                                     : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
-                                                              : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
-  g.drawText(hint, juce::Rectangle<float>(area.getX(), cy + r + 36.0f, w, 18.0f), juce::Justification::centred, false);
+  // 对象掠过提示（居中 11px，位于球下；演示模式由 A03 覆盖层负责文字，不画提示）
+  if (!presentation_) {
+    g.setColour(textMuted);
+    g.setFont(sans(11.0f, 0.08f));
+    const juce::String hint = playing_ ? (demo_ ? U8("Mock 7.1.4 · 实时分析") : U8("播放中 · 实时分析"))
+                                       : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
+                                                                : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
+    g.drawText(hint, juce::Rectangle<float>(area.getX(), cy + r + 36.0f, w, 18.0f), juce::Justification::centred, false);
+  }
 }

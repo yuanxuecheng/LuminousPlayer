@@ -23,6 +23,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
 | `lp-audio-selftest` 无界面音频输出自检（真实设备 → Session → ISA） | ✅ PASS | `apps/LuminousPlayer/Source/AudioSelfTest.cpp` |
 | 可视化（原 Luminous 成型方案）：`AudioAnalyzer` + `VolumeRenderer` 体积光线步进（GL 4.1 core，HDR RGBA16F）接入 A02 中区，真实音频经 Session PCM 抽头驱动；顶栏或 `V` 切换经典金球 | ✅ 实机截图 `design/screenshots/a02_luminous_volume_{demo,file}.png` | `libs/luminous-viz`、`apps/LuminousPlayer/Source/LuminousVizView.*` |
+| A03 演示全屏（PRD §6.9 / §7.5 / §7.8 / §7.9）：`F` 或点击顶栏整体区域进入（`--present` 启动即进入），隐藏全部控件仅保留可视化 + 左上巨型时间码/标题 + 右上布局/渲染标识 + 细节金线；3 s 无鼠标移动隐藏光标；ESC/F 退出，Space 播放暂停，←/→ ±5 s，V 切视图。体积渲染路径的文字由 `LuminousVizView` 用 GL 纹理叠加合成进帧（Windows 上 JUCE OpenGLContext 是独立原生子窗口，会遮挡普通 JUCE 兄弟组件） | ✅ 截图 `design/screenshots/a03_presentation_{classic,volume_gl}.png` | `MainComponent.{h,cpp}`、`LuminousVizView.{h,cpp}` |
 
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
@@ -41,8 +42,11 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 # 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 回车进入 Mock 7.1.4 演示）
 #       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
 #       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染；顶栏「视图」或 V 键随时切换）
-#       Esc 返回欢迎页；点击进度条 seek；空格 / ▶ 暂停继续；体积视图：拖动环绕 / 滚轮缩放 / 双击复位
-# 回归截图（GL 帧缓冲直接导出，避免 PrintWindow 截 OpenGL 子窗口为空白）：
+#       `--present` = 启动后直接进入 A03 演示全屏（`--demo --present` 或 `<文件> --present`）
+#       Esc 返回欢迎页（演示模式下 ESC 退出演示）；F 进入演示；点击进度条 seek；空格 / ▶ 暂停继续；
+#       演示模式：←/→ ±5 s，Space 播放/暂停，V 切视图，3 s 无鼠标移动隐藏光标
+#       体积视图：拖动环绕 / 滚轮缩放 / 双击复位
+# 回归截图（GL 帧缓冲直接导出，避免 PrintWindow 截 OpenGL 子窗口为空白；演示模式下快照含文字叠加层）：
 #       $env:LP_VIZ_SNAPSHOT="D:\...\out.png"; $env:LP_VIZ_SNAPSHOT_DELAY="2.0"; 启动 `--demo` 或文件
 # 实机截图：design/screenshots/a01_welcome.png、a02_live_demo.png、a02_live_file.png、
 #           a02_luminous_volume_demo.png、a02_luminous_volume_file.png（旧 M0 骨架图 a02_playing.png 保留）

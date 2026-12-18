@@ -28,6 +28,44 @@ float envFloat(const char* name, float fallback) {
   return text.getFloatValue();
 }
 
+// ---- A03 文字叠加层：GL 330 core 全屏三角形 + 预乘 alpha 文字纹理 ----
+// 顶点着色器用 gl_VertexID 生成覆盖视口的单个三角形，不需要顶点缓冲。
+constexpr const char* kOverlayVert = R"GLSL(#version 330 core
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}
+)GLSL";
+
+// 纹理第 0 行是图像顶部，而 GL 纹理 v=0 在底部 → v 轴翻转采样。
+constexpr const char* kOverlayFrag = R"GLSL(#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uOverlay;
+void main() {
+  fragColor = texture(uOverlay, vec2(vUv.x, 1.0 - vUv.y));
+}
+)GLSL";
+
+unsigned int compileOverlayShader(unsigned int type, const char* source) {
+  using namespace juce::gl;
+  const GLuint shader = glCreateShader(static_cast<GLenum>(type));
+  glShaderSource(shader, 1, &source, nullptr);
+  glCompileShader(shader);
+  GLint ok = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[1024] = {};
+    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+    juce::Logger::writeToLog(juce::String("LuminousViz overlay shader: ") + juce::String::fromUTF8(log));
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
+
 }  // namespace
 
 LuminousVizView::LuminousVizView(PlayerEngine& engine) : engine_(engine) {
@@ -104,6 +142,12 @@ void LuminousVizView::setJetStyle(luminous::render::JetStyle style) {
   baseParams_.jetStyle = style;
 }
 
+void LuminousVizView::setOverlayPainter(OverlayPainter painter) {
+  const juce::ScopedLock l(paramsLock_);
+  overlayPainter_ = std::move(painter);
+  overlayDirty_.store(true, std::memory_order_relaxed);
+}
+
 juce::String LuminousVizView::lastGlError() const {
   const juce::ScopedLock l(errLock_);
   return lastError_;
@@ -173,7 +217,128 @@ void LuminousVizView::newOpenGLContextCreated() {
                            (renderer_.isHdr() ? " | HDR RGBA16F" : " | RGBA8 (no HDR)"));
   startSeconds_ = juce::Time::getMillisecondCounterHiRes() * 0.001;
   snapshotTaken_ = false;
+  initOverlayGl();
   ready_.store(true);
+}
+
+// ---------------- GL 文字叠加层 ----------------
+void LuminousVizView::initOverlayGl() {
+  using namespace juce::gl;
+  releaseOverlayGl();
+  const unsigned int vs = compileOverlayShader(GL_VERTEX_SHADER, kOverlayVert);
+  const unsigned int fs = compileOverlayShader(GL_FRAGMENT_SHADER, kOverlayFrag);
+  if (vs == 0 || fs == 0) {
+    if (vs != 0) glDeleteShader(static_cast<GLuint>(vs));
+    if (fs != 0) glDeleteShader(static_cast<GLuint>(fs));
+    return;
+  }
+  const GLuint program = glCreateProgram();
+  glAttachShader(program, static_cast<GLuint>(vs));
+  glAttachShader(program, static_cast<GLuint>(fs));
+  glLinkProgram(program);
+  glDeleteShader(static_cast<GLuint>(vs));
+  glDeleteShader(static_cast<GLuint>(fs));
+  GLint ok = GL_FALSE;
+  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[1024] = {};
+    glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+    juce::Logger::writeToLog(juce::String("LuminousViz overlay link: ") + juce::String::fromUTF8(log));
+    glDeleteProgram(program);
+    return;
+  }
+  overlayProgram_ = program;
+  GLuint vao = 0, tex = 0;
+  glGenVertexArrays(1, &vao);
+  overlayVao_ = vao;
+  glGenTextures(1, &tex);
+  overlayTex_ = tex;
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  overlayTexW_ = overlayTexH_ = 0;
+  overlayFrameStampMs_ = -1.0;
+}
+
+void LuminousVizView::releaseOverlayGl() {
+  using namespace juce::gl;
+  if (overlayTex_ != 0) { GLuint t = static_cast<GLuint>(overlayTex_); glDeleteTextures(1, &t); overlayTex_ = 0; }
+  if (overlayVao_ != 0) { GLuint v = static_cast<GLuint>(overlayVao_); glDeleteVertexArrays(1, &v); overlayVao_ = 0; }
+  if (overlayProgram_ != 0) { glDeleteProgram(static_cast<GLuint>(overlayProgram_)); overlayProgram_ = 0; }
+  overlayTexW_ = overlayTexH_ = 0;
+  overlayFrameStampMs_ = -1.0;
+}
+
+void LuminousVizView::renderOverlayGl(int pixelWidth, int pixelHeight) {
+  if (overlayProgram_ == 0 || overlayTex_ == 0) return;
+  OverlayPainter painter;
+  {
+    const juce::ScopedLock l(paramsLock_);
+    painter = overlayPainter_;
+  }
+  if (!painter) return;
+  using namespace juce::gl;
+
+  const int logicalW = juce::jmax(1, getWidth());
+  const int logicalH = juce::jmax(1, getHeight());
+
+  // 文字层以 15 Hz 重建（时间码为秒级），其余帧复用纹理
+  const double nowMs = juce::Time::getMillisecondCounterHiRes();
+  const bool dirty = overlayDirty_.exchange(false, std::memory_order_relaxed);
+  const bool needRebuild = dirty || overlayTexW_ != logicalW || overlayTexH_ != logicalH || overlayFrameStampMs_ < 0.0 ||
+                           nowMs - overlayFrameStampMs_ >= 66.0;
+  if (needRebuild) {
+    juce::Image img(juce::Image::ARGB, logicalW, logicalH, true);  // 透明底
+    {
+      juce::Graphics g(img);
+      g.addTransform(juce::AffineTransform::scale(static_cast<float>(pixelWidth) / static_cast<float>(logicalW),
+                                                  static_cast<float>(pixelHeight) / static_cast<float>(logicalH)));
+      painter(g, logicalW, logicalH);
+    }
+    // JUCE Image 是预乘 ARGB；逐像素取分量重排为 RGBA（保持预乘，配合 GL_ONE / ONE_MINUS_SRC_ALPHA）
+    std::vector<juce::uint8> rgba(static_cast<std::size_t>(logicalW) * static_cast<std::size_t>(logicalH) * 4);
+    juce::Image::BitmapData data(img, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < logicalH; ++y) {
+      const auto* src = reinterpret_cast<const juce::PixelARGB*>(data.getLinePointer(y));
+      auto* dst = rgba.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(logicalW) * 4;
+      for (int x = 0; x < logicalW; ++x) {
+        const juce::PixelARGB px = src[x];
+        dst[x * 4 + 0] = px.getRed();
+        dst[x * 4 + 1] = px.getGreen();
+        dst[x * 4 + 2] = px.getBlue();
+        dst[x * 4 + 3] = px.getAlpha();
+      }
+    }
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(overlayTex_));
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, logicalW, logicalH, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    overlayTexW_ = logicalW;
+    overlayTexH_ = logicalH;
+    overlayFrameStampMs_ = nowMs;
+  }
+
+  // 合成到默认帧缓冲（renderer_.render 已恢复默认 FBO）
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, pixelWidth, pixelHeight);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_SCISSOR_TEST);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glUseProgram(static_cast<GLuint>(overlayProgram_));
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(overlayTex_));
+  glUniform1i(glGetUniformLocation(static_cast<GLuint>(overlayProgram_), "uOverlay"), 0);
+  glBindVertexArray(static_cast<GLuint>(overlayVao_));
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glBindVertexArray(0);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glUseProgram(0);
+  glDisable(GL_BLEND);
+  glEnable(GL_DEPTH_TEST);
 }
 
 void LuminousVizView::renderOpenGL() {
@@ -206,7 +371,10 @@ void LuminousVizView::renderOpenGL() {
 
   renderer_.render(pixelWidth, pixelHeight, t, params);
 
-  // 回归截图：LP_VIZ_SNAPSHOT 指向 png 时，启动后 delay 秒从帧缓冲导出
+  // A03 演示模式文字叠加层：合成进 GL 帧（原生 GL 子窗口会盖住普通 JUCE 子组件）
+  renderOverlayGl(pixelWidth, pixelHeight);
+
+  // 回归截图：LP_VIZ_SNAPSHOT 指向 png 时，启动后 delay 秒从帧缓冲导出（含叠加层）
   if (!snapshotTaken_ && snapshotPath_.isNotEmpty() && t >= snapshotDelaySeconds_) {
     snapshotTaken_ = true;
     saveSnapshot(pixelWidth, pixelHeight);
@@ -250,6 +418,7 @@ void LuminousVizView::saveSnapshot(int width, int height) {
 }
 
 void LuminousVizView::openGLContextClosing() {
+  releaseOverlayGl();
   renderer_.release();
   ready_.store(false);
 }

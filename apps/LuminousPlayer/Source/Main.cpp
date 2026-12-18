@@ -18,6 +18,7 @@ public:
 
     bool demo = false;
     bool classic = false;
+    bool present = false;
     juce::String openPath;
     // 使用 JUCE 已按系统规则拆分/去引号的参数数组（路径可含空格/中文）
     const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
@@ -25,9 +26,10 @@ public:
       const auto a = raw.unquoted();
       if (a == "--demo") demo = true;
       else if (a == "--classic") classic = true;
+      else if (a == "--present") present = true;
       else if (a.isNotEmpty() && juce::File(a).existsAsFile()) openPath = a;
     }
-    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), openPath, demo, classic);
+    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), openPath, demo, classic, present);
   }
   void shutdown() override {
     mainWindow_.reset();
@@ -38,10 +40,10 @@ public:
 private:
   class MainWindow final : public juce::DocumentWindow {
   public:
-    MainWindow(const juce::String& name, const juce::String& openPath, bool demo, bool classic)
+    MainWindow(const juce::String& name, const juce::String& openPath, bool demo, bool classic, bool present)
         : DocumentWindow(name, juce::Colour(0xFF0A0806), DocumentWindow::allButtons) {
       setUsingNativeTitleBar(true);
-      setContentOwned(new MainComponent(openPath, demo, classic), true);
+      setContentOwned(new MainComponent(openPath, demo, classic, present), true);
       setResizable(true, false);
       setResizeLimits(1200, 760, 3840, 2160);
       centreWithSize(1440, 900); // A01/A02 画板尺寸

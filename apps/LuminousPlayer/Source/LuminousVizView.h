@@ -9,6 +9,7 @@
 #include "VolumeRenderer.h"
 
 #include <atomic>
+#include <functional>
 #include <string>
 
 // Luminous 体积渲染视图 —— 直接复用原有 Luminous 项目反复调试过的成型方案：
@@ -31,6 +32,15 @@ public:
   void setJetStyle(luminous::render::JetStyle style);
   void resetCamera();
 
+  // 叠加层绘制回调（消息线程设置，GL 线程每帧取快照）。
+  // 用途：Windows 上 JUCE OpenGLContext 是独立原生子窗口，会盖住普通 JUCE 兄弟组件，
+  // 因此 A03 演示模式的时间码/标题必须作为纹理合成进 GL 帧（而不是放在子组件里）。
+  // 回调拿到的是逻辑像素坐标系，尺寸与组件 getWidth()/getHeight() 一致。
+  using OverlayPainter = std::function<void(juce::Graphics&, int width, int height)>;
+  void setOverlayPainter(OverlayPainter painter);
+  // 通知 GL 线程下一帧重建叠加纹理（消息线程可调；例如进入/退出演示模式后）
+  void invalidateOverlay() noexcept { overlayDirty_.store(true, std::memory_order_relaxed); }
+
   bool glReady() const noexcept { return ready_.load(); }
   juce::String lastGlError() const;
 
@@ -52,6 +62,11 @@ private:
   void applyCameraFromEnvironment();
   void applyEnvOverrides();
 
+  // GL 叠加层（仅在 GL 线程调用）
+  void initOverlayGl();
+  void releaseOverlayGl();
+  void renderOverlayGl(int pixelWidth, int pixelHeight);
+
   PlayerEngine& engine_;
   juce::OpenGLContext context_;
   luminous::render::VolumeRenderer renderer_;
@@ -60,6 +75,16 @@ private:
   luminous::render::VolumeParams baseParams_;  // 扬声器 / 曝光 / 喷射方式等静态字段
   luminous::render::VisualGains gains_;        // 默认全 1.0（完全采用分析结果）
   juce::String layoutName_;
+  OverlayPainter overlayPainter_;              // 受 paramsLock_ 保护
+
+  // GL 叠加层资源（GL 线程独占；用 unsigned int 避免头文件依赖 GL）
+  unsigned int overlayProgram_ = 0;
+  unsigned int overlayVao_ = 0;
+  unsigned int overlayTex_ = 0;
+  int overlayTexW_ = 0;
+  int overlayTexH_ = 0;
+  double overlayFrameStampMs_ = -1.0;
+  std::atomic<bool> overlayDirty_{true};
 
   // GL 线程独占：球簇逐帧平滑（渲染时钟驱动）
   luminous::render::BeadSmoother smoother_;
