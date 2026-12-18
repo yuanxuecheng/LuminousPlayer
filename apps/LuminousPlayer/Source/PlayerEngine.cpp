@@ -103,6 +103,7 @@ struct PlayerEngine::Impl {
   std::array<float, kSlots> peak{};
   float lufs = -std::numeric_limits<float>::infinity();
   float diff = 0.0f;
+  ic::MeterFrame slotMeter; // 12 槽位重排后的最近一帧（A07 工程模式）
   bool ended = false;
   std::string err;
   std::string hint;
@@ -135,6 +136,8 @@ struct PlayerEngine::Impl {
     }
     lufs = -std::numeric_limits<float>::infinity();
     diff = 0.0f;
+    slotMeter = ic::MeterFrame{};
+    slotMeter.resizeChannels(kSlots);
     ended = false;
     err.clear();
     hint.clear();
@@ -207,6 +210,32 @@ struct PlayerEngine::Impl {
       if (std::isfinite(mf.lufsM)) lufs = mf.lufsM;
       else if (std::isfinite(mf.lufsI)) lufs = mf.lufsI;
       diff = mf.diffuseness;
+
+      // A07：把渲染通道顺序的 MeterFrame 重排为 12 槽位（含 12×12 相关矩阵上三角）
+      slotMeter = ic::MeterFrame{};
+      slotMeter.resizeChannels(kSlots);
+      slotMeter.ptsUs = mf.ptsUs;
+      slotMeter.hostTime = mf.hostTime;
+      slotMeter.lufsM = mf.lufsM;
+      slotMeter.lufsS = mf.lufsS;
+      slotMeter.lufsI = mf.lufsI;
+      slotMeter.diffuseness = mf.diffuseness;
+      for (int a = 0; a < 3; ++a) slotMeter.energy[a] = mf.energy[a];
+      for (int sl = 0; sl < kSlots; ++sl) {
+        slotMeter.rmsDb[static_cast<size_t>(sl)] = rms[static_cast<size_t>(sl)];
+        slotMeter.peakDb[static_cast<size_t>(sl)] = peak[static_cast<size_t>(sl)];
+      }
+      const int renderCh = static_cast<int>(std::min(renderNames.size(), static_cast<size_t>(mf.channels)));
+      for (int a = 0; a < renderCh; ++a) {
+        const int sa = slotOf(renderNames[static_cast<size_t>(a)]);
+        if (sa < 0) continue;
+        for (int b = a + 1; b < renderCh; ++b) {
+          const int sb = slotOf(renderNames[static_cast<size_t>(b)]);
+          if (sb < 0 || sa == sb) continue;
+          const int idx = ic::MeterFrame::corrIndex(sa, sb, kSlots);
+          if (idx >= 0) slotMeter.corr[static_cast<size_t>(idx)] = mf.correlation(a, b);
+        }
+      }
     });
   }
 
@@ -420,6 +449,12 @@ luminous::SpeakerLayout PlayerEngine::vizLayout() const {
   if (!impl_) return {};
   std::lock_guard<std::mutex> g(impl_->m);
   return impl_->vizLayoutPtr ? *impl_->vizLayoutPtr : luminous::SpeakerLayout{};
+}
+
+ic::MeterFrame PlayerEngine::latestSlotMeter() const {
+  if (!impl_) return {};
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->slotMeter;
 }
 
 bool PlayerEngine::hasSession() const { return impl_ && impl_->session != nullptr; }

@@ -57,7 +57,8 @@ MainComponent::PresentationOverlay::PresentationOverlay(MainComponent& owner) : 
 
 void MainComponent::PresentationOverlay::paint(juce::Graphics& g) { owner_.paintPresentationOverlay(g); }
 
-MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz, bool presentation) {
+MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz, bool presentation,
+                             bool engineering) {
   setOpaque(true);
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
@@ -87,6 +88,13 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
     juce::Component::SafePointer<MainComponent> safe(this);
     juce::MessageManager::callAsync([safe] {
       if (safe) safe->enterPresentation();
+    });
+  }
+  if (engineering && view_ == View::Player) {
+    // --engineering：启动后直接进入 A07 工程模式（自动化截图/验证用）
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::MessageManager::callAsync([safe] {
+      if (safe) safe->toggleEngineering();
     });
   }
 }
@@ -205,6 +213,7 @@ void MainComponent::layoutFor(int w, int h) {
     if (overlay_) overlay_->setBounds(getLocalBounds());
     return;
   }
+  if (engineering_) return; // 工程面板全窗自绘，不依赖 A02 子区域
   topBar_ = {0, 0, w, kTopBarH};
   statusBar_ = {0, h - kStatusH, w, kStatusH};
   transport_ = {0, h - kStatusH - kTransportH, w, kTransportH};
@@ -236,6 +245,7 @@ void MainComponent::layoutFor(int w, int h) {
 void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (presentation_) return; // 演示模式无控件（ESC / F 退出，Space 播放暂停）
   const auto p = e.getPosition();
+  if (engineering_) { handleEngineeringClick(p); return; }
   if (view_ == View::Welcome) {
     if (chooseBtn_.contains(p) || dropZone_.contains(p)) openChooser();
     return;
@@ -263,6 +273,15 @@ void MainComponent::seekBy(double deltaSec) {
 }
 
 bool MainComponent::keyPressed(const juce::KeyPress& key) {
+  // 工程模式切换：PRD §7.9 Cmd+Shift+E（macOS）/ Ctrl+Shift+E（Windows 开发环境）
+  const bool cmdShiftE = (key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown()) &&
+                         key.getModifiers().isShiftDown() &&
+                         (key.getTextCharacter() == 'e' || key.getTextCharacter() == 'E');
+  if (engineering_) {
+    if (cmdShiftE || key == juce::KeyPress::escapeKey) { exitEngineering(); return true; }
+    if (key == juce::KeyPress::spaceKey) { engine_.togglePlay(); return true; }
+    return false;
+  }
   if (presentation_) {
     // A03：ESC / F 退出，Space 播放暂停，←/→ ±5 s，V 切换视图（不出现控件）
     if (key == juce::KeyPress::escapeKey || key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') {
@@ -296,6 +315,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     return true;
   }
   if (view_ == View::Player) {
+    if (cmdShiftE) { toggleEngineering(); return true; }
     if (key.getKeyCode() == juce::KeyPress::leftKey) { seekBy(-5.0); return true; }
     if (key.getKeyCode() == juce::KeyPress::rightKey) { seekBy(5.0); return true; }
     if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
@@ -320,6 +340,7 @@ void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; 
 
 void MainComponent::goWelcome() {
   if (presentation_) exitPresentation();
+  if (engineering_) exitEngineering();
   engine_.close();
   view_ = View::Welcome;
   if (viz_) viz_->setVisible(false);
@@ -506,6 +527,10 @@ void MainComponent::openChooser() {
 }
 
 void MainComponent::paint(juce::Graphics& g) {
+  if (engineering_) {
+    paintEngineering(g);
+    return;
+  }
   if (presentation_) {
     paintPresentationBackground(g);
     if (!volumeViz_) paintSphere(g, getLocalBounds().toFloat());
@@ -871,6 +896,550 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.drawText(statusRight_, juce::Rectangle<float>(w - 440.0f, sr.getY(), 416.0f, sr.getHeight()),
                juce::Justification::centredRight, true);
   }
+}
+
+// ---------------- A07 工程模式 · 分析（PRD §7.5 / §7.9）----------------
+// 设计画板 1440×900（build_frames.py::a07）：左「通道电平」300 宽 / 中「通道相关矩阵」604 / 中下「响度与声场」
+// + 右栏「检查结果 / 内容信息 / 处理状态」+ 底部状态条。所有数值来自真实 ic::MeterFrame（12 槽位重排）。
+namespace {
+juce::String fmtDbValue(float v) {
+  if (!std::isfinite(v) || v <= -100.0f) return U8("−∞");
+  return juce::String(v, 1);
+}
+juce::String fmtLufsValue(float v, const char* unit) {
+  if (!std::isfinite(v) || v <= -100.0f) return U8("—");
+  return juce::String(v, 1) + " " + unit;
+}
+juce::String csvQuoteFrame(const juce::String& s) {
+  juce::String t = s;
+  t = t.replace("\"", "\"\"");
+  return "\"" + t + "\"";
+}
+float slotRms(const ic::MeterFrame& m, int i) {
+  return (i >= 0 && i < static_cast<int>(m.rmsDb.size())) ? m.rmsDb[static_cast<size_t>(i)] : -200.0f;
+}
+float slotPeak(const ic::MeterFrame& m, int i) {
+  return (i >= 0 && i < static_cast<int>(m.peakDb.size())) ? m.peakDb[static_cast<size_t>(i)] : -200.0f;
+}
+} // namespace
+
+void MainComponent::toggleEngineering() {
+  if (engineering_) { exitEngineering(); return; }
+  if (view_ != View::Player) return;
+  if (presentation_) exitPresentation();
+  engineering_ = true;
+  engToast_.clear();
+  // GL 子窗口是原生子 HWND，会盖住自绘的工程面板 → 必须隐藏
+  if (viz_) viz_->setVisible(false);
+  if (overlay_) overlay_->setVisible(false);
+  grabKeyboardFocus();
+  repaint();
+}
+
+void MainComponent::exitEngineering() {
+  if (!engineering_) return;
+  engineering_ = false;
+  engToast_.clear();
+  updatePresentationOverlayMode();
+  if (viz_) viz_->setVisible(view_ == View::Player && volumeViz_ && !presentation_);
+  layoutFor(getWidth(), getHeight());
+  repaint();
+}
+
+void MainComponent::handleEngineeringClick(juce::Point<int> p) {
+  if (engBackRect_.contains(p)) { exitEngineering(); return; }
+  if (engCsvRect_.contains(p)) { exportEngineeringCsv(); return; }
+  if (engReportRect_.contains(p)) { exportEngineeringReport(); return; }
+}
+
+std::vector<MainComponent::EngCheck> MainComponent::computeEngineeringChecks(const ic::MeterFrame& m,
+                                                                              const PlayerSnapshot& s) const {
+  std::vector<EngCheck> rows;
+  if (!s.hasSession) {
+    rows.push_back({false, U8("未加载媒体"), U8("等待打开文件")});
+    return rows;
+  }
+  const int n = 12;
+  // 1) 有信号通道（RMS > -90 dBFS 视为有信号）
+  juce::StringArray dead;
+  for (int i = 0; i < n; ++i) {
+    const float v = slotRms(m, i);
+    if (!std::isfinite(v) || v < -90.0f) dead.add(kChName[i]);
+  }
+  if (dead.isEmpty()) rows.push_back({false, U8("12 通道全部有信号"), U8("全程")});
+  else rows.push_back({true, juce::String(dead.size()) + U8(" 个通道无信号：") + dead.joinIntoString(" / "), U8("实时")});
+
+  // 2) 相关矩阵：反相（r < -0.5）告警，仅统计双方都有信号的通道对
+  float worst = 1.0f;
+  int wa = -1, wb = -1;
+  bool anyPair = false;
+  for (int i = 0; i < n; ++i) {
+    if (slotRms(m, i) < -90.0f) continue;
+    for (int j = i + 1; j < n; ++j) {
+      if (slotRms(m, j) < -90.0f) continue;
+      const float r = m.correlation(i, j);
+      if (!std::isfinite(r)) continue;
+      anyPair = true;
+      if (r < worst) { worst = r; wa = i; wb = j; }
+    }
+  }
+  if (anyPair && wa >= 0 && wb >= 0) {
+    if (worst < -0.5f) {
+      rows.push_back({true, juce::String(kChName[wa]) + U8(" 与 ") + kChName[wb] + U8(" 相关系数偏低  ") +
+                              juce::String(worst, 2),
+                      U8("实时")});
+    } else {
+      if (std::fabs(worst) < 0.006f) worst = 0.0f; // 避免 “-0.00”
+      rows.push_back({false, U8("未发现反相通道（最小 r=") + juce::String(worst, 2) + U8("）"), U8("全程")});
+    }
+  }
+
+  // 3) 峰值余量（采样峰；True Peak 待 ISA 4× 过采样实现后替换）
+  float maxPeak = -200.0f;
+  for (int i = 0; i < n; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+  if (std::isfinite(maxPeak) && maxPeak > -100.0f) {
+    const float margin = -maxPeak;
+    if (margin < 3.0f) {
+      rows.push_back({true, U8("峰值 ") + juce::String(maxPeak, 1) + U8(" dBFS，动态余量 ") +
+                              juce::String(margin, 1) + U8(" dB 偏小"),
+                      U8("实时")});
+    } else {
+      rows.push_back({false, U8("峰值余量 ") + juce::String(margin, 1) + U8(" dB"), U8("全程")});
+    }
+  }
+
+  // 4) 输出欠载
+  if (s.underrunFrames > 0) {
+    rows.push_back({true, U8("输出欠载 ") + juce::String(static_cast<juce::int64>(s.underrunFrames)) + U8(" 帧"), U8("全程")});
+  } else {
+    rows.push_back({false, U8("输出零欠载"), U8("全程")});
+  }
+  return rows;
+}
+
+void MainComponent::paintEngineering(juce::Graphics& g) {
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  const float sx = w / 1440.0f, sy = h / 900.0f;
+  const float fs = juce::jmin(sx, sy);
+  auto X = [sx](float v) { return v * sx; };
+  auto Y = [sy](float v) { return v * sy; };
+  auto R = [=](float x, float y, float ww, float hh) { return juce::Rectangle<float>(X(x), Y(y), ww * sx, hh * sy); };
+
+  const PlayerSnapshot s = engine_.snapshot();
+  const ic::MeterFrame m = engine_.latestSlotMeter();
+  const bool live = s.hasSession;
+
+  // 背景
+  {
+    juce::ColourGradient bg(bgBase, 0.0f, 0.0f, bgDeep, 0.0f, h, false);
+    g.setGradientFill(bg);
+    g.fillRect(getLocalBounds());
+  }
+
+  // ---- 顶栏 64 ----
+  {
+    g.setColour(hex(0x0D0B09));
+    g.fillRect(R(0, 0, 1440, 64));
+    g.setColour(hairline);
+    g.fillRect(R(0, 64, 1440, 1));
+    g.setColour(textGold);
+    g.setFont(serif(fs * 14.0f, 0.14f));
+    g.drawText(U8("工程模式"), R(32, 14, 110, 36), juce::Justification::centredLeft, false);
+    g.setColour(textMuted);
+    g.setFont(mono(fs * 10.0f, 0.06f));
+    juce::String sub = trackName_;
+    if (layoutText_.isNotEmpty() && !sub.containsIgnoreCase(layoutText_)) sub += U8("  ·  ") + layoutText_;
+    sub += U8("  ·  Engine ") + juce::String(s.engine);
+    g.drawText(sub, R(120, 14, 900, 36), juce::Justification::centredLeft, false);
+#if JUCE_MAC
+    const juce::String backHint = U8("Cmd+Shift+E   返回");
+#else
+    const juce::String backHint = U8("Ctrl+Shift+E   返回");
+#endif
+    g.drawText(backHint, R(1200, 14, 208, 36), juce::Justification::centredRight, false);
+    engBackRect_ = R(1180, 0, 240, 64).toNearestInt();
+  }
+
+  // ---- 左：通道电平 card(24,88,300,788) ----
+  fillPanel(g, R(24, 88, 300, 788), fs * 12.0f, 0.55f);
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 13.0f, 0.10f));
+  g.drawText(U8("通道电平"), R(48, 104, 240, 24), juce::Justification::centredLeft, false);
+  for (int i = 0; i < 12; ++i) {
+    const float y = 150.0f + static_cast<float>(i) * 56.0f;
+    g.setColour(textSecondary);
+    g.setFont(mono(fs * 10.0f, 0.02f));
+    g.drawText(kChName[i], R(48, y, 34, 24), juce::Justification::centredLeft, false);
+    const auto track = R(84, y + 4, 150, 10);
+    g.setColour(hex(0x100D0B));
+    g.fillRoundedRectangle(track, track.getHeight() * 0.5f);
+    const float db = live ? rmsDb_[static_cast<size_t>(i)] : -60.0f;
+    const float frac = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
+    if (frac > 0.001f) {
+      g.setColour(channelColour(i).withAlpha(0.92f));
+      g.fillRoundedRectangle(track.withWidth(track.getWidth() * frac), track.getHeight() * 0.5f);
+    }
+    // 参考线：-6 dBFS（映射区间的 90% 处）
+    g.setColour(textPrimary.withAlpha(0.35f));
+    g.fillRect(X(84.0f + 150.0f * 0.9f), Y(y + 1), 1.0f, Y(17) - Y(1));
+    g.setColour(textMuted);
+    g.setFont(mono(fs * 9.0f, 0.02f));
+    g.drawText(live ? fmtDbValue(db) : juce::String(U8("−∞")), R(240, y, 76, 24), juce::Justification::centredRight, false);
+  }
+
+  // ---- 中上：通道相关矩阵 card(348,88,604,470) ----
+  fillPanel(g, R(348, 88, 604, 470), fs * 12.0f, 0.55f);
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 13.0f, 0.10f));
+  g.drawText(U8("通道相关矩阵"), R(372, 104, 300, 24), juce::Justification::centredLeft, false);
+  {
+    const float gx = 410.0f, gy = 150.0f, cell = 24.0f;
+    g.setFont(mono(fs * 7.5f, 0.02f));
+    for (int i = 0; i < 12; ++i) {
+      g.setColour(textMuted);
+      const juce::String nm(kChName[i]);
+      g.drawText(nm, R(gx + static_cast<float>(i) * cell - 4.0f, gy - 16.0f, cell + 8.0f, 12.0f),
+                 juce::Justification::centred, false);
+      g.drawText(nm, R(gx - 38.0f, gy + static_cast<float>(i) * cell, 30.0f, cell - 3.0f),
+                 juce::Justification::centredRight, false);
+    }
+    for (int i = 0; i < 12; ++i) {
+      for (int j = 0; j < 12; ++j) {
+        const auto cellRect = R(gx + static_cast<float>(j) * cell, gy + static_cast<float>(i) * cell, cell - 3.0f, cell - 3.0f);
+        const float rad = juce::jmax(2.0f, 3.0f * fs);
+        if (i == j) {
+          juce::ColourGradient diag(gold1.withAlpha(0.95f), cellRect.getX(), cellRect.getY(), gold3.withAlpha(0.90f),
+                                    cellRect.getX(), cellRect.getBottom(), false);
+          g.setGradientFill(diag);
+          g.fillRoundedRectangle(cellRect, rad);
+        } else {
+          const float r = live ? m.correlation(i, j) : 0.0f;
+          juce::Colour c;
+          if (live && r <= -0.5f) c = danger.withAlpha(0.80f);       // 反相告警
+          else if (live && r >= 0.75f) c = hex(0x9A7442);
+          else if (live && r >= 0.4f) c = hex(0x574327);
+          else if (live && r < 0.0f) c = hex(0x241C15);
+          else c = hex(0x2A2218);
+          g.setColour(c);
+          g.fillRoundedRectangle(cellRect, rad);
+        }
+      }
+    }
+    // 图例
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 9.0f, 0.06f));
+    g.drawText(U8("r < -0.5 反相告警   ·   对角线恒为 1   ·   暖色为同相"), R(372, 498, 556, 20),
+               juce::Justification::centredLeft, false);
+  }
+
+  // ---- 中下：响度与声场 card(348,574,604,302) ----
+  fillPanel(g, R(348, 574, 604, 302), fs * 12.0f, 0.55f);
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 13.0f, 0.10f));
+  g.drawText(U8("响度与声场"), R(372, 590, 260, 24), juce::Justification::centredLeft, false);
+  {
+    float maxPeak = -200.0f;
+    for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+    struct Row { const char* k; juce::String v; };
+    const Row rows[5] = {
+        {"Momentary", live ? fmtLufsValue(m.lufsM, "LUFS") : juce::String(U8("—"))},
+        {"Short-term", live ? fmtLufsValue(m.lufsS, "LUFS") : juce::String(U8("—"))},
+        {"Integrated", live ? fmtLufsValue(m.lufsI, "LUFS") : juce::String(U8("—"))},
+        {"Peak", (live && std::isfinite(maxPeak) && maxPeak > -100.0f) ? juce::String(maxPeak, 1) + " dBFS" : juce::String(U8("—"))},
+        {"LRA", juce::String(U8("—"))},
+    };
+    for (int i = 0; i < 5; ++i) {
+      const float y = 638.0f + static_cast<float>(i) * 38.0f;
+      g.setColour(textMuted);
+      g.setFont(sans(fs * 10.0f, 0.06f));
+      g.drawText(rows[i].k, R(372, y, 150, 24), juce::Justification::centredLeft, false);
+      g.setColour(textPrimary);
+      g.setFont(mono(fs * 12.0f, 0.02f));
+      g.drawText(rows[i].v, R(430, y, 130, 24), juce::Justification::centredRight, false);
+      if (i < 4) {
+        g.setColour(hairline2.withAlpha(0.7f));
+        g.fillRect(R(372, y + 24, 188, 1));
+      }
+    }
+
+    // 右半：扩散度 + 声场重心方向
+    const float diff = live ? m.diffuseness : 0.0f;
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 10.0f, 0.06f));
+    g.drawText(U8("扩散度"), R(700, 636, 160, 20), juce::Justification::centredLeft, false);
+    g.setColour(gold1);
+    g.setFont(mono(fs * 38.0f, 0.02f));
+    g.drawText(live ? juce::String(diff, 2) : juce::String(U8("—")), R(700, 656, 220, 50), juce::Justification::centredLeft, false);
+
+    juce::String dirText = U8("方位 — / 仰角 —");
+    const float ex = m.energy[0], ey = m.energy[1], ez = m.energy[2];
+    if (live) {
+      const float mag = std::sqrt(ex * ex + ey * ey + ez * ez);
+      if (mag > 1e-4f) { // 避免静音/数值噪声时把 1e-6° 当成方向显示
+        const float horiz = std::sqrt(ex * ex + ey * ey);
+        const float az = std::atan2(ex, ey) * 180.0f / kPi; // x=右, y=前 → 0° 正前，正右为正
+        const float el = std::atan2(ez, horiz) * 180.0f / kPi;
+        const int azDeg = static_cast<int>(std::lround(az));
+        const int elDeg = static_cast<int>(std::lround(el));
+        dirText = U8("方位 ") + juce::String(azDeg) + U8("° / 仰角 ") + (elDeg >= 0 ? "+" : "") + juce::String(elDeg) + U8("°");
+      }
+    }
+    g.setColour(textSecondary);
+    g.setFont(mono(fs * 10.0f, 0.02f));
+    g.drawText(dirText, R(700, 716, 240, 20), juce::Justification::centredLeft, false);
+
+    juce::String feel;
+    juce::Colour feelColour = textMuted;
+    if (!live) { feel = U8("等待播放数据"); }
+    else if (diff >= 0.6f) { feel = U8("空间扩散充分，包围感强"); feelColour = sage; }
+    else if (diff >= 0.3f) { feel = U8("立体感良好，前后层次清晰"); feelColour = sage; }
+    else if (diff > 0.05f) { feel = U8("声场偏集中，离散度较低"); feelColour = gold2; }
+    else { feel = U8("近乎单点声源或静音"); feelColour = textMuted; }
+    g.setColour(feelColour);
+    g.setFont(sans(fs * 10.0f, 0.04f));
+    g.drawText(feel, R(700, 742, 240, 20), juce::Justification::centredLeft, false);
+
+    // 按钮：导出报告（金色主按钮）/ CSV（幽灵按钮）——真实导出当前帧数据
+    const auto rep = R(700, 786, 140, 38);
+    {
+      juce::ColourGradient goldGrad(gold1, rep.getX(), rep.getY(), gold3, rep.getX(), rep.getBottom(), false);
+      goldGrad.addColour(0.55, gold2);
+      g.setGradientFill(goldGrad);
+      g.fillRoundedRectangle(rep, 8.0f * fs);
+      g.setColour(hex(0x1A1208));
+      g.setFont(sans(fs * 11.0f, 0.08f));
+      g.drawText(U8("导出报告"), rep, juce::Justification::centred, false);
+    }
+    const auto csv = R(852, 786, 76, 38);
+    {
+      g.setColour(gold2.withAlpha(0.55f));
+      g.drawRoundedRectangle(csv.reduced(0.5f), 8.0f * fs, 1.0f);
+      g.setColour(gold1);
+      g.setFont(sans(fs * 11.0f, 0.08f));
+      g.drawText("CSV", csv, juce::Justification::centred, false);
+    }
+    engReportRect_ = rep.toNearestInt();
+    engCsvRect_ = csv.toNearestInt();
+    if (engToast_.isNotEmpty()) {
+      g.setColour(gold2);
+      g.setFont(mono(fs * 9.0f, 0.02f));
+      g.drawText(engToast_, R(372, 842, 556, 20), juce::Justification::centredRight, true);
+    }
+  }
+
+  // ---- 右栏 card(976,88,440,788)：检查结果 / 内容信息 / 处理状态 ----
+  fillPanel(g, R(976, 88, 440, 788), fs * 12.0f, 0.55f);
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 13.0f, 0.10f));
+  g.drawText(U8("检查结果"), R(1000, 104, 260, 24), juce::Justification::centredLeft, false);
+  {
+    const auto checks = computeEngineeringChecks(m, s);
+    const float rowH = 72.0f, stride = 82.0f;
+    const int maxRows = 5; // 下方 440 处开始「内容信息」，最多显示 5 条
+    for (int i = 0; i < juce::jmin(static_cast<int>(checks.size()), maxRows); ++i) {
+      const float y = 140.0f + static_cast<float>(i) * stride;
+      const auto rr = R(1000, y, 392, rowH);
+      g.setColour(hex(0x141110));
+      g.fillRoundedRectangle(rr, 10.0f * fs);
+      g.setColour(hairline);
+      g.drawRoundedRectangle(rr.reduced(0.5f), 10.0f * fs, 1.0f);
+      g.setColour(checks[static_cast<size_t>(i)].warn ? hex(0xE0A050) : hex(0x7FB07A));
+      g.fillEllipse(X(1024) - 4.0f * fs, Y(y + 36.0f) - 4.0f * fs, 8.0f * fs, 8.0f * fs);
+      g.setColour(textPrimary);
+      g.setFont(sans(fs * 11.0f, 0.03f));
+      g.drawText(checks[static_cast<size_t>(i)].text, R(1042, y + 14, 334, 24), juce::Justification::centredLeft, true);
+      g.setColour(textMuted);
+      g.setFont(mono(fs * 9.0f, 0.02f));
+      g.drawText(checks[static_cast<size_t>(i)].ts, R(1042, y + 40, 334, 18), juce::Justification::centredLeft, false);
+    }
+  }
+  // 内容信息
+  {
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 11.0f, 0.14f));
+    g.drawText(U8("内容信息"), R(1000, 556, 260, 20), juce::Justification::centredLeft, false);
+    struct Pair { juce::String k; juce::String v; };
+    const Pair pairs[5] = {
+        {U8("容器"), containerText_},
+        {U8("音频"), codecText_},
+        {U8("布局"), layoutText_},
+        {U8("时长"), fmtTime(durSec_)},
+        {U8("位置"), fmtTime(posSec_) + U8(" / ") + fmtTime(durSec_)},
+    };
+    for (int i = 0; i < 5; ++i) {
+      const float y = 586.0f + static_cast<float>(i) * 32.0f;
+      g.setColour(textMuted);
+      g.setFont(sans(fs * 10.0f, 0.02f));
+      g.drawText(pairs[i].k, R(1000, y, 80, 20), juce::Justification::centredLeft, false);
+      g.setColour(textSecondary);
+      g.setFont(mono(fs * 10.0f, 0.02f));
+      g.drawText(pairs[i].v, R(1076, y, 320, 20), juce::Justification::centredLeft, true);
+    }
+    g.setColour(hairline.withAlpha(0.55f));
+    g.fillRect(R(1000, 752, 392, 1));
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 11.0f, 0.14f));
+    g.drawText(U8("处理状态"), R(1000, 766, 260, 20), juce::Justification::centredLeft, false);
+    g.setColour(s.underrunFrames == 0 ? sage : gold2);
+    g.setFont(mono(fs * 10.0f, 0.02f));
+    g.drawText(U8("ISA 10 ms 帧  ·  欠载 ") + juce::String(static_cast<juce::int64>(s.underrunFrames)) + U8(" 帧"),
+               R(1000, 794, 392, 18), juce::Justification::centredLeft, false);
+    g.setColour(textMuted);
+    g.drawText(U8("会话 ") + stateText_ + U8("  ·  ") + juce::String(s.renderChannels) + U8("ch 渲染 → ") +
+                   juce::String(s.deviceChannels) + U8("ch 设备  ·  延迟 ") +
+                   juce::String(s.latencyFrames * 1000.0 / (s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000), 1) +
+                   U8(" ms"),
+               R(1000, 816, 392, 18), juce::Justification::centredLeft, false);
+    g.drawText(U8("置信度 · 实时指标来自 Session 分析线程"), R(1000, 838, 392, 16), juce::Justification::centredLeft, false);
+  }
+
+  // ---- 底部状态条 32 ----
+  {
+    g.setColour(hex(0x0D0B09));
+    g.fillRect(R(0, 868, 1440, 32));
+    g.setColour(hairline.withAlpha(0.8f));
+    g.fillRect(R(0, 868, 1440, 1));
+    g.setColour(textMuted);
+    g.setFont(mono(fs * 10.0f, 0.02f));
+    juce::String left = U8("Engine ") + juce::String(s.engine) + U8("  ·  ") + layoutText_ + U8("  ·  ") +
+                        juce::String::fromUTF8(s.deviceName.c_str());
+    g.drawText(left, R(24, 874, 900, 22), juce::Justification::centredLeft, false);
+    g.drawText(U8("指标 100 fps"), R(1100, 874, 316, 22), juce::Justification::centredRight, false);
+  }
+}
+
+juce::File MainComponent::reportDirectory() const {
+  auto dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                 .getChildFile("LuminousPlayer")
+                 .getChildFile("reports");
+  dir.createDirectory();
+  return dir;
+}
+
+void MainComponent::exportEngineeringCsv() {
+  const PlayerSnapshot s = engine_.snapshot();
+  const ic::MeterFrame m = engine_.latestSlotMeter();
+  const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+  const auto file = reportDirectory().getChildFile("luminous_metrics_" + stamp + ".csv");
+  juce::String csv;
+  csv << "section,key,value\r\n";
+  csv << "meta,track," << csvQuoteFrame(trackName_) << "\r\n";
+  csv << "meta,container," << csvQuoteFrame(containerText_) << "\r\n";
+  csv << "meta,codec," << csvQuoteFrame(codecText_) << "\r\n";
+  csv << "meta,layout," << csvQuoteFrame(layoutText_) << "\r\n";
+  csv << "meta,engine," << juce::String(s.engine) << "\r\n";
+  csv << "meta,position_s," << juce::String(posSec_, 3) << "\r\n";
+  csv << "meta,duration_s," << juce::String(durSec_, 3) << "\r\n";
+  auto finiteOrEmpty = [](float v) { return (std::isfinite(v) && v > -200.0f) ? juce::String(v, 2) : juce::String(); };
+  csv << "loudness,lufsM," << finiteOrEmpty(m.lufsM) << "\r\n";
+  csv << "loudness,lufsS," << finiteOrEmpty(m.lufsS) << "\r\n";
+  csv << "loudness,lufsI," << finiteOrEmpty(m.lufsI) << "\r\n";
+  csv << "spatial,diffuseness," << (s.hasSession ? juce::String(m.diffuseness, 3) : juce::String()) << "\r\n";
+  csv << "\r\nchannel,slot,name,rmsDb,peakDb\r\n";
+  for (int i = 0; i < 12; ++i) {
+    csv << "channel," << i << "," << kChName[i] << "," << finiteOrEmpty(slotRms(m, i)) << ","
+        << finiteOrEmpty(slotPeak(m, i)) << "\r\n";
+  }
+  csv << "\r\ncorr,i,j,nameI,nameJ,r\r\n";
+  for (int i = 0; i < 12; ++i) {
+    for (int j = i + 1; j < 12; ++j) {
+      csv << "corr," << i << "," << j << "," << kChName[i] << "," << kChName[j] << ","
+          << (s.hasSession ? juce::String(m.correlation(i, j), 4) : juce::String()) << "\r\n";
+    }
+  }
+  if (!file.replaceWithText(csv)) {
+    engToast_ = U8("CSV 导出失败：无法写入 ") + file.getFullPathName();
+  } else {
+    engToast_ = U8("已导出 CSV：") + file.getFileName();
+  }
+  repaint();
+}
+
+void MainComponent::exportEngineeringReport() {
+  const PlayerSnapshot s = engine_.snapshot();
+  const ic::MeterFrame m = engine_.latestSlotMeter();
+  const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+  const auto file = reportDirectory().getChildFile("luminous_report_" + stamp + ".json");
+
+  auto numOrNull = [](float v) -> juce::var {
+    if (!std::isfinite(v) || v <= -200.0f) return juce::var();
+    return juce::var(static_cast<double>(v));
+  };
+
+  juce::var root(new juce::DynamicObject());
+  auto* o = root.getDynamicObject();
+  o->setProperty("generator", "Luminous Player (Windows dev build)");
+  o->setProperty("exportedAt", juce::Time::getCurrentTime().toISO8601(true));
+  o->setProperty("track", trackName_);
+  o->setProperty("container", containerText_);
+  o->setProperty("codec", codecText_);
+  o->setProperty("layout", layoutText_);
+  o->setProperty("engine", juce::String(s.engine));
+  o->setProperty("hasSession", s.hasSession);
+  o->setProperty("positionSec", posSec_);
+  o->setProperty("durationSec", durSec_);
+  o->setProperty("underrunFrames", static_cast<juce::int64>(s.underrunFrames));
+
+  juce::var loud(new juce::DynamicObject());
+  loud.getDynamicObject()->setProperty("momentaryLufs", numOrNull(m.lufsM));
+  loud.getDynamicObject()->setProperty("shortTermLufs", numOrNull(m.lufsS));
+  loud.getDynamicObject()->setProperty("integratedLufs", numOrNull(m.lufsI));
+  float maxPeak = -200.0f;
+  for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+  loud.getDynamicObject()->setProperty("maxPeakDb", numOrNull(maxPeak));
+  loud.getDynamicObject()->setProperty("truePeakNote", "not implemented in ISA yet (sample peak reported as maxPeakDb)");
+  loud.getDynamicObject()->setProperty("lraNote", "LRA not implemented in ISA yet");
+  o->setProperty("loudness", loud);
+
+  juce::var spatial(new juce::DynamicObject());
+  spatial.getDynamicObject()->setProperty("diffuseness", s.hasSession ? juce::var(static_cast<double>(m.diffuseness)) : juce::var());
+  auto* energyArr = new juce::Array<juce::var>();
+  for (int a = 0; a < 3; ++a) energyArr->add(static_cast<double>(m.energy[a]));
+  spatial.getDynamicObject()->setProperty("energy", juce::var(*energyArr));
+  const float ex = m.energy[0], ey = m.energy[1], ez = m.energy[2];
+  const float horiz = std::sqrt(ex * ex + ey * ey);
+  if (s.hasSession && (horiz > 1e-9f || std::fabs(ez) > 1e-9f)) {
+    spatial.getDynamicObject()->setProperty("azimuthDeg", std::atan2(ex, ey) * 180.0 / static_cast<double>(kPi));
+    spatial.getDynamicObject()->setProperty("elevationDeg",
+                                            std::atan2(ez, horiz) * 180.0 / static_cast<double>(kPi));
+  }
+  o->setProperty("spatial", spatial);
+
+  juce::Array<juce::var> chArr;
+  for (int i = 0; i < 12; ++i) {
+    juce::var ch(new juce::DynamicObject());
+    ch.getDynamicObject()->setProperty("slot", i);
+    ch.getDynamicObject()->setProperty("name", juce::String(kChName[i]));
+    ch.getDynamicObject()->setProperty("rmsDb", numOrNull(slotRms(m, i)));
+    ch.getDynamicObject()->setProperty("peakDb", numOrNull(slotPeak(m, i)));
+    chArr.add(ch);
+  }
+  o->setProperty("channels", juce::var(chArr));
+
+  juce::Array<juce::var> matArr;
+  for (int i = 0; i < 12; ++i) {
+    juce::Array<juce::var> rowArr;
+    for (int j = 0; j < 12; ++j) rowArr.add(s.hasSession ? static_cast<double>(m.correlation(i, j)) : 0.0);
+    matArr.add(juce::var(rowArr));
+  }
+  o->setProperty("correlationMatrix", juce::var(matArr));
+
+  juce::Array<juce::var> checksArr;
+  for (const auto& c : computeEngineeringChecks(m, s)) {
+    juce::var cv(new juce::DynamicObject());
+    cv.getDynamicObject()->setProperty("level", c.warn ? "warn" : "ok");
+    cv.getDynamicObject()->setProperty("text", c.text);
+    cv.getDynamicObject()->setProperty("scope", c.ts);
+    checksArr.add(cv);
+  }
+  o->setProperty("checks", juce::var(checksArr));
+
+  if (!file.replaceWithText(juce::JSON::toString(root, false))) { // false = 多行缩进
+    engToast_ = U8("报告导出失败：无法写入 ") + file.getFullPathName();
+  } else {
+    engToast_ = U8("已导出报告：") + file.getFileName();
+  }
+  repaint();
 }
 
 void MainComponent::paintSphere(juce::Graphics& g, juce::Rectangle<float> area) {

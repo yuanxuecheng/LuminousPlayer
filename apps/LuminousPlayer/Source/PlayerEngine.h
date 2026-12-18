@@ -2,6 +2,8 @@
 #include <luminous/AudioVisualData.h>
 #include <luminous/SpeakerLayout.h>
 
+#include <ic/meter_frame.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -70,6 +72,10 @@ public:
   luminous::AudioVisualData vizLatest() const;
   // 当前渲染布局对应的 Luminous 布局（角度换算：Luminous 方位角逆时针为正）
   luminous::SpeakerLayout vizLayout() const;
+
+  // A07 工程模式用：最近一帧 ISA MeterFrame，已按 12 槽位（L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr）
+  // 重排：rmsDb/peakDb/corr(12×12 上三角) 与 snapshot().rmsDb 槽位一致；未映射槽位保持静音/0。
+  ic::MeterFrame latestSlotMeter() const;
 
 private:
   struct Impl;

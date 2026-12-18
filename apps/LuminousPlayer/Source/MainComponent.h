@@ -9,6 +9,7 @@ using namespace lp::theme;
 #include <array>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 class LuminousVizView;
 
@@ -20,7 +21,7 @@ class MainComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget {
 public:
   explicit MainComponent(juce::String openFilePath = {}, bool demo = false,
-                         bool classicViz = false, bool presentation = false);
+                         bool classicViz = false, bool presentation = false, bool engineering = false);
   ~MainComponent() override;
 
   void paint(juce::Graphics& g) override;
@@ -63,6 +64,20 @@ private:
   void paintPresentationOverlayTo(juce::Graphics& g, float w, float h);
   void updatePresentationOverlayMode();
   void paintSphere(juce::Graphics& g, juce::Rectangle<float> area);
+  // ---- A07 工程模式·分析（PRD §7.5 / §7.9：Cmd/Ctrl+Shift+E 切换）----
+  void toggleEngineering();
+  void exitEngineering();
+  void paintEngineering(juce::Graphics& g);
+  void handleEngineeringClick(juce::Point<int> p);
+  struct EngCheck {
+    bool warn = false;
+    juce::String text;
+    juce::String ts;
+  };
+  std::vector<EngCheck> computeEngineeringChecks(const ic::MeterFrame& m, const PlayerSnapshot& s) const;
+  void exportEngineeringCsv();
+  void exportEngineeringReport();
+  juce::File reportDirectory() const;
   void loadFile(const juce::File& f);
   void loadDemo();
   void openChooser();
@@ -82,6 +97,10 @@ private:
   juce::String vizLayoutKey_;
   // A03 演示全屏状态（隐藏全部控件，仅可视化 + 巨型时间码 + 标题；3 s 无鼠标移动隐藏光标）
   bool presentation_ = false;
+  // A07 工程模式：全窗分析面板（需隐藏 GL 子窗口，否则原生子 HWND 会盖住自绘内容）
+  bool engineering_ = false;
+  juce::String engToast_;
+  juce::Rectangle<int> engBackRect_, engReportRect_, engCsvRect_;
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧
   std::atomic<bool> glOverlayActive_{false};
   // 演示模式文字快照：GL 线程不能裸读消息线程正在改写的 juce::String，统一经锁拷贝
