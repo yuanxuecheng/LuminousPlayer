@@ -9,6 +9,8 @@
 #include "lp/mock_audio_output.h"
 #include "lp/mock_signal_decoder.h"
 
+#include <luminous/AudioAnalyzer.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -25,6 +27,43 @@ int slotOf(const std::string& name) {
   for (int i = 0; i < kSlots; ++i)
     if (name == kSlotNames[i]) return i;
   return -1;
+}
+
+// ic 的声道名 → Luminous / BS.2127 规范名（角落布局、左右 / 前后声道对查找依赖这些名字）
+std::string vizChannelName(const std::string& n) {
+  if (n == "L") return "M+030";
+  if (n == "R") return "M-030";
+  if (n == "C") return "M+000";
+  if (n == "LFE") return "LFE1";
+  if (n == "Ls") return "M+090";
+  if (n == "Rs") return "M-090";
+  if (n == "Lb") return "M+150";
+  if (n == "Rb") return "M-150";
+  if (n == "Lw") return "M+060";
+  if (n == "Rw") return "M-060";
+  if (n == "Ltf") return "U+045";
+  if (n == "Rtf") return "U-045";
+  if (n == "Ltm") return "U+090";
+  if (n == "Rtm") return "U-090";
+  if (n == "Ltr") return "U+135";
+  if (n == "Rtr") return "U-135";
+  return n;
+}
+
+// ic::LayoutTarget → luminous::SpeakerLayout：角度口径相反（ic 正 = 右；Luminous 逆时针为正 = 左）
+luminous::SpeakerLayout makeVizLayout(const ic::LayoutTarget& t) {
+  std::vector<luminous::SpeakerChannel> chs;
+  chs.reserve(t.speakers.size());
+  for (const auto& sp : t.speakers) {
+    luminous::SpeakerChannel ch;
+    ch.name = vizChannelName(sp.name);
+    ch.azimuthDeg = -static_cast<double>(sp.azimuthDeg);
+    ch.elevationDeg = static_cast<double>(sp.elevationDeg);
+    ch.radius = 1.0;
+    ch.isLfe = sp.isLfe;
+    chs.push_back(std::move(ch));
+  }
+  return luminous::SpeakerLayout(t.name.empty() ? std::string("custom") : t.name, std::move(chs));
 }
 
 // 探针结果缓存：open 时用 FfprobeCliProbe 跑一次，Session 内直接返回同一份 MediaInfo
@@ -50,6 +89,14 @@ struct PlayerEngine::Impl {
   lp::NullCapture capture;
   std::unique_ptr<ic::Session> session;
   std::vector<std::string> renderNames;
+
+  // ---- Luminous 可视化分析（libs/luminous-viz）----
+  std::shared_ptr<luminous::AudioAnalyzer> vizAnalyzer;
+  std::shared_ptr<const luminous::SpeakerLayout> vizLayoutPtr;
+  // 以下状态只在分析线程（tap）里读写；prepare 在 tap 首次进入 / 采样率变化时执行
+  bool vizPrepared = false;
+  int vizRate = 0;
+  std::string vizName;
 
   mutable std::mutex m;
   std::array<float, kSlots> rms{};
@@ -94,7 +141,42 @@ struct PlayerEngine::Impl {
     renderNames.clear();
   }
 
+  void resetViz() {
+    std::lock_guard<std::mutex> g(m);
+    vizAnalyzer = std::make_shared<luminous::AudioAnalyzer>();
+    vizLayoutPtr.reset();
+    vizPrepared = false;
+    vizRate = 0;
+    vizName.clear();
+  }
+
+  // Session 分析线程回调：渲染布局 planar PCM → luminous::AudioAnalyzer
+  void onVizTap(const float* const* chans, int ch, int frames, int sr, double ts) {
+    std::shared_ptr<luminous::AudioAnalyzer> an;
+    std::shared_ptr<const luminous::SpeakerLayout> lay;
+    {
+      std::lock_guard<std::mutex> g(m);
+      an = vizAnalyzer;
+      lay = vizLayoutPtr;
+    }
+    if (!an || !lay || ch <= 0 || lay->numChannels() != ch) return;
+    if (!vizPrepared || vizRate != sr || vizName != lay->name()) {
+      luminous::AnalyzerConfig cfg;
+      cfg.sampleRate = static_cast<double>(sr);
+      cfg.layout = *lay;
+      an->prepare(cfg);
+      vizPrepared = an->isPrepared();
+      vizRate = sr;
+      vizName = lay->name();
+      if (!vizPrepared) return;
+    }
+    an->processPlanar(chans, ch, frames, ts);
+  }
+
   void attachCallbacks(ic::Session* s) {
+    s->setPcmTapCallback([this](const float* const* chans, int ch, int frames, int sr, double ts) {
+      onVizTap(chans, ch, frames, sr, ts);
+    });
     s->setEventCallback([this](const ic::Event& e) {
       std::lock_guard<std::mutex> g(m);
       switch (e.type) {
@@ -138,6 +220,7 @@ struct PlayerEngine::Impl {
     renderNames = std::move(names);
     renderLayout = cm.renderLayout.name;
     renderChannels = cm.renderLayout.channelCount();
+    vizLayoutPtr = std::make_shared<luminous::SpeakerLayout>(makeVizLayout(cm.renderLayout));
     deviceLayout = devLayout.name;
     deviceChannels = devLayout.channelCount();
     deviceSampleRate = 0;
@@ -172,6 +255,7 @@ PlayerEngine::~PlayerEngine() { close(); }
 
 bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   close();
+  impl_->resetViz();
   lp::FfprobeCliProbe prober;
   ic::MediaInfo info = prober.probe(utf8Path);
   if (info.container == ic::Container::Unknown && info.tracks.empty()) {
@@ -225,6 +309,7 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
 
 bool PlayerEngine::openDemo(std::string* error) {
   close();
+  impl_->resetViz();
   auto probePtr = std::make_shared<CachedProbe>();
   ic::MediaInfo& info = probePtr->info;
   info.path = "luminous://mock-7.1.4";
@@ -306,9 +391,35 @@ void PlayerEngine::seekFraction(double f) {
 }
 
 void PlayerEngine::close() {
-  if (!impl_ || !impl_->session) return;
-  std::unique_ptr<ic::Session> old = std::move(impl_->session);
-  old.reset(); // 停线程/关输出（不持锁，避免与回调互锁）
+  if (!impl_) return;
+  if (impl_->session) {
+    std::unique_ptr<ic::Session> old = std::move(impl_->session);
+    old.reset(); // 停线程/关输出（先 join 分析线程，再释放可视化分析器；不持锁，避免与回调互锁）
+  }
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->vizAnalyzer.reset();
+  impl_->vizLayoutPtr.reset();
+  impl_->vizPrepared = false;
+  impl_->vizRate = 0;
+  impl_->vizName.clear();
+}
+
+luminous::AudioVisualData PlayerEngine::vizLatest() const {
+  luminous::AudioVisualData out;
+  if (!impl_) return out;
+  std::shared_ptr<luminous::AudioAnalyzer> an;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    an = impl_->vizAnalyzer;
+  }
+  if (an) return an->latest();
+  return out;
+}
+
+luminous::SpeakerLayout PlayerEngine::vizLayout() const {
+  if (!impl_) return {};
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->vizLayoutPtr ? *impl_->vizLayoutPtr : luminous::SpeakerLayout{};
 }
 
 bool PlayerEngine::hasSession() const { return impl_ && impl_->session != nullptr; }

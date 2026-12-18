@@ -9,26 +9,39 @@ public:
   bool moreThanOneInstanceAllowed() override { return true; }
 
   void initialise(const juce::String& commandLine) override {
+    // 日志：%TEMP%/luminous-player.log（GL 初始化、shader 热重载、GL 截图导出等）
+    logger_ = std::make_unique<juce::FileLogger>(
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("luminous-player.log"),
+        "Luminous Player", 1 << 20);
+    juce::Logger::setCurrentLogger(logger_.get());
+    juce::Logger::writeToLog("=== start ===");
+
     bool demo = false;
+    bool classic = false;
     juce::String openPath;
     // 使用 JUCE 已按系统规则拆分/去引号的参数数组（路径可含空格/中文）
     const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
     for (const auto& raw : args) {
       const auto a = raw.unquoted();
       if (a == "--demo") demo = true;
+      else if (a == "--classic") classic = true;
       else if (a.isNotEmpty() && juce::File(a).existsAsFile()) openPath = a;
     }
-    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), openPath, demo);
+    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), openPath, demo, classic);
   }
-  void shutdown() override { mainWindow_ = nullptr; }
+  void shutdown() override {
+    mainWindow_.reset();
+    juce::Logger::setCurrentLogger(nullptr);
+    logger_.reset();
+  }
 
 private:
   class MainWindow final : public juce::DocumentWindow {
   public:
-    MainWindow(const juce::String& name, const juce::String& openPath, bool demo)
+    MainWindow(const juce::String& name, const juce::String& openPath, bool demo, bool classic)
         : DocumentWindow(name, juce::Colour(0xFF0A0806), DocumentWindow::allButtons) {
       setUsingNativeTitleBar(true);
-      setContentOwned(new MainComponent(openPath, demo), true);
+      setContentOwned(new MainComponent(openPath, demo, classic), true);
       setResizable(true, false);
       setResizeLimits(1200, 760, 3840, 2160);
       centreWithSize(1440, 900); // A01/A02 画板尺寸
@@ -41,6 +54,7 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainWindow)
   };
 
+  std::unique_ptr<juce::FileLogger> logger_;
   std::unique_ptr<MainWindow> mainWindow_;
 };
 

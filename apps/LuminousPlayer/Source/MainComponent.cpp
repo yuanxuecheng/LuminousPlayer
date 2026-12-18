@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "LuminousVizView.h"
 #include "Theme.h"
 
 #include <algorithm>
@@ -49,10 +50,15 @@ void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radi
 
 } // namespace
 
-MainComponent::MainComponent(juce::String openFilePath, bool demo) {
+MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz) {
   setOpaque(true);
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
+  volumeViz_ = !classicViz;
+  // 原有 Luminous 体积渲染视图（OpenGL 子组件，覆盖中区；欢迎页隐藏）
+  viz_ = std::make_unique<LuminousVizView>(engine_);
+  addChildComponent(*viz_);
+  viz_->setVisible(false);
   startTimerHz(30);
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
@@ -98,6 +104,9 @@ void MainComponent::timerCallback() {
     errorText_ = juce::String::fromUTF8(s.error.c_str());
     hintText_ = juce::String::fromUTF8(s.hint.c_str());
     stateText_ = juce::String(s.stateText);
+    // 渲染布局变化（打开新文件 / 演示）→ 同步到体积渲染视图的扬声器布局
+    const juce::String key = juce::String::fromUTF8(s.renderLayout.c_str());
+    if (key != vizLayoutKey_) syncVizLayout();
   }
 
   // 12 通道电平：真实 MeterFrame（槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr）；未映射/静音通道落 -60
@@ -144,6 +153,11 @@ void MainComponent::layoutFor(int w, int h) {
   center_ = {kSideW, bodyTop, w - 2 * kSideW, bodyH};
 
   logoRect_ = {24, 20, 180, 32};
+  // 顶栏右侧「视图」切换开关（体积渲染 ⇄ 经典金球）
+  vizToggleRect_ = {topBar_.getRight() - 236, 22, 132, 28};
+  // 中区可视化区域：底部留 40px 给提示文字（GL 子组件不盖住它）
+  vizRect_ = center_.withTrimmedBottom(40);
+  if (viz_) viz_->setBounds(vizRect_);
   // 欢迎页：拖放区 600×190 居中偏下；按钮 140×38
   const int dzW = 600, dzH = 190;
   dropZone_ = {(w - dzW) / 2, static_cast<int>(h * 0.44), dzW, dzH};
@@ -168,6 +182,8 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
     engine_.seekFraction(f);
   } else if (logoRect_.expanded(8).contains(p)) {
     goWelcome();
+  } else if (vizToggleRect_.expanded(4).contains(p)) {
+    toggleVizMode();
   }
 }
 
@@ -187,6 +203,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
   }
   if (key == juce::KeyPress::escapeKey && view_ == View::Player) {
     goWelcome();
+    return true;
+  }
+  if (view_ == View::Player && (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V')) {
+    toggleVizMode();
     return true;
   }
   return false;
@@ -209,6 +229,8 @@ void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; 
 void MainComponent::goWelcome() {
   engine_.close();
   view_ = View::Welcome;
+  if (viz_) viz_->setVisible(false);
+  vizLayoutKey_.clear();
   playing_ = false;
   hasLufs_ = false;
   posSec_ = 0.0;
@@ -231,6 +253,8 @@ void MainComponent::loadFile(const juce::File& f) {
   view_ = View::Player;
   posSec_ = 0.0;
   hasLufs_ = false;
+  syncVizLayout();
+  if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
   repaint();
 }
@@ -246,7 +270,27 @@ void MainComponent::loadDemo() {
   view_ = View::Player;
   posSec_ = 0.0;
   hasLufs_ = false;
+  syncVizLayout();
+  if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
+  repaint();
+}
+
+void MainComponent::syncVizLayout() {
+  if (!viz_) return;
+  const auto layout = engine_.vizLayout();
+  if (!layout.empty()) {
+    viz_->setLayout(layout);
+    vizLayoutKey_ = juce::String(layout.name());
+  }
+}
+
+void MainComponent::toggleVizMode() {
+  volumeViz_ = !volumeViz_;
+  if (viz_) {
+    if (volumeViz_) syncVizLayout();
+    viz_->setVisible(volumeViz_ && view_ == View::Player);
+  }
   repaint();
 }
 
@@ -372,6 +416,18 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(gold3.withAlpha(0.7f));
     g.drawLine(cx - w * 0.3f, cy, cx - tw * 0.5f - w * 0.15f, cy, 1.0f);
     g.drawLine(cx + tw * 0.5f + w * 0.15f, cy, cx + w * 0.3f, cy, 1.0f);
+    // 视图切换开关：体积渲染（原 Luminous 成型渲染器）⇄ 经典金球（M2 2D 射线）
+    {
+      const auto vr = vizToggleRect_.toFloat();
+      g.setColour(volumeViz_ ? gold3.withAlpha(0.22f) : hairline2);
+      g.fillRoundedRectangle(vr, 14.0f);
+      g.setColour(volumeViz_ ? gold3.withAlpha(0.8f) : hairline);
+      g.drawRoundedRectangle(vr.reduced(0.5f), 14.0f, 1.0f);
+      g.setColour(volumeViz_ ? textGold : textSecondary);
+      g.setFont(sans(11.0f, 0.04f));
+      g.drawText(volumeViz_ ? U8("视图 · 体积渲染") : U8("视图 · 经典金球"), vr,
+                 juce::Justification::centred, false);
+    }
     // 右侧图标
     g.setColour(textMuted);
     g.setFont(sans(17.0f));
@@ -439,7 +495,22 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
   }
 
   // ---- 中区：可视化 ----
-  paintSphere(g, center_.toFloat());
+  // 默认：原有 Luminous 体积渲染（OpenGL 子组件覆盖 vizRect_，由独立 GL 线程绘制）；
+  // 切到经典金球时回到 2D 射线视图。
+  if (!volumeViz_) {
+    paintSphere(g, center_.toFloat());
+  } else {
+    const juce::String hint = playing_ ? (demo_ ? U8("Mock 7.1.4 · 实时分析 · 拖动环绕 / 滚轮缩放 / 双击复位")
+                                                : U8("播放中 · 拖动环绕 / 滚轮缩放 / 双击复位"))
+                                       : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
+                                                                : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
+    g.setColour(textMuted);
+    g.setFont(sans(11.0f, 0.06f));
+    g.drawText(hint, juce::Rectangle<float>(static_cast<float>(center_.getX()),
+                                            static_cast<float>(center_.getBottom() - 36),
+                                            static_cast<float>(center_.getWidth()), 20.0f),
+               juce::Justification::centred, false);
+  }
 
   // ---- 右栏 272：LUFS / 12 通道电平 / 扩散度环 ----
   {

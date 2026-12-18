@@ -1,0 +1,816 @@
+#version 330 core
+// ============================================================================
+// Luminous · 声场主 pass（HDR 输出）
+//
+// 与 sandbox/index.html 的 FRAG_VOLUME 是同一套视觉规则，任何改动必须两边同步，
+// 否则沙盒调参与引擎表现会漂移。已知必须保持的不变量：
+//
+//   1. 能量守恒：核半径越大峰值越低，否则弥漫态糊成实心板。
+//   2. 体积雾已整体移除：没有主体雾，也没有独立事件的小雾团；声像处只保留
+//      31 颗子带的窄核。房间 / 扬声器 / 球簇都是解析绘制，不做体积步进。
+//   3. 反相（corr<0）的紫色雾随主体雾一起移除；相关度现在只影响球簇融合。
+//   5. 聚则成体：每颗球 = 一个子带分量，位置 / 个数 / 亮度全部来自信号
+//      （31 子带 × 相邻相关性融合/分裂）。只画窄核，不叠加宽尾；
+//      扩散度仅让核略微变大。
+//   5a. 小球比喷射线更亮、更实：高斯核收紧，HDR 提亮，便于一颗颗分辨。
+//   5b. 虚拟声像：整体声像位置用绿色三维十字标记，与频率球的彩色梯度
+//      彻底区分；球回答「哪些频段、从哪来」，十字回答「整体在哪」。
+//   5c. 分区色系：前置青蓝 / 环绕橙黄 / 顶置紫品红，组内 6 段明度；
+//      喷射线、波形体、31 颗球与扬声器图标共用。球心不再镂空、也没有
+//      亮度封顶：靠收紧的球核 + 少量柔光，重叠时仍能一颗颗分辨。
+//   5d. 主体：映射层每帧比较所有球，给出 uBeadFocus / uBeadSubject。
+//      最响的球核更大、更亮、柔光更宽，并在第二遍绘制中最后叠加，
+//      因此听音位附近冒出来的主体不会被远处的小球盖住；频谱平坦时
+//      不制造主体（subject = 0），整簇球保持原来的相对大小。
+//   7. LFE 低频光池：音箱脚下的一片柔和焦散光斑，尺寸 / 亮度由真实
+//      LFE 电平决定（半径封顶约 0.8 m），冲击只让光池轻轻一涨。不画向外
+//      滚的同心圆，也不让地面网格折射——低频是「空气在推」，不是水波。
+//   6. 房间框线与 3D 扬声器图标始终可见；只有**正在发声**的
+//      扬声器才射出连线。扬声器落在房间墙面上（射线与盒子求交），不浮在半空。
+//      前墙另有逐段投影的「FRONT」字样，贴在墙面上并有透视。
+//
+// 坐标：本 shader 内全部是渲染空间（Y-up、+Z 深入屏幕）。
+// 核心空间（X右/Y前/Z上）→ 渲染空间的转换只在 C++ 的 toGlSpace() 发生。
+// ============================================================================
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform vec2  uRes;
+uniform float uTime;
+
+// 房间半尺寸（渲染空间，米）：x 右 / y 上 / z 前
+uniform vec3  uRoom;
+
+// 主体声源 A
+uniform vec3  uPosA;
+uniform float uEnergyA;
+uniform float uDiffusion;
+uniform float uCorr;
+uniform float uFreq;
+uniform float uWet;
+
+// 独立事件 B（数据保留；当前不绘制事件雾，避免中央出现橙色亮核）
+uniform vec3  uPosB;
+uniform float uEnergyB;
+
+// 相机：绕房间中心的球坐标。yaw = 0 在房间正前方（-Z），pitch 向上为正。
+uniform float uCamYaw;
+uniform float uCamPitch;
+uniform float uCamDist;
+
+uniform int   uSpeakerCount;
+uniform vec3  uSpeakers[16];
+// 逐扬声器电平（0..1）：没出声的扬声器只留暗光点，不发散射线。
+uniform float uSpeakerEnergy[16];
+
+// LFE 电平（0..1）：驱动前墙低音音箱与脚下低频光池。
+uniform float uLfeEnergy;
+
+// 喷射物：0 = 关闭，1 = 粒子束，2 = 波形体。新增样式只追加数值。
+uniform int   uJetStyle;
+// 逐扬声器波形（每只 16 点，按扬声器槽位平铺，-1..1）。
+uniform float uSpeakerWave[16 * 16];
+
+// 信号驱动球簇：每颗球 = 一个子带分量；个数由「活跃频段 × 分裂」决定。
+//   uBeadPos  = (xyz 中心, w 半径)
+//   uBeadData = (能量, 频率 0..1, 呼吸种子 0..1, 分区 0/1/2)
+//   uBeadFocus = 主体显著度 0..1（映射层按当前帧能量比较得出）
+// 分区：0 = 前置（青蓝），1 = 环绕（橙黄），2 = 顶置（紫品红）。
+uniform int  uBeadCount;
+uniform vec4 uBeadPos[64];
+uniform vec4 uBeadData[64];
+uniform float uBeadFocus[64];
+// 全帧主体强度：0 = 频谱平坦 / 静音，1 = 有明确主体。次要球据此轻微压暗。
+uniform float uBeadSubject;
+
+// LFE 瞬态脉冲：只作为光池的平滑增亮包络，不再产生扩散波圈。
+// age = 触发后秒数，amp = 触发强度。
+uniform int   uLfePulseCount;
+uniform float uLfePulseAge[8];
+uniform float uLfePulseAmp[8];
+
+const int MAX_SPEAKERS = 16;
+const int MAX_BEADS = 64;
+const int MAX_LFE_PULSES = 8;
+const int WAVE_POINTS = 16;
+
+// ---------------------------------------------------------------- 分区色系
+// 前置 / 环绕 / 顶置各用一套色系，组内仍保留 6 段由深到浅的离散色阶：
+//   前置 = 青蓝，环绕 = 暖橙黄，顶置 = 紫品红。
+// 色系只决定色相，频率顺序仍由同一色系内「深 → 浅」单调表达。
+// 分区判定：顶置优先看仰角（高度声道的方向明显离地），其余按 +Z 前后分。
+int familyOf(vec3 dir) {
+    vec3 d = normalize(dir + vec3(0.0, 0.0, 1e-6));
+    if (d.y > 0.30) return 2;          // 顶置
+    return d.z > 0.20 ? 0 : 1;         // 前置 / 环绕（±90° 侧环绕归环绕）
+}
+
+// 每个分区取中段色作为喷射线、波形体、扬声器图标的主色。
+vec3 familyColor(int family) {
+    if (family == 0) return vec3(0.10, 0.55, 1.00);  // 青蓝
+    if (family == 2) return vec3(0.72, 0.30, 1.00);  // 紫品红
+    return vec3(1.00, 0.62, 0.12);                   // 暖橙黄
+}
+
+// 频率色带：同一分区内 6 段离散色阶（低 → 高 = 深 → 浅）。
+vec3 colorByFreq(float f, int family) {
+    f = clamp(f, 0.0, 0.9999);
+    int band = int(floor(f * 6.0));
+
+    if (family == 0) {
+        if (band == 0) return vec3(0.02, 0.18, 0.62); // 前置 深蓝
+        if (band == 1) return vec3(0.03, 0.32, 0.84);
+        if (band == 2) return vec3(0.05, 0.50, 0.98);
+        if (band == 3) return vec3(0.12, 0.68, 1.00);
+        if (band == 4) return vec3(0.36, 0.86, 1.00);
+        return vec3(0.76, 0.97, 1.00);                // 前置 冰蓝白
+    }
+    if (family == 2) {
+        if (band == 0) return vec3(0.30, 0.02, 0.52); // 顶置 深紫
+        if (band == 1) return vec3(0.46, 0.05, 0.74);
+        if (band == 2) return vec3(0.62, 0.10, 0.92);
+        if (band == 3) return vec3(0.80, 0.24, 1.00);
+        if (band == 4) return vec3(0.93, 0.50, 1.00);
+        return vec3(1.00, 0.80, 1.00);                // 顶置 粉白
+    }
+    if (band == 0) return vec3(0.78, 0.16, 0.03); // 环绕 深余烬
+    if (band == 1) return vec3(0.92, 0.30, 0.05);
+    if (band == 2) return vec3(1.00, 0.47, 0.08);
+    if (band == 3) return vec3(1.00, 0.65, 0.14);
+    if (band == 4) return vec3(1.00, 0.82, 0.34);
+    return vec3(1.00, 0.96, 0.78);                // 环绕 暖白
+}
+
+// ---------------------------------------------------------------- 主体密度场
+// 房间容器：真实房间是个盒子，雾本来就该填满它，只在离墙 fade 米内平滑变淡。
+// 宽衰减（0.7m）保证不会在画面上留下盒状硬边。
+float softContainer(vec3 p, float fade) {
+    vec3 edge = uRoom - abs(p);
+    return smoothstep(0.0, fade, min(min(edge.x, edge.y), edge.z));
+}
+
+// 主体体积雾 densityA / colorA 已移除：声像处不再铺一层随扩散度膨胀的
+// 橙色雾，只保留每颗子带的窄核（见 beadLayer）。
+
+// ---------------------------------------------------------------- 场景叠加层
+// 房间轮廓与扬声器标记直接投影到屏幕空间画线，不参与体积步进：
+// 体积步进画线的线宽随 dt 变化，拉远镜头时会被打散成虚线；投影画线
+// 在任何距离都是 1px。
+const int EDGE_INDEX[24] = int[24](
+    0, 1, 1, 3, 3, 2, 2, 0,
+    4, 5, 5, 7, 7, 6, 6, 4,
+    0, 4, 1, 5, 2, 6, 3, 7);
+
+float segDistPx(vec2 p, vec2 a, vec2 b) {
+    vec2 ab = b - a;
+    float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - (a + ab * t));
+}
+
+// 扬声器 → 声像的「粒子流」：沿线段铺一串极小的粒子，粒子数（密度）
+// 随该声道电平增加，粒子缓慢向声像方向流动。返回 0..1 的覆盖度。
+// 与沙盒 particleStream() 必须保持同一套规则。
+float particleStream(vec2 px, vec2 a, vec2 b, float level, float time) {
+    vec2 ab = b - a;
+    float segLen = max(length(ab), 1.0);
+    float along = clamp(dot(px - a, ab) / (segLen * segLen), 0.0, 1.0);
+    float d = length(px - (a + ab * along));
+
+    // level 是 dBFS 的线性映射：(dBFS + 60) / 60。
+    // 密度按振幅 10^(dBFS/20) 变化，也就是随电平的**对数**变化：
+    // -40dB 只有几颗点，-20dB 已经能数清，0dB 时粒子间距小于 1px，
+    // 连成一条实线。这样中间电平不会和满电平长得一样。
+    float amplitude = pow(10.0, (clamp(level, 0.0, 1.0) - 1.0) * 3.0);
+    float maxCount = max(2.0, segLen / 0.55);
+    float count = max(2.0, mix(2.0, maxCount, amplitude));
+    float spacing = segLen / count;
+
+    float activity = smoothstep(0.03, 0.95, clamp(level, 0.0, 1.0));
+    // 相位随时间移动，粒子沿扬声器 → 声像方向流动。
+    float phase = along * count - time * mix(0.8, 5.0, amplitude);
+    float cell = fract(phase);
+
+    // 纵向粒子长度随密度增加：低声平时是极小的点，满电平时覆盖整个
+    // 采样单元，与相邻粒子重叠成直线。
+    float lonFrac = clamp(0.9 / spacing, 0.05, 1.45);
+    float lon = 1.0 - smoothstep(0.0, lonFrac, min(cell, 1.0 - cell));
+    float pr = mix(0.45, 0.78, activity);
+    float perp = 1.0 - smoothstep(pr, pr + 0.55, d);
+    return lon * perp;
+}
+
+// 逐扬声器波形：16 点线性插值。u 在 0..1 上循环。
+float sampleSpeakerWave(int speaker, float u) {
+    float x = clamp(u, 0.0, 1.0) * float(WAVE_POINTS - 1);
+    int i0 = int(floor(x));
+    int i1 = min(i0 + 1, WAVE_POINTS - 1);
+    float f = x - float(i0);
+    int base = speaker * WAVE_POINTS;
+    return mix(uSpeakerWave[base + i0], uSpeakerWave[base + i1], f);
+}
+
+// 扬声器 → 声像的「波形体」：同一条连线，由最近约 20ms 的真实 PCM
+// 波形撑开成半透明带。带子的上下轮廓就是波形，边缘更亮、内部更淡，
+// 因此既像一条波形曲线，也像一个有厚度的能量体。
+float waveformJet(vec2 px, vec2 a, vec2 b, int speaker, float level, float time) {
+    vec2 ab = b - a;
+    float segLen = max(length(ab), 1.0);
+    vec2 dir = ab / segLen;
+    vec2 nrm = vec2(-dir.y, dir.x);
+    float along = clamp(dot(px - a, dir) / segLen, 0.0, 1.0);
+    float signedPerp = dot(px - a, nrm);
+
+    float activity = smoothstep(0.03, 0.95, clamp(level, 0.0, 1.0));
+    // 波形从扬声器向声像滚动；满电平快一点。
+    float scroll = time * mix(0.08, 0.45, activity);
+    float wave = sampleSpeakerWave(speaker, fract(along - scroll));
+
+    // 半宽：低电平只有一根 1px 细线，满电平峰值能到 16px 以上。
+    // abs(wave) 再做 0.8 次方，把中等摆幅也拉粗，于是「有/无、大/小」
+    // 在粗细上非常直观；0 摆幅处始终保留一条细线，不会整段消失。
+    float amp = mix(0.8, 16.0, activity);
+    float swing = pow(abs(wave), 0.80);
+    float halfWidth = max(0.35 + 0.9 * activity, amp * swing);
+
+    float d = abs(signedPerp);
+    float body = 1.0 - smoothstep(halfWidth, halfWidth + 1.1, d);
+    float edge = 1.0 - smoothstep(0.0, 1.0, abs(d - halfWidth));
+    // 摆幅大的位置边缘更亮，0 附近只剩细线；对比因此更硬朗。
+    float peak = smoothstep(0.05, 0.95, abs(wave));
+    // 两端淡出，避免出现硬切的矩形帽。
+    float ends = smoothstep(0.0, 0.05, along) * (1.0 - smoothstep(0.86, 1.0, along));
+    return (body * 0.16 + edge * (0.28 + 0.72 * peak)) * ends *
+           mix(0.55, 1.12, activity);
+}
+
+// 世界点 -> 像素坐标；在相机背后返回 false。相机基与 main() 完全一致。
+bool projectPx(vec3 p, vec3 ro, vec3 fwd, vec3 right, vec3 up, out vec2 outPx) {
+    vec3 v = p - ro;
+    float z = dot(v, fwd);
+    if (z <= 0.02) return false;
+    float aspect = uRes.x / uRes.y;
+    vec2 uv = vec2(dot(v, right), dot(v, up)) / (z * 0.55);
+    outPx = (vec2(uv.x / aspect, uv.y) * 0.5 + 0.5) * uRes;
+    return true;
+}
+
+float iconEdge(vec2 px, vec2 a, vec2 b) {
+    return 1.0 - smoothstep(0.35, 1.45, segDistPx(px, a, b));
+}
+
+// 小 3D 扬声器图标：箱体的正面法线指向监听位（房间中心，也是 rE 球心），
+// 再按相机投影 8 个角。这样转动相机时看到的是箱体的侧面 / 背面，而不是
+// 一张永远正对观察者的屏幕贴片。低音单元 / 高音点也贴在正面平面上，
+// 用投影后的两个轴还原成椭圆。
+vec2 speakerIcon(vec2 px, vec3 sp, vec3 ro, vec3 fwd, vec3 camRight, vec3 camUp,
+                 float sPx) {
+    // 正面朝向房间中心（监听位 / 监听半径的球心）。
+    vec3 toListener = -sp;
+    float listenLen = length(toListener);
+    vec3 n = listenLen > 1e-4 ? toListener / listenLen : vec3(0.0, 0.0, 1.0);
+    vec3 axisRight = cross(vec3(0.0, 1.0, 0.0), n);
+    float rl = length(axisRight);
+    axisRight = rl > 1e-4 ? axisRight / rl : vec3(1.0, 0.0, 0.0);
+    vec3 axisUp = normalize(cross(n, axisRight));
+
+    // sPx 是屏幕像素尺寸；换算回世界尺寸后按透视自然缩放。
+    float z = max(dot(sp - ro, fwd), 0.05);
+    float pxPerMeter = 0.5 * uRes.y / (z * 0.55);
+    float s = sPx / max(pxPerMeter, 1e-3);
+
+    float hw = 0.62 * s;
+    float hh = 1.05 * s;
+    float hd = 0.46 * s;
+
+    vec3 backC = sp;                       // 背面贴墙
+    vec3 frontC = sp + n * (2.0 * hd);     // 正面朝房间内
+
+    vec3 f0 = frontC + axisRight * hw + axisUp * hh;
+    vec3 f1 = frontC - axisRight * hw + axisUp * hh;
+    vec3 f2 = frontC - axisRight * hw - axisUp * hh;
+    vec3 f3 = frontC + axisRight * hw - axisUp * hh;
+    vec3 b0 = backC + axisRight * hw + axisUp * hh;
+    vec3 b1 = backC - axisRight * hw + axisUp * hh;
+    vec3 b2 = backC - axisRight * hw - axisUp * hh;
+    vec3 b3 = backC + axisRight * hw - axisUp * hh;
+
+    vec2 f0p, f1p, f2p, f3p, b0p, b1p, b2p, b3p;
+    bool of0 = projectPx(f0, ro, fwd, camRight, camUp, f0p);
+    bool of1 = projectPx(f1, ro, fwd, camRight, camUp, f1p);
+    bool of2 = projectPx(f2, ro, fwd, camRight, camUp, f2p);
+    bool of3 = projectPx(f3, ro, fwd, camRight, camUp, f3p);
+    bool ob0 = projectPx(b0, ro, fwd, camRight, camUp, b0p);
+    bool ob1 = projectPx(b1, ro, fwd, camRight, camUp, b1p);
+    bool ob2 = projectPx(b2, ro, fwd, camRight, camUp, b2p);
+    bool ob3 = projectPx(b3, ro, fwd, camRight, camUp, b3p);
+
+    float body = 0.0;
+    if (of0 && of1) body = max(body, iconEdge(px, f0p, f1p));
+    if (of1 && of2) body = max(body, iconEdge(px, f1p, f2p));
+    if (of2 && of3) body = max(body, iconEdge(px, f2p, f3p));
+    if (of3 && of0) body = max(body, iconEdge(px, f3p, f0p));
+    // 正面四角连到背面，再补齐背面四条边：任意进深方向都像一个箱子。
+    if (of0 && ob0) body = max(body, iconEdge(px, f0p, b0p));
+    if (of1 && ob1) body = max(body, iconEdge(px, f1p, b1p));
+    if (of2 && ob2) body = max(body, iconEdge(px, f2p, b2p));
+    if (of3 && ob3) body = max(body, iconEdge(px, f3p, b3p));
+    if (ob0 && ob1) body = max(body, iconEdge(px, b0p, b1p));
+    if (ob1 && ob2) body = max(body, iconEdge(px, b1p, b2p));
+    if (ob2 && ob3) body = max(body, iconEdge(px, b2p, b3p));
+    if (ob3 && ob0) body = max(body, iconEdge(px, b3p, b0p));
+
+    // 低音单元：正面下半部的椭圆环 + 中心相位锥。
+    vec3 wc3 = frontC + axisUp * (-0.42 * s);
+    vec2 wcp, wrp, wup;
+    float woofer = 0.0;
+    if (projectPx(wc3, ro, fwd, camRight, camUp, wcp) &&
+        projectPx(wc3 + axisRight * (0.34 * s), ro, fwd, camRight, camUp, wrp) &&
+        projectPx(wc3 + axisUp * (0.34 * s), ro, fwd, camRight, camUp, wup)) {
+        vec2 er = wrp - wcp;
+        vec2 eu = wup - wcp;
+        float det = er.x * eu.y - er.y * eu.x;
+        if (abs(det) > 1e-8) {
+            vec2 q = px - wcp;
+            vec2 local = vec2((q.x * eu.y - q.y * eu.x) / det,
+                              (-q.x * er.y + q.y * er.x) / det);
+            float rwPx = 0.5 * (length(er) + length(eu));
+            float rr = length(local) * rwPx;
+            woofer = 1.0 - smoothstep(0.30, 1.25, abs(rr - rwPx));
+            woofer = max(woofer, 1.0 - smoothstep(0.10 * sPx, 0.24 * sPx, rr));
+        }
+    }
+
+    // 高音点：正面上半部的小椭圆。
+    vec3 tc3 = frontC + axisUp * (0.45 * s);
+    vec2 tcp, trp, tup;
+    float tweeter = 0.0;
+    if (projectPx(tc3, ro, fwd, camRight, camUp, tcp) &&
+        projectPx(tc3 + axisRight * (0.16 * s), ro, fwd, camRight, camUp, trp) &&
+        projectPx(tc3 + axisUp * (0.16 * s), ro, fwd, camRight, camUp, tup)) {
+        vec2 er = trp - tcp;
+        vec2 eu = tup - tcp;
+        float det = er.x * eu.y - er.y * eu.x;
+        if (abs(det) > 1e-8) {
+            vec2 q = px - tcp;
+            vec2 local = vec2((q.x * eu.y - q.y * eu.x) / det,
+                              (-q.x * er.y + q.y * er.x) / det);
+            float trPx = max(0.8, 0.16 * sPx);
+            float rr = length(local) * 0.5 * (length(er) + length(eu));
+            tweeter = 1.0 - smoothstep(trPx * 0.6, trPx * 1.5, rr);
+        }
+    }
+
+    return vec2(body, max(woofer, tweeter));
+}
+
+// 前墙低音音箱：固定坐在左侧 1/3 的地面上，正面朝房间内（-Z）。
+// 它没有方位角，不参与任何声像计算；亮度只由 LFE 电平驱动。
+// anchor = 音箱与墙面 / 地面的接触点（世界坐标）。
+vec2 subwooferIcon(vec2 px, vec3 anchor, vec3 ro, vec3 fwd, vec3 camRight, vec3 camUp) {
+    float z = max(dot(anchor - ro, fwd), 0.05);
+    float pxPerMeter = 0.5 * uRes.y / (z * 0.55);
+    float sPx = clamp(0.155 * 0.5 * uRes.y / (z * 0.55), 5.0, 26.0);
+    float s = sPx / max(pxPerMeter, 1e-3);
+
+    vec3 n = vec3(0.0, 0.0, -1.0);  // 正面朝房间内
+    vec3 axisRight = vec3(1.0, 0.0, 0.0);
+    vec3 axisUp = vec3(0.0, 1.0, 0.0);
+
+    float hw = 0.80 * s;
+    float hh = 0.70 * s;
+    float hd = 0.55 * s;
+
+    vec3 center = anchor + vec3(0.0, hh, -hd);
+    vec3 frontC = center + n * hd;
+    vec3 backC = center - n * hd;
+
+    vec3 f0 = frontC + axisRight * hw + axisUp * hh;
+    vec3 f1 = frontC - axisRight * hw + axisUp * hh;
+    vec3 f2 = frontC - axisRight * hw - axisUp * hh;
+    vec3 f3 = frontC + axisRight * hw - axisUp * hh;
+    vec3 b0 = backC + axisRight * hw + axisUp * hh;
+    vec3 b1 = backC - axisRight * hw + axisUp * hh;
+    vec3 b2 = backC - axisRight * hw - axisUp * hh;
+    vec3 b3 = backC + axisRight * hw - axisUp * hh;
+
+    vec2 f0p, f1p, f2p, f3p, b0p, b1p, b2p, b3p;
+    bool of0 = projectPx(f0, ro, fwd, camRight, camUp, f0p);
+    bool of1 = projectPx(f1, ro, fwd, camRight, camUp, f1p);
+    bool of2 = projectPx(f2, ro, fwd, camRight, camUp, f2p);
+    bool of3 = projectPx(f3, ro, fwd, camRight, camUp, f3p);
+    bool ob0 = projectPx(b0, ro, fwd, camRight, camUp, b0p);
+    bool ob1 = projectPx(b1, ro, fwd, camRight, camUp, b1p);
+    bool ob2 = projectPx(b2, ro, fwd, camRight, camUp, b2p);
+    bool ob3 = projectPx(b3, ro, fwd, camRight, camUp, b3p);
+
+    float body = 0.0;
+    if (of0 && of1) body = max(body, iconEdge(px, f0p, f1p));
+    if (of1 && of2) body = max(body, iconEdge(px, f1p, f2p));
+    if (of2 && of3) body = max(body, iconEdge(px, f2p, f3p));
+    if (of3 && of0) body = max(body, iconEdge(px, f3p, f0p));
+    if (of0 && ob0) body = max(body, iconEdge(px, f0p, b0p));
+    if (of1 && ob1) body = max(body, iconEdge(px, f1p, b1p));
+    if (of2 && ob2) body = max(body, iconEdge(px, f2p, b2p));
+    if (of3 && ob3) body = max(body, iconEdge(px, f3p, b3p));
+    if (ob0 && ob1) body = max(body, iconEdge(px, b0p, b1p));
+    if (ob1 && ob2) body = max(body, iconEdge(px, b1p, b2p));
+    if (ob2 && ob3) body = max(body, iconEdge(px, b2p, b3p));
+    if (ob3 && ob0) body = max(body, iconEdge(px, b3p, b0p));
+
+    // 正面一个大低音单元：椭圆环 + 中心相位锥。
+    vec3 wc3 = frontC + axisUp * (-0.02 * s);
+    vec2 wcp, wrp, wup;
+    float woofer = 0.0;
+    if (projectPx(wc3, ro, fwd, camRight, camUp, wcp) &&
+        projectPx(wc3 + axisRight * (0.40 * s), ro, fwd, camRight, camUp, wrp) &&
+        projectPx(wc3 + axisUp * (0.40 * s), ro, fwd, camRight, camUp, wup)) {
+        vec2 er = wrp - wcp;
+        vec2 eu = wup - wcp;
+        float det = er.x * eu.y - er.y * eu.x;
+        if (abs(det) > 1e-8) {
+            vec2 q = px - wcp;
+            vec2 local = vec2((q.x * eu.y - q.y * eu.x) / det,
+                              (-q.x * er.y + q.y * er.x) / det);
+            float rwPx = 0.5 * (length(er) + length(eu));
+            float rr = length(local) * rwPx;
+            woofer = 1.0 - smoothstep(0.26, 1.20, abs(rr - rwPx));
+            woofer = max(woofer, 1.0 - smoothstep(0.08 * sPx, 0.20 * sPx, rr));
+        }
+    }
+
+    return vec2(body, woofer);
+}
+
+// 前墙「FRONT」字样：每条线段存字母局部坐标 (x0,y0,x1,y1)，
+// 映射到 z = +uRoom.z 的墙面后逐段投影，透视与贴墙感都是天然产生的。
+const vec4 FRONT_SEG[21] = vec4[21](
+    vec4(0.00, 0.00, 0.00, 1.00), vec4(0.00, 1.00, 0.62, 1.00),
+    vec4(0.00, 0.52, 0.50, 0.52),
+    vec4(0.00, 0.00, 0.00, 1.00), vec4(0.00, 1.00, 0.54, 1.00),
+    vec4(0.54, 1.00, 0.54, 0.54), vec4(0.00, 0.54, 0.54, 0.54),
+    vec4(0.28, 0.54, 0.62, 0.00),
+    vec4(0.18, 0.00, 0.48, 0.00), vec4(0.48, 0.00, 0.66, 0.20),
+    vec4(0.66, 0.20, 0.66, 0.80), vec4(0.66, 0.80, 0.48, 1.00),
+    vec4(0.48, 1.00, 0.18, 1.00), vec4(0.18, 1.00, 0.00, 0.80),
+    vec4(0.00, 0.80, 0.00, 0.20), vec4(0.00, 0.20, 0.18, 0.00),
+    vec4(0.00, 0.00, 0.00, 1.00), vec4(0.00, 1.00, 0.62, 0.00),
+    vec4(0.62, 0.00, 0.62, 1.00),
+    vec4(0.00, 1.00, 0.72, 1.00), vec4(0.36, 1.00, 0.36, 0.00));
+const int FRONT_LETTER[21] = int[21](
+    0, 0, 0,
+    1, 1, 1, 1, 1,
+    2, 2, 2, 2, 2, 2, 2, 2,
+    3, 3, 3,
+    4, 4);
+
+float frontLabel(vec2 px, vec3 ro, vec3 fwd, vec3 right, vec3 up) {
+    // 只有从墙面内侧（听音室内一侧）看过去才显示，避免绕到墙背后看到反字。
+    if (ro.z > uRoom.z - 0.05) return 0.0;
+    const float LH = 0.50;    // 字高（米）
+    const float LW = 0.44;    // 字宽（米）
+    const float STEP = 0.55;  // 字距（米）
+    const float BASE_Y = 0.55;
+    float WALL_Z = uRoom.z - 0.02;
+    float acc = 0.0;
+
+    for (int i = 0; i < 21; ++i) {
+        vec4 seg = FRONT_SEG[i];
+        float ox = (float(FRONT_LETTER[i]) - 2.0) * STEP;
+        vec3 a = vec3(ox + seg.x * LW, BASE_Y + seg.y * LH, WALL_Z);
+        vec3 b = vec3(ox + seg.z * LW, BASE_Y + seg.w * LH, WALL_Z);
+        vec2 p0, p1;
+        if (!projectPx(a, ro, fwd, right, up, p0)) continue;
+        if (!projectPx(b, ro, fwd, right, up, p1)) continue;
+        acc += 1.0 - smoothstep(0.7, 2.0, segDistPx(px, p0, p1));
+    }
+    return clamp(acc, 0.0, 1.0);
+}
+
+// T 是 marched 之后的剩余透过率，用来让雾正确遮挡背后的轮廓线。
+// 房间框线与扬声器图标始终可见；扬声器 → 能量体的连线按 uSpeakerEnergy
+// 逐只开关（没出声的不连线），并可用 uJetStyle = 0 整体关闭（十字仍保留）。
+vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
+    vec3 acc = vec3(0.0);
+
+    vec3 c[8];
+    c[0] = vec3(-uRoom.x, -uRoom.y, -uRoom.z);
+    c[1] = vec3( uRoom.x, -uRoom.y, -uRoom.z);
+    c[2] = vec3(-uRoom.x, -uRoom.y,  uRoom.z);
+    c[3] = vec3( uRoom.x, -uRoom.y,  uRoom.z);
+    c[4] = vec3(-uRoom.x,  uRoom.y, -uRoom.z);
+    c[5] = vec3( uRoom.x,  uRoom.y, -uRoom.z);
+    c[6] = vec3(-uRoom.x,  uRoom.y,  uRoom.z);
+    c[7] = vec3( uRoom.x,  uRoom.y,  uRoom.z);
+
+    const float edgeGain = 0.55;
+    for (int i = 0; i < 12; i++) {
+        vec2 p0, p1;
+        if (!projectPx(c[EDGE_INDEX[i * 2]], ro, fwd, right, up, p0)) continue;
+        if (!projectPx(c[EDGE_INDEX[i * 2 + 1]], ro, fwd, right, up, p1)) continue;
+        float m = 1.0 - smoothstep(0.8, 1.8, segDistPx(px, p0, p1));
+        acc += vec3(0.10, 0.26, 0.40) * edgeGain * m;
+    }
+
+    vec2 src;
+    bool hasSrc = projectPx(uPosA, ro, fwd, right, up, src);
+
+    for (int s = 0; s < MAX_SPEAKERS; s++) {
+        if (s >= uSpeakerCount) break;
+
+        vec2 sp;
+        if (!projectPx(uSpeakers[s], ro, fwd, right, up, sp)) continue;
+
+        float z = dot(uSpeakers[s] - ro, fwd);
+        float level = clamp(uSpeakerEnergy[s], 0.0, 1.0);
+        float activity = smoothstep(0.03, 0.95, level);
+
+        // 小 3D 扬声器图标：尺寸按透视缩放，发声音量只让它略大。
+        float sPx = clamp(0.055 * 0.5 * uRes.y / (z * 0.55), 2.2, 13.0);
+        sPx *= mix(0.90, 1.15, activity);
+
+        int fam = familyOf(uSpeakers[s]);
+        vec3 famCol = familyColor(fam);
+        // 箱体正面朝向房间中心（监听位 / rE 球心），而不是面向相机。
+        vec2 icon = speakerIcon(px, uSpeakers[s], ro, fwd, right, up, sPx);
+        float lit = mix(0.30, 1.0, activity);
+        acc += famCol * lit * (icon.x * 0.80 + icon.y * 0.85);
+
+        if (uJetStyle != 0 && hasSrc && level > 0.01) {
+            // 喷射物由用户选择：关闭 / 粒子束 / 波形体。后两者共用同一条
+            // 扬声器 → 声像连线，颜色跟随该扬声器所属分区。
+            float jet = (uJetStyle == 2)
+                            ? waveformJet(px, sp, src, s, level, uTime)
+                            : particleStream(px, sp, src, level, uTime);
+            float gain = mix(0.55, 1.35, activity);
+            acc += famCol * gain * jet;
+        }
+    }
+
+    // 前墙 FRONT：低亮度贴在墙上，不喧宾夺主。
+    float label = frontLabel(px, ro, fwd, right, up);
+    acc += vec3(0.16, 0.34, 0.50) * 0.85 * label;
+
+    // 低音音箱：固定在左侧 1/3，亮度随 LFE 电平变化。
+    vec3 subAnchor = vec3(-uRoom.x / 3.0, -uRoom.y, uRoom.z);
+    vec2 subIcon = subwooferIcon(px, subAnchor, ro, fwd, right, up);
+    float lfe = smoothstep(0.02, 0.85, clamp(uLfeEnergy, 0.0, 1.0));
+    vec3 subCol = mix(vec3(0.22, 0.28, 0.38), vec3(0.58, 0.76, 0.98), lfe);
+    acc += subCol * (subIcon.x * 0.80 + subIcon.y * 0.90);
+
+    return acc * T;
+}
+
+// ---------------------------------------------------------------- 虚拟声像十字
+// 整体声场的虚拟声像位置：三条互相垂直的短杆组成一个绿色立体十字。
+// 它和频率球是两套语义——十字只标「整体声像在哪」，颜色 / 大小不随频段变化；
+// 频率球负责「哪些频段、从哪个方向来」。用屏幕空间线段绘制，透视投影会
+// 自然给出三根杆的长度差和近粗远细，不需要真的做体积求交。
+vec4 imageCross(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px) {
+    // 静音时没有虚拟声像，不保留旧位置。
+    if (uEnergyA < 0.02) return vec4(0.0);
+
+    vec2 center;
+    if (!projectPx(uPosA, ro, fwd, right, up, center)) return vec4(0.0);
+
+    const float halfArm = 0.080;  // 半臂长（米）
+    const float rWorld = 0.0085;  // 杆半径（米）
+    const float gain = 1.0;
+
+    vec3 axes[3];
+    axes[0] = vec3(1.0, 0.0, 0.0);
+    axes[1] = vec3(0.0, 1.0, 0.0);
+    axes[2] = vec3(0.0, 0.0, 1.0);
+
+    // 预乘 alpha：十字要「盖住」底下的暖色球，而不是把绿色加在橙色上
+    // 变成黄白。这样无论球簇多亮，十字都保持饱和的绿。
+    vec3 acc = vec3(0.0);
+    float aAcc = 0.0;
+
+    for (int i = 0; i < 3; i++) {
+        vec3 p0 = uPosA - axes[i] * halfArm;
+        vec3 p1 = uPosA + axes[i] * halfArm;
+        vec2 s0, s1;
+        if (!projectPx(p0, ro, fwd, right, up, s0)) continue;
+        if (!projectPx(p1, ro, fwd, right, up, s1)) continue;
+
+        float z0 = max(dot(p0 - ro, fwd), 0.05);
+        float z1 = max(dot(p1 - ro, fwd), 0.05);
+        float w0 = clamp(rWorld * 0.5 * uRes.y / (z0 * 0.55), 1.0, 9.0);
+        float w1 = clamp(rWorld * 0.5 * uRes.y / (z1 * 0.55), 1.0, 9.0);
+
+        float d = segDistPx(px, s0, s1);
+        float along = clamp(dot(px - s0, s1 - s0) / max(dot(s1 - s0, s1 - s0), 1e-4), 0.0, 1.0);
+        float w = mix(w0, w1, along);
+        float m = 1.0 - smoothstep(w * 0.55, w * 1.55, d);
+
+        // 朝向相机的一端更亮，背离的一端稍暗，强化「这是一个立体标记」。
+        float nearEnd = z0 <= z1 ? 0.0 : 1.0;
+        float shade = mix(mix(1.0, 0.55, nearEnd), mix(0.55, 1.0, nearEnd), along);
+
+        float a = m * 0.92 * gain * shade;
+        acc += vec3(0.12, 0.92, 0.30) * a * (1.0 - aAcc);
+        aAcc += a * (1.0 - aAcc);
+    }
+
+    // 中心核：一小点更亮的绿白，让三条杆有共同的视觉重心。
+    float zc = max(dot(uPosA - ro, fwd), 0.05);
+    float rc = clamp(rWorld * 1.15 * 0.5 * uRes.y / (zc * 0.55), 1.2, 8.0);
+    float mc = 1.0 - smoothstep(rc * 0.30, rc * 1.45, length(px - center));
+    float ac = mc * 0.95;
+    acc += vec3(0.45, 1.00, 0.62) * ac * (1.0 - aAcc);
+    aAcc += ac * (1.0 - aAcc);
+
+    return vec4(acc, aAcc);
+}
+
+// ---------------------------------------------------------------- 信号驱动球簇
+// “聚则成体”：每颗球 = 一个子带分量，而不是程序化撒在固定球面上的装饰。
+// 个数因此与信号直接相关：
+//   * 活跃频段越多 → 球越多（正弦 ≈ 2~4 颗，宽带噪声 ≈ 30+ 颗）；
+//   * 某频段的能量集中在少数扬声器 → 融合成 1 颗幻像球；
+//   * 能量铺开且相邻声道不相关 → 分裂成多颗，最多每频段 2 颗；
+//   * 相邻声道相关（高 NCC）时，两颗球并成一颗放在两者之间（融合）。
+// 每颗球按「视线到球心的垂直距离」解析积分，每像素 O(K)。
+//
+// 主体：映射层每帧比较所有球，给出 uBeadFocus（0..1）与 uBeadSubject。
+// 高 focus 的球核更大、更亮、柔光更宽，并在第二遍绘制中最后叠加——
+// 听音位附近那颗真正冒出来的主体球不会再被远处的频段颗粒盖住。
+vec4 beadSample(int i, vec3 ro, vec3 rd, float t, float diffusion) {
+    vec4 bp = uBeadPos[i];
+    vec4 bd = uBeadData[i];
+    float e = bd.x;
+    if (e <= 0.002) return vec4(0.0);
+
+    float focus = clamp(uBeadFocus[i], 0.0, 1.0);
+
+    vec3 oc = bp.xyz - ro;
+    float tc = dot(oc, rd);
+    if (tc <= 0.0) return vec4(0.0);
+
+    float perp2 = max(0.0, dot(oc, oc) - tc * tc);
+    // 主体球连高斯核本身都放大一点，而不只是提亮。
+    float sigma = max(0.009, bp.w * 1.15) *
+                  mix(1.0, 1.32, clamp(diffusion, 0.0, 1.0)) *
+                  (1.0 + 0.62 * focus);
+    float g = exp(-perp2 / (2.0 * sigma * sigma));
+    if (g < 0.002) return vec4(0.0);
+
+    // 呼吸只做极轻、极慢的整体起伏：真实的球不应该每秒自己闪几次。
+    float pulse = 0.94 + 0.06 * sin(t * (0.22 + 0.26 * bd.z) + bd.z * 6.2831853);
+    float e3 = pow(max(e, 0.0), 1.25) * pulse * (1.0 + 2.6 * focus);
+    float wall = softContainer(bp.xyz, 0.35);
+
+    // 清晰的球核 + 一小圈柔光：高斯取 2 次方把核心收紧，
+    // 保留少量光晕维持球体的体积感；主体球的柔光明显更宽。
+    float core = pow(g, 2.0);
+    float halo = g * mix(0.16, 0.58, focus);
+    float tauCore = (core + halo) * 0.020 * 700.0 * e3;
+    // 低能量区平滑淡出：映射层把门限压到 0.025 后，衰减尾巴仍留在表里，
+    // 由这里在 0.025–0.06 之间把 alpha 收到 0。没有这道渐变，球会在门限
+    // 处硬切，听感上像是「啪」地消失。
+    float vis = smoothstep(0.020, 0.060, e);
+    float aCore = (1.0 - exp(-tauCore)) * wall * vis;
+
+    int fam = int(bd.w + 0.5);
+    vec3 col = colorByFreq(clamp(bd.y, 0.0, 1.0), fam);
+    // HDR 提亮：ACES 后主体球比射线更醒目、色相不漂白；次要球在有明确
+    // 主体时轻微退后，保证「主次」一眼可读。
+    col *= mix(1.55, 2.05, focus);
+    col *= 1.0 - 0.30 * uBeadSubject * (1.0 - focus);
+    return vec4(col * aCore, aCore);
+}
+
+vec3 beadLayer(vec3 ro, vec3 rd, float T, float diffusion, float t) {
+    vec3 coreAcc = vec3(0.0);
+    float coreA = 0.0;
+
+    // 先画次要球，再画主体球：主体永远在最上层，不会被后来的频段颗粒盖住。
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < MAX_BEADS; i++) {
+            if (i >= uBeadCount) break;
+            float focus = clamp(uBeadFocus[i], 0.0, 1.0);
+            bool subjectPass = focus >= 0.35;
+            if ((pass == 1) != subjectPass) continue;
+
+            vec4 s = beadSample(i, ro, rd, t, diffusion);
+            // 主体遍只让已累积的球遮挡 55%，即使前面已经有整簇球，
+            // 最响的那颗仍然能透出来。
+            float occlusion = 1.0 - coreA * (subjectPass ? 0.55 : 1.0);
+            coreAcc += s.rgb * max(0.0, occlusion);
+            coreA += s.a * (1.0 - coreA);
+        }
+    }
+
+    return coreAcc * T;
+}
+
+// ---------------------------------------------------------------- 低频光池
+// LFE 没有方向。之前的同心圆水波与地面网格折射都太像「水面特效」，
+// 且扩散半径远大于真实低频能量该占的空间。现在改成音箱脚下的一片光池：
+//   * 柔和径向衰减定义范围，半径由电平缓慢增长并封顶（约 0.8 m）；
+//   * 慢速焦散用三组不规则波矢的干涉，完全平滑，没有环状波前；
+//   * 低音冲击只让整片光池轻轻一涨，不再向外滚圈。
+// 亮度低于球核、范围也小于一只音箱的辐射区，避免抢走主体。
+vec2 lfePoolCenter() {
+    return vec2(-uRoom.x / 3.0, uRoom.z - 0.55);
+}
+
+vec3 lfePool(vec3 ro, vec3 rd) {
+    float level = clamp(uLfeEnergy, 0.0, 1.0);
+    if (level <= 0.01) return vec3(0.0);
+    if (rd.y > -0.001) return vec3(0.0);
+
+    float t = -(ro.y + uRoom.y) / rd.y;
+    if (t <= 0.0) return vec3(0.0);
+    vec3 p = ro + rd * t;
+    if (abs(p.x) > uRoom.x || abs(p.z) > uRoom.z) return vec3(0.0);
+
+    vec2 d = p.xz - lfePoolCenter();
+    float r = length(d);
+
+    // 光池半径随电平缓慢增长，但严格封顶：再响也只覆盖音箱脚下约 0.8 m，
+    // 不铺满房间。真实低频是近场空气推动，不是整块地面发光。
+    float radius = 0.30 + 0.28 * sqrt(level);
+    float rr = r / radius;
+    float pool = exp(-rr * rr * 2.0) * (1.0 - smoothstep(0.95, 1.35, rr));
+
+    // 慢速焦散：三组不规则波矢的干涉，纹理尺度大、变化慢，没有同心环。
+    vec2 q = d * 1.5;
+    float c = sin(dot(q, vec2(5.3, 4.1)) + uTime * 0.55)
+            + sin(dot(q, vec2(-4.7, 5.9)) - uTime * 0.41)
+            + sin(dot(q, vec2(3.1, -6.3)) + uTime * 0.33);
+    float caustic = pow(clamp(0.55 + 0.26 * c, 0.0, 1.0), 2.6);
+
+    // 冲击只让光池轻轻一涨：用脉冲年龄做平滑包络，没有空间波圈。
+    float swell = 0.0;
+    for (int i = 0; i < MAX_LFE_PULSES; ++i) {
+        if (i >= uLfePulseCount) break;
+        float age = max(uLfePulseAge[i], 0.0);
+        float amp = clamp(uLfePulseAmp[i], 0.0, 1.0);
+        swell += amp * exp(-age * 2.4) * smoothstep(0.0, 0.05, age);
+    }
+    swell = clamp(swell, 0.0, 1.0);
+
+    float intensity = pow(level, 1.40) * (0.50 + 0.50 * caustic) *
+                      (0.78 + 0.30 * swell);
+
+    vec3 col = vec3(0.035, 0.12, 0.24) * intensity;
+    col += vec3(0.09, 0.28, 0.48) * intensity * caustic;
+    return col * pool * 0.72;
+}
+
+vec3 floorGrid(vec3 ro, vec3 rd) {
+    if (rd.y > -0.001) return vec3(0.0);
+    float t = -(ro.y + uRoom.y) / rd.y;
+    if (t <= 0.0) return vec3(0.0);
+    vec3 p = ro + rd * t;
+    if (abs(p.x) > uRoom.x || abs(p.z) > uRoom.z) return vec3(0.0);
+
+    vec2 q = p.xz;
+    vec2 g = abs(fract(q) - 0.5);
+    float line = smoothstep(0.02, 0.05, min(g.x, g.y));
+    float fade = 1.0 - smoothstep(1.0, 2.6, length(p.xz));
+    return vec3(0.10, 0.30, 0.50) * line * 0.26 * fade;
+}
+
+void main() {
+    vec2 uv = (vUv - 0.5) * 2.0;
+    uv.x *= uRes.x / uRes.y;
+
+    // 相机：绕房间中心（0,0,0）的球坐标。默认值与原固定机位一致：
+    // yaw = 0, pitch = asin(0.2 / 5.5036), dist = 5.5036。
+    vec3 camDir = vec3(sin(uCamYaw) * cos(uCamPitch),
+                       sin(uCamPitch),
+                       -cos(uCamYaw) * cos(uCamPitch));
+    vec3 ro = camDir * uCamDist;
+    vec3 fwd = normalize(-ro);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+    vec3 up = cross(fwd, right);
+    vec3 rd = normalize(fwd + right * uv.x * 0.55 + up * uv.y * 0.55);
+
+    vec3 col = vec3(0.0);
+    float T = 1.0;
+
+    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + vec3(0.006, 0.008, 0.016);
+
+    // 体积步进已整体移除：它此前只剩独立事件的一团橙色雾，在中央会被
+    // 误读成「声像亮核」。房间、扬声器、球簇都是解析绘制，不再需要雾遮挡。
+
+    // 房间框线与扬声器始终可见（用户需要随时看到房间和发声位置），
+    // 正在发声的扬声器还会画出 → 能量体的连线。
+    col += sceneOverlay(ro, fwd, right, up, vUv * uRes, T);
+
+    // 信号驱动的球簇
+    col += beadLayer(ro, rd, T, uDiffusion, uTime);
+
+    col += bg * T;
+
+    // 虚拟声像十字画在最上层：它是一个定位标记，必须始终可读，
+    // 不能因为雾或球簇的遮挡而消失。用 alpha 合成而不是加法，
+    // 绿色才会盖住底下的暖色，而不是混成黄白。
+    vec4 cross = imageCross(ro, fwd, right, up, vUv * uRes);
+    col = col * (1.0 - cross.a) + cross.rgb;
+
+    fragColor = vec4(col, 1.0);
+}

@@ -1,0 +1,88 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_opengl/juce_opengl.h>
+
+#include "PlayerEngine.h"
+
+#include "FeatureMapper.h"
+#include "VolumeParams.h"
+#include "VolumeRenderer.h"
+
+#include <atomic>
+#include <string>
+
+// Luminous 体积渲染视图 —— 直接复用原有 Luminous 项目反复调试过的成型方案：
+//   AudioAnalyzer（core，31 子带 / rE / 扩散度 / NCC）→ FeatureMapper → VolumeRenderer
+//   （GL 3.3 core，RGBA16F HDR，volume.frag 112 步光线步进 + ACES 色调映射）
+// 画面：光核、信号驱动球簇、房间盒、3D 扬声器箱体、喷射物（粒子束 / 波形体）、LFE 低频光池。
+//
+// 线程：
+//   分析线程（Session PCM 抽头）→ PlayerEngine::vizLatest()（三缓冲）
+//   GL 线程（juce::OpenGLContext 独立线程）→ 每帧取一帧分析结果做球簇平滑并渲染
+//   消息线程（MainComponent）→ setLayout()（带锁写静态参数）
+class LuminousVizView final : public juce::Component,
+                              private juce::OpenGLRenderer {
+public:
+  explicit LuminousVizView(PlayerEngine& engine);
+  ~LuminousVizView() override;
+
+  // 设置扬声器布局（消息线程；必须与 PlayerEngine 喂给分析器的布局一致）
+  void setLayout(const luminous::SpeakerLayout& layout);
+  void setJetStyle(luminous::render::JetStyle style);
+  void resetCamera();
+
+  bool glReady() const noexcept { return ready_.load(); }
+  juce::String lastGlError() const;
+
+  // Component
+  void paint(juce::Graphics& g) override;
+  void mouseDown(const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+  void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+private:
+  // OpenGLRenderer
+  void newOpenGLContextCreated() override;
+  void renderOpenGL() override;
+  void openGLContextClosing() override;
+
+  void saveSnapshot(int width, int height);
+  void applyCameraFromEnvironment();
+  void applyEnvOverrides();
+
+  PlayerEngine& engine_;
+  juce::OpenGLContext context_;
+  luminous::render::VolumeRenderer renderer_;
+
+  mutable juce::CriticalSection paramsLock_;
+  luminous::render::VolumeParams baseParams_;  // 扬声器 / 曝光 / 喷射方式等静态字段
+  luminous::render::VisualGains gains_;        // 默认全 1.0（完全采用分析结果）
+  juce::String layoutName_;
+
+  // GL 线程独占：球簇逐帧平滑（渲染时钟驱动）
+  luminous::render::BeadSmoother smoother_;
+
+  // 相机（消息线程写，GL 线程读）
+  std::atomic<float> cameraYaw_{0.0f};
+  std::atomic<float> cameraPitch_{0.0364f};   // asin(0.2 / 5.5036)，与原 Luminous 默认机位一致
+  std::atomic<float> cameraDistance_{5.5036f};
+  bool dragging_ = false;
+  juce::Point<int> dragStart_;
+  float dragStartYaw_ = 0.0f;
+  float dragStartPitch_ = 0.0f;
+
+  // 状态
+  std::atomic<bool> ready_{false};
+  mutable juce::CriticalSection errLock_;
+  juce::String lastError_;
+  double startSeconds_ = 0.0;
+
+  // 回归截图（GL 帧缓冲直接导出，避免远程桌面 / 虚拟显示驱动下 PrintWindow 截到空白）
+  juce::String snapshotPath_;
+  double snapshotDelaySeconds_ = 2.0;
+  bool snapshotTaken_ = false;
+
+  JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LuminousVizView)
+};

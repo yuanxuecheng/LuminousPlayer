@@ -22,6 +22,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | JUCE 应用外壳（A01 欢迎 + A02 主界面，v1.2 黑金） | ✅ | `apps/LuminousPlayer` |
 | GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
 | `lp-audio-selftest` 无界面音频输出自检（真实设备 → Session → ISA） | ✅ PASS | `apps/LuminousPlayer/Source/AudioSelfTest.cpp` |
+| 可视化（原 Luminous 成型方案）：`AudioAnalyzer` + `VolumeRenderer` 体积光线步进（GL 4.1 core，HDR RGBA16F）接入 A02 中区，真实音频经 Session PCM 抽头驱动；顶栏或 `V` 切换经典金球 | ✅ 实机截图 `design/screenshots/a02_luminous_volume_{demo,file}.png` | `libs/luminous-viz`、`apps/LuminousPlayer/Source/LuminousVizView.*` |
 
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
@@ -39,8 +40,12 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 #       build/windows-gui/apps/LuminousPlayer/lp_audio_selftest_artefacts/Debug/lp_audio_selftest.exe
 # 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 回车进入 Mock 7.1.4 演示）
 #       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
-#       Esc 返回欢迎页；点击进度条 seek；空格 / ▶ 暂停继续
-# 实机截图：design/screenshots/a01_welcome.png、a02_live_demo.png、a02_live_file.png（旧 M0 骨架图 a02_playing.png 保留）
+#       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染；顶栏「视图」或 V 键随时切换）
+#       Esc 返回欢迎页；点击进度条 seek；空格 / ▶ 暂停继续；体积视图：拖动环绕 / 滚轮缩放 / 双击复位
+# 回归截图（GL 帧缓冲直接导出，避免 PrintWindow 截 OpenGL 子窗口为空白）：
+#       $env:LP_VIZ_SNAPSHOT="D:\...\out.png"; $env:LP_VIZ_SNAPSHOT_DELAY="2.0"; 启动 `--demo` 或文件
+# 实机截图：design/screenshots/a01_welcome.png、a02_live_demo.png、a02_live_file.png、
+#           a02_luminous_volume_demo.png、a02_luminous_volume_file.png（旧 M0 骨架图 a02_playing.png 保留）
 # 无界面音频自检：
 #   lp_audio_selftest.exe --demo --seconds 1.5
 #   lp_audio_selftest.exe --file build/testmedia/tones_7_1.wav --seconds 5
@@ -87,8 +92,9 @@ libs/core/                 lp-core：json、log
 libs/media/probe/          FfprobeCliProbe
 libs/platform/mock/        Mock 音频输出 / NullCapture / MockSignalDecoder（Windows/Linux 调试后端）
 libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡：ffmpeg 子进程解码）
-libs/viz/                  （待 M5：LuminousModel）
-apps/LuminousPlayer/       JUCE 应用：M2 真实播放（PlayerEngine/JuceAudioOutput）+ lp-audio-selftest
+libs/luminous-viz/         原 Luminous 的 core（AudioAnalyzer）+ render（VolumeRenderer/FeatureMapper/shaders），见 NOTICE.md
+libs/viz/                  （待 M5：LuminousModel 数据驱动映射）
+apps/LuminousPlayer/       JUCE 应用：M2 真实播放（PlayerEngine/JuceAudioOutput）+ LuminousVizView + lp-audio-selftest
 apps/lp-cli/               lp-cli
 tests/unit/                lp_unit_tests
 scripts/                   fetch_juce.ps1 / gen_test_media.ps1 / gen_m2_tones.ps1 / verify_m2.ps1

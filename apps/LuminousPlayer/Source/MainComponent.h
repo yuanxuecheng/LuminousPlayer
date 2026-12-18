@@ -9,6 +9,8 @@ using namespace lp::theme;
 #include <array>
 #include <memory>
 
+class LuminousVizView;
+
 // Luminous Player 主界面：A01 欢迎/空状态 + A02 播放中主界面（v1.2 黑金）
 // M2 起：真实文件播放（FfprobeCliProbe → FfmpegCliDecoder → ic::Session → JuceAudioOutput），
 // 界面指标（LUFS / 12 通道电平 / 扩散度 / 球体射线）来自 ImmersiveCore ISA 的真实 MeterFrame。
@@ -16,7 +18,8 @@ class MainComponent final : public juce::Component,
                             private juce::Timer,
                             public juce::FileDragAndDropTarget {
 public:
-  explicit MainComponent(juce::String openFilePath = {}, bool demo = false);
+  explicit MainComponent(juce::String openFilePath = {}, bool demo = false,
+                         bool classicViz = false);
   ~MainComponent() override;
 
   void paint(juce::Graphics& g) override;
@@ -41,9 +44,16 @@ private:
   void loadDemo();
   void openChooser();
   void goWelcome();
+  void toggleVizMode();
+  void syncVizLayout();
 
   PlayerEngine engine_;
   View view_ = View::Welcome;
+  // 中区可视化：默认「体积渲染」（复用原 Luminous 的 AudioAnalyzer + VolumeRenderer 成型方案），
+  // 可切换回 M2 的「经典金球」（2D 射线视图，见 paintSphere）——两套共用同一个真实引擎数据源
+  std::unique_ptr<LuminousVizView> viz_;
+  bool volumeViz_ = true;
+  juce::String vizLayoutKey_;
   bool playing_ = false;
   bool dragOver_ = false;
   double phase_ = 0.0;
@@ -72,5 +82,6 @@ private:
   // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）
   juce::Rectangle<int> topBar_, leftBar_, rightBar_, center_, transport_, statusBar_;
   juce::Rectangle<int> logoRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
+  juce::Rectangle<int> vizToggleRect_, vizRect_;
   std::unique_ptr<juce::FileChooser> chooser_;
 };

@@ -1,4 +1,7 @@
 #pragma once
+#include <luminous/AudioVisualData.h>
+#include <luminous/SpeakerLayout.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -60,6 +63,13 @@ public:
   int deviceChannels() const;
   int deviceSampleRate() const;
   std::string deviceName() const;
+
+  // ---- 可视化数据（原有 Luminous 体积渲染内核，libs/luminous-viz）----
+  // Session 的分析线程经 PCM 抽头把渲染布局音频喂给 luminous::AudioAnalyzer，
+  // GL 线程每帧调用 vizLatest() 取最近一帧（三缓冲安全快照）；无会话时返回全零帧。
+  luminous::AudioVisualData vizLatest() const;
+  // 当前渲染布局对应的 Luminous 布局（角度换算：Luminous 方位角逆时针为正）
+  luminous::SpeakerLayout vizLayout() const;
 
 private:
   struct Impl;

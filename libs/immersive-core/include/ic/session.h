@@ -62,6 +62,15 @@ public:
   void setEventCallback(std::function<void(const Event&)> cb);
   void setMeterCallback(std::function<void(const MeterFrame&)> cb); // 30–100 Hz，可丢
 
+  // 可视化 PCM 抽头（可选；由分析线程回调，不在 RT 音频线程）。
+  //   channelData：渲染布局的 planar PCM（通道顺序与 channelMap().renderLayout 一致）；
+  //                队列空闲且状态为 Paused / Ended 时回调静音块（channelData 元素为 nullptr），
+  //                驱动可视化包络自然衰减而不是冻结在最后一帧。
+  //   timestampSeconds：单调递增（按采样计数推进，不因 seek 回退）。
+  using PcmTapCallback = std::function<void(const float* const* channelData, int channels,
+                                            int frames, int sampleRate, double timestampSeconds)>;
+  void setPcmTapCallback(PcmTapCallback cb);
+
   const MediaInfo& mediaInfo() const;
   const ChannelMap& channelMap() const;
   SessionState state() const;

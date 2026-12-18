@@ -137,8 +137,23 @@ struct Session::Impl {
   std::mutex cbMutex;
   std::function<void(const Event&)> eventCb;
   std::function<void(const MeterFrame&)> meterCb;
+  PcmTapCallback pcmTapCb;
+  double tapSeconds = 0.0; // 仅分析线程读写
   MeterFrame lastFrame;
   SessionStats statsData;
+
+  // 分析线程调用：把一块渲染布局 PCM 交给可视化抽头（无回调时直接返回）
+  void callPcmTap(const float* const* channels, int ch, int frames) noexcept {
+    PcmTapCallback cb;
+    {
+      std::lock_guard<std::mutex> g(cbMutex);
+      if (!pcmTapCb) return;
+      cb = pcmTapCb;
+    }
+    const int sr = sampleRate > 0 ? sampleRate : 48000;
+    if (cb) cb(channels, ch, frames, sr, tapSeconds);
+    tapSeconds += static_cast<double>(frames) / static_cast<double>(sr);
+  }
 
   // ---- 状态 ----
   std::atomic<SessionState> state{SessionState::Idle};
@@ -315,7 +330,9 @@ struct Session::Impl {
   void analysisLoop() {
     std::vector<std::vector<float>> planar;
     std::vector<const float*> ptrs;
+    std::vector<const float*> silentPtrs;
     std::vector<analysis::AnalyzerOutput> outs;
+    auto lastSilenceFeed = std::chrono::steady_clock::now() - std::chrono::hours(1);
     while (true) {
       Block b;
       {
@@ -328,6 +345,21 @@ struct Session::Impl {
           if (eof.load(std::memory_order_acquire) && ring.size() == 0 && !endEmitted.exchange(true)) {
             setState(SessionState::Ended);
             emit(EventType::Ended, positionUs());
+          }
+          // 可视化抽头：暂停 / 结束时空闲等待期间按 10ms hop 节拍喂静音，
+          // 让 AudioAnalyzer 的包络与球簇自然衰减（不写 ic 分析器、不发 MeterFrame）。
+          const SessionState st = state.load();
+          if (st == SessionState::Paused || st == SessionState::Ended) {
+            const auto now = std::chrono::steady_clock::now();
+            const auto period = std::chrono::microseconds(
+                static_cast<int64_t>(static_cast<double>(std::max(1, hopSize)) * 1e6 /
+                                     static_cast<double>(std::max(1, sampleRate))));
+            if (now - lastSilenceFeed >= period) {
+              lastSilenceFeed = now;
+              const int C = std::max(1, analysisChannels);
+              if (static_cast<int>(silentPtrs.size()) != C) silentPtrs.assign(static_cast<size_t>(C), nullptr);
+              callPcmTap(silentPtrs.data(), C, std::max(1, hopSize));
+            }
           }
           continue;
         }
@@ -351,6 +383,8 @@ struct Session::Impl {
 
       outs.clear();
       analyzer->process(ptrs.data(), b.frames, b.ptsUs, b.hostNs, outs);
+      // 可视化抽头：与 ic 分析器并行，同一块渲染布局 PCM（不进 RT 音频线程）
+      callPcmTap(ptrs.data(), C, b.frames);
       for (auto& o : outs) {
         MeterFrame mf = std::move(o.frame);
         std::function<void(const MeterFrame&)> cb;
@@ -517,6 +551,11 @@ void Session::setEventCallback(std::function<void(const Event&)> cb) {
 void Session::setMeterCallback(std::function<void(const MeterFrame&)> cb) {
   std::lock_guard<std::mutex> g(impl_->cbMutex);
   impl_->meterCb = std::move(cb);
+}
+
+void Session::setPcmTapCallback(PcmTapCallback cb) {
+  std::lock_guard<std::mutex> g(impl_->cbMutex);
+  impl_->pcmTapCb = std::move(cb);
 }
 
 bool Session::open() {

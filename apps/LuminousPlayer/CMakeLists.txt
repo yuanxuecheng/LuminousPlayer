@@ -6,18 +6,27 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third_party/JUCE
                  ${CMAKE_CURRENT_BINARY_DIR}/JUCE EXCLUDE_FROM_ALL)
+# Luminous 可视化内核（原 Luminous 项目的 core + render，迁入见 libs/luminous-viz/NOTICE.md）
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/luminous-viz
+                 ${CMAKE_CURRENT_BINARY_DIR}/luminous-viz)
 
 set(LP_APP_COMMON_SOURCES
   Source/JuceAudioOutput.cpp
   Source/JuceAudioOutput.h
   Source/PlayerEngine.cpp
   Source/PlayerEngine.h
+  Source/LuminousVizView.cpp
+  Source/LuminousVizView.h
 )
 set(LP_APP_COMMON_LIBS
   juce::juce_audio_devices
   juce::juce_audio_basics
   juce::juce_events
   juce::juce_core
+  juce::juce_graphics
+  juce::juce_opengl
+  luminous_core
+  luminous_render
   lp::core
   lp::media-probe
   lp::media-ffmpeg
