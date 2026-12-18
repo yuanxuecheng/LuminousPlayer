@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "Theme.h"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace lp::theme;
@@ -17,6 +18,14 @@ juce::String fmtTime(double sec) {
   if (sec < 0.0) sec = 0.0;
   const int s = static_cast<int>(sec + 0.5);
   return juce::String(s / 60).paddedLeft('0', 2) + ":" + juce::String(s % 60).paddedLeft('0', 2);
+}
+
+// "ffmpeg:7.1(side)" → "7.1(side)"；"ffmpeg:7.1" → "7.1"；空 → "-"
+juce::String viewLayoutName(const std::string& n) {
+  std::string s = n;
+  const std::string pfx = "ffmpeg:";
+  if (s.rfind(pfx, 0) == 0) s = s.substr(pfx.size());
+  return s.empty() ? juce::String("-") : juce::String(s);
 }
 
 // 7.1.4 通道在球面上的示意角度：azimuth（0=前，正右）、elevation
@@ -40,47 +49,84 @@ void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radi
 
 } // namespace
 
-MainComponent::MainComponent(bool demo) {
+MainComponent::MainComponent(juce::String openFilePath, bool demo) {
   setOpaque(true);
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
   startTimerHz(30);
   if (demo) {
-    // --demo：直接进入 A02 并开始演示动画（M0 界面骨架）
-    loadFile(juce::File(U8("D:/media/Luminous Demo 7.1.4.mkv")));
-    playing_ = true;
+    // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
+    loadDemo();
+  } else if (openFilePath.isNotEmpty() && juce::File(openFilePath).existsAsFile()) {
+    loadFile(juce::File(openFilePath));
   }
 }
 
-MainComponent::~MainComponent() { stopTimer(); }
+MainComponent::~MainComponent() {
+  stopTimer();
+  engine_.close();
+}
 
 void MainComponent::timerCallback() {
   phase_ += 0.033 * 2.0;
-  if (playing_) {
-    posSec_ += 0.033;
-    if (posSec_ >= durSec_) { posSec_ = 0.0; }
+  const PlayerSnapshot s = engine_.snapshot();
+  playing_ = s.playing;
+  demo_ = s.demo;
+  posSec_ = s.posSec;
+  durSec_ = s.durationSec;
+  if (s.hasSession) {
+    const juce::String name = juce::String::fromUTF8(s.trackName.c_str());
+    if (name.isNotEmpty()) trackName_ = name;
+    if (s.demo) {
+      trackSub_ = U8("Mock 信号 · 7.1.4 · 实时分析");
+      containerText_ = "MOCK";
+      codecText_ = U8("正弦 12ch · 7.1.4");
+      sampleRateText_ = "48 kHz";
+    } else {
+      containerText_ = juce::String(s.containerText);
+      codecText_ = juce::String::fromUTF8(s.codecText.c_str());
+      trackSub_ = juce::String::fromUTF8(s.codecText.c_str());
+      sampleRateText_ = juce::String(s.deviceSampleRate > 0 ? s.deviceSampleRate : 0) + " Hz · float32";
+    }
+    badgeText_ = U8("空间音频 · ") + viewLayoutName(s.renderLayout);
+    statusLeft_ = U8("引擎 ") + juce::String(s.engine) + U8(" · 渲染 ") + viewLayoutName(s.renderLayout) + " (" +
+                  juce::String(s.renderChannels) + U8("ch) → 设备 ") + viewLayoutName(s.deviceLayout) + " (" +
+                  juce::String(s.deviceChannels) + U8("ch) · ") + juce::String::fromUTF8(s.deviceName.c_str());
+    statusRight_ = juce::String(s.stateText) + U8(" · 延迟 ") +
+                   juce::String(s.latencyFrames * 1000.0 / (s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000), 1) +
+                   U8(" ms · 欠载 ") + juce::String(static_cast<juce::int64>(s.underrunFrames));
+    errorText_ = juce::String::fromUTF8(s.error.c_str());
+    hintText_ = juce::String::fromUTF8(s.hint.c_str());
+    stateText_ = juce::String(s.stateText);
   }
-  // M0 界面骨架：演示用指标（真实指标帧由 ImmersiveCore ISA Analyzer 提供后替换）
+
+  // 12 通道电平：真实 MeterFrame（槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr）；未映射/静音通道落 -60
   for (int i = 0; i < 12; ++i) {
     float base = -60.0f;
     if (playing_) {
-      const float lfo = 0.5f + 0.5f * std::sin(static_cast<float>(phase_) * (0.6f + 0.07f * static_cast<float>(i)) + static_cast<float>(i) * 1.3f);
-      const float lfo2 = 0.5f + 0.5f * std::sin(static_cast<float>(phase_) * 2.3f + static_cast<float>(i));
-      float ch = (i == 3) ? -34.0f + 8.0f * lfo : -30.0f + 22.0f * lfo * (0.7f + 0.3f * lfo2);
-      if (i == 0 || i == 1) ch += 6.0f;
-      if (i == 2) ch += 3.0f;
-      if (i >= 8) ch -= 4.0f;
-      base = juce::jlimit(-60.0f, 0.0f, ch);
+      const float raw = s.rmsDb[static_cast<size_t>(i)];
+      if (std::isfinite(raw)) base = juce::jlimit(-60.0f, 0.0f, raw);
     }
     auto& cur = rmsDb_[static_cast<size_t>(i)];
     cur += (base - cur) * (base > cur ? 0.55f : 0.16f);
     auto& hold = peakHold_[static_cast<size_t>(i)];
-    hold = cur > hold ? cur : hold - 0.35f;
+    float pk = -60.0f;
+    if (playing_) {
+      const float p = s.peakDb[static_cast<size_t>(i)];
+      if (std::isfinite(p)) pk = juce::jlimit(-60.0f, 0.0f, p);
+    }
+    hold = std::max({hold - 0.35f, pk, cur});
     if (hold < -60.0f) hold = -60.0f;
   }
+  if (playing_ && std::isfinite(s.lufs) && s.lufs > -100.0f) {
+    lufs_ = hasLufs_ ? lufs_ + (s.lufs - lufs_) * 0.25f : s.lufs;
+    hasLufs_ = true;
+  } else if (!playing_ && !s.hasSession) {
+    hasLufs_ = false;
+    lufs_ = -60.0f;
+  }
   if (playing_) {
-    lufs_ += ((-17.6f + 1.4f * std::sin(static_cast<float>(phase_) * 0.31f)) - lufs_) * 0.05f;
-    diffusion_ += ((0.42f + 0.08f * std::sin(static_cast<float>(phase_) * 0.23f)) - diffusion_) * 0.05f;
+    diffusion_ += (juce::jlimit(0.0f, 1.0f, s.diffuseness) - diffusion_) * 0.25f;
   }
   repaint();
 }
@@ -116,37 +162,31 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
     return;
   }
   if (playBtn_.expanded(8).contains(p)) {
-    playing_ = !playing_;
-    repaint();
+    engine_.togglePlay();
+  } else if (progressRect_.expanded(0, 12).contains(p)) {
+    const float f = static_cast<float>(p.x - progressRect_.getX()) / static_cast<float>(juce::jmax(1, progressRect_.getWidth()));
+    engine_.seekFraction(f);
   } else if (logoRect_.expanded(8).contains(p)) {
-    view_ = View::Welcome;
-    playing_ = false;
-    repaint();
+    goWelcome();
   }
 }
 
 bool MainComponent::keyPressed(const juce::KeyPress& key) {
   if (key == juce::KeyPress::returnKey) {
     if (view_ == View::Welcome) {
-      // 演示入口：未选文件时回车直接进入 A02（M0 界面骨架演示数据）
-      loadFile(juce::File(U8("D:/media/Luminous Demo 7.1.4.mkv")));
-      playing_ = true;
-      repaint();
+      // 无文件时回车进入 Mock 演示（真实 Session/ISA 指标驱动）
+      loadDemo();
     } else {
-      playing_ = !playing_;
-      repaint();
+      engine_.togglePlay();
     }
     return true;
   }
   if (key == juce::KeyPress::spaceKey && view_ == View::Player) {
-    playing_ = !playing_;
-    repaint();
+    engine_.togglePlay();
     return true;
   }
   if (key == juce::KeyPress::escapeKey && view_ == View::Player) {
-    view_ = View::Welcome;
-    playing_ = false;
-    repaint();
+    goWelcome();
     return true;
   }
   return false;
@@ -166,13 +206,47 @@ void MainComponent::filesDropped(const juce::StringArray& files, int, int) {
 void MainComponent::fileDragEnter(const juce::StringArray&, int, int) { dragOver_ = true; repaint(); }
 void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; repaint(); }
 
+void MainComponent::goWelcome() {
+  engine_.close();
+  view_ = View::Welcome;
+  playing_ = false;
+  hasLufs_ = false;
+  posSec_ = 0.0;
+  durSec_ = 0.0;
+  hintText_ = {};
+  errorText_ = {};
+  stateText_ = "IDLE";
+  repaint();
+}
+
 void MainComponent::loadFile(const juce::File& f) {
-  trackName_ = f.getFileNameWithoutExtension();
-  trackSub_ = f.getFileExtension().toUpperCase().trimCharactersAtStart(".") + U8(" · 待探针分析（M1 接入）");
+  errorText_ = {};
+  std::string err;
+  if (!engine_.openFile(f.getFullPathName().toStdString(), &err)) {
+    errorText_ = U8("无法打开：") + juce::String::fromUTF8(err.c_str());
+    view_ = View::Welcome;
+    repaint();
+    return;
+  }
   view_ = View::Player;
   posSec_ = 0.0;
-  durSec_ = 60.0;
-  playing_ = false;
+  hasLufs_ = false;
+  engine_.play();
+  repaint();
+}
+
+void MainComponent::loadDemo() {
+  errorText_ = {};
+  std::string err;
+  if (!engine_.openDemo(&err)) {
+    errorText_ = U8("演示启动失败：") + juce::String::fromUTF8(err.c_str());
+    repaint();
+    return;
+  }
+  view_ = View::Player;
+  posSec_ = 0.0;
+  hasLufs_ = false;
+  engine_.play();
   repaint();
 }
 
@@ -262,9 +336,15 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
   }
 
   // 底部提示
+  if (errorText_.isNotEmpty()) {
+    g.setColour(danger);
+    g.setFont(sans(12.0f, 0.02f));
+    g.drawText(errorText_, juce::Rectangle<float>(0, dropZone_.getBottom() + 18.0f, w, 22.0f),
+               juce::Justification::centred, true);
+  }
   g.setColour(textMuted);
   g.setFont(sans(11.0f, 0.04f));
-  g.drawText(U8("M0 界面骨架 · 设计规范 v1.2 黑金 · 1440×900"), juce::Rectangle<float>(0, h - 46.0f, w, 22.0f),
+  g.drawText(U8("按回车进入 Mock 7.1.4 演示 · 设计规范 v1.2 黑金 · 1440×900"), juce::Rectangle<float>(0, h - 46.0f, w, 22.0f),
              juce::Justification::centred, false);
 }
 
@@ -335,7 +415,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.drawText(trackSub_, juce::Rectangle<float>(lr.getX() + pad, y, 232.0f, 20.0f), juce::Justification::centredLeft, true);
     y += 34.0f;
     const juce::String keys[4] = {U8("容器"), U8("音频"), U8("时长"), U8("采样率")};
-    const juce::String vals[4] = {U8("MKV · Matroska"), U8("EAC3-JOC · 5.1.4"), "03:34", "48 kHz / 24 bit"};
+    const juce::String vals[4] = {containerText_, codecText_, fmtTime(durSec_), sampleRateText_};
     for (int i = 0; i < 4; ++i) {
       g.setColour(textMuted);
       g.setFont(sans(11.0f));
@@ -347,7 +427,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     }
     y += 10.0f;
     // 空间音频徽章（描边胶囊）
-    const juce::String badge = U8("空间音频 · 7.1.4");
+    const juce::String badge = badgeText_;
     const auto bf = sans(11.0f, 0.04f);
     g.setFont(bf);
     const float bw = juce::GlyphArrangement::getStringWidth(bf, badge) + 26.0f;
@@ -377,8 +457,9 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     y += 16.0f;
     g.setColour(textPrimary);
     g.setFont(mono(44.0f, -0.02f));
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.1f", static_cast<double>(lufs_));
+    char buf[48];
+    if (hasLufs_) std::snprintf(buf, sizeof buf, "%.1f", static_cast<double>(lufs_));
+    else std::snprintf(buf, sizeof buf, "--");
     g.drawText(buf, juce::Rectangle<float>(x0, y, 170.0f, 52.0f), juce::Justification::centredLeft, false);
     g.setColour(textMuted);
     g.setFont(mono(9.0f, 0.2f));
@@ -499,16 +580,18 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.fillRect(sr);
     g.setColour(hairline2);
     g.drawLine(0.0f, sr.getY() + 0.5f, w, sr.getY() + 0.5f, 1.0f);
-    g.setColour(sage);
+    const bool hasErr = errorText_.isNotEmpty() && errorText_.trim().isNotEmpty();
+    const bool hasHint = !hasErr && hintText_.isNotEmpty();
+    g.setColour(hasErr ? danger : (hasHint ? gold2 : sage));
     g.fillEllipse(sr.getX() + 24.0f, sr.getCentreY() - 3.0f, 6.0f, 6.0f);
-    g.setColour(textSecondary);
+    g.setColour(hasErr ? danger : (hasHint ? textGold : textSecondary));
     g.setFont(sans(11.0f, 0.02f));
-    g.drawText(U8("影院模式 7.1.4 · 沉浸渲染 · USB 12ch · 已校准"), juce::Rectangle<float>(38.0f, sr.getY(), w * 0.6f, sr.getHeight()),
-               juce::Justification::centredLeft, false);
+    g.drawText(hasErr ? errorText_ : (hasHint ? hintText_ : statusLeft_), juce::Rectangle<float>(38.0f, sr.getY(), w * 0.62f, sr.getHeight()),
+               juce::Justification::centredLeft, true);
     g.setColour(textMuted);
     g.setFont(mono(10.0f, 0.02f));
-    g.drawText(U8("M0 界面骨架 · 延迟 10.7 ms"), juce::Rectangle<float>(w - 360.0f, sr.getY(), 336.0f, sr.getHeight()),
-               juce::Justification::centredRight, false);
+    g.drawText(statusRight_, juce::Rectangle<float>(w - 440.0f, sr.getY(), 416.0f, sr.getHeight()),
+               juce::Justification::centredRight, true);
   }
 }
 
@@ -588,6 +671,8 @@ void MainComponent::paintSphere(juce::Graphics& g, juce::Rectangle<float> area) 
   // 对象掠过提示（居中 11px，位于球下）
   g.setColour(textMuted);
   g.setFont(sans(11.0f, 0.08f));
-  g.drawText(playing_ ? U8("现场 · 前左对象掠过") : U8("已暂停 · 按 ▶ 开始渲染"), juce::Rectangle<float>(area.getX(), cy + r + 36.0f, w, 18.0f),
-             juce::Justification::centred, false);
+  const juce::String hint = playing_ ? (demo_ ? U8("Mock 7.1.4 · 实时分析") : U8("播放中 · 实时分析"))
+                                     : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
+                                                              : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
+  g.drawText(hint, juce::Rectangle<float>(area.getX(), cy + r + 36.0f, w, 18.0f), juce::Justification::centred, false);
 }

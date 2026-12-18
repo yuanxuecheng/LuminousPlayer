@@ -19,7 +19,9 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | M2 端到端验证脚本（逐声道主频校验） | ✅ 4/4 PASS | `scripts/verify_m2.ps1` |
 | lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射） | ✅ 10/10 | `tests/unit` |
 | JUCE 8.0.4（浅克隆 gitee 镜像） | ✅ | `libs/third_party/JUCE`（不入库） |
-| JUCE 应用外壳（A01 欢迎 + A02 主界面壳，v1.2 黑金） | ✅ M0 骨架 | `apps/LuminousPlayer` |
+| JUCE 应用外壳（A01 欢迎 + A02 主界面，v1.2 黑金） | ✅ | `apps/LuminousPlayer` |
+| GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
+| `lp-audio-selftest` 无界面音频输出自检（真实设备 → Session → ISA） | ✅ PASS | `apps/LuminousPlayer/Source/AudioSelfTest.cpp` |
 
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
@@ -32,10 +34,16 @@ ctest --test-dir build/windows -C Debug --output-on-failure
 # 2) GUI（需先拉取 JUCE：pwsh scripts/fetch_juce.ps1）
 pwsh scripts/fetch_juce.ps1            # gitee 镜像，浅克隆 8.0.4
 cmake -S . -B build/windows-gui -G "Visual Studio 18 2026" -A x64 -DLP_BUILD_GUI=ON
-cmake --build build/windows-gui --config Debug --target LuminousPlayer --parallel 6
+cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_selftest --parallel 6
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Debug/Luminous Player.exe
-# 运行：直接启动 = A01 欢迎页（可拖入文件 / 点击「选择文件」）；加 --demo = 直接进入 A02 演示（Esc 返回欢迎页）
-# 实机截图：design/screenshots/a01_welcome.png、a02_playing.png
+#       build/windows-gui/apps/LuminousPlayer/lp_audio_selftest_artefacts/Debug/lp_audio_selftest.exe
+# 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 回车进入 Mock 7.1.4 演示）
+#       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
+#       Esc 返回欢迎页；点击进度条 seek；空格 / ▶ 暂停继续
+# 实机截图：design/screenshots/a01_welcome.png、a02_live_demo.png、a02_live_file.png（旧 M0 骨架图 a02_playing.png 保留）
+# 无界面音频自检：
+#   lp_audio_selftest.exe --demo --seconds 1.5
+#   lp_audio_selftest.exe --file build/testmedia/tones_7_1.wav --seconds 5
 ```
 
 也可直接使用预设：`cmake --preset windows-vs` / `cmake --preset windows-vs-gui`。
@@ -80,7 +88,7 @@ libs/media/probe/          FfprobeCliProbe
 libs/platform/mock/        Mock 音频输出 / NullCapture / MockSignalDecoder（Windows/Linux 调试后端）
 libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡：ffmpeg 子进程解码）
 libs/viz/                  （待 M5：LuminousModel）
-apps/LuminousPlayer/       JUCE 应用（M0 界面骨架）
+apps/LuminousPlayer/       JUCE 应用：M2 真实播放（PlayerEngine/JuceAudioOutput）+ lp-audio-selftest
 apps/lp-cli/               lp-cli
 tests/unit/                lp_unit_tests
 scripts/                   fetch_juce.ps1 / gen_test_media.ps1 / gen_m2_tones.ps1 / verify_m2.ps1

@@ -9,22 +9,32 @@ public:
   bool moreThanOneInstanceAllowed() override { return true; }
 
   void initialise(const juce::String& commandLine) override {
-    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), commandLine.contains("--demo"));
+    bool demo = false;
+    juce::String openPath;
+    // 使用 JUCE 已按系统规则拆分/去引号的参数数组（路径可含空格/中文）
+    const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    for (const auto& raw : args) {
+      const auto a = raw.unquoted();
+      if (a == "--demo") demo = true;
+      else if (a.isNotEmpty() && juce::File(a).existsAsFile()) openPath = a;
+    }
+    mainWindow_ = std::make_unique<MainWindow>(getApplicationName(), openPath, demo);
   }
   void shutdown() override { mainWindow_ = nullptr; }
 
 private:
   class MainWindow final : public juce::DocumentWindow {
   public:
-    MainWindow(const juce::String& name, bool demo)
+    MainWindow(const juce::String& name, const juce::String& openPath, bool demo)
         : DocumentWindow(name, juce::Colour(0xFF0A0806), DocumentWindow::allButtons) {
       setUsingNativeTitleBar(true);
-      setContentOwned(new MainComponent(demo), true);
+      setContentOwned(new MainComponent(openPath, demo), true);
       setResizable(true, false);
       setResizeLimits(1200, 760, 3840, 2160);
       centreWithSize(1440, 900); // A01/A02 画板尺寸
       setVisible(true);
     }
+    // 由命令行传入文件或 --demo 时直接进入播放页；否则保持欢迎页
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 
   private:
