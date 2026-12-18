@@ -26,7 +26,7 @@ struct AnalyzerConfig {
 struct AnalyzerOutput {
   MeterFrame frame;
   std::vector<float> truePeakDb; // 每通道（dBTP）
-  float lra = 0.0f;
+  float lra = std::numeric_limits<float>::quiet_NaN(); // 短时样本 <2 时为 NaN（不可用）
   float hoa[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
   float azimuthDeg = 0.0f;   // 能量重心方位角（0=正前，+右）
   float elevationDeg = 0.0f; // 能量重心仰角（+上）

@@ -188,7 +188,25 @@ TEST_CASE("analysis / 短时响度 LUFS-S 需 3 s 窗口") {
   CHECK_NEAR(r.outs[299].frame.lufsS, -23.0, 0.15);
   CHECK_NEAR(r.outs.back().frame.lufsS, -23.0, 0.15);
   CHECK_NEAR(r.outs.back().frame.lufsI, -23.0, 0.15);
+  // 2.9 s 时短时窗口未满，只有一个/零个样本 → LRA 不可用（NaN）
+  CHECK(std::isnan(r.outs[289].lra));
+  // 4 s 稳态：所有短时样本相等 → LRA≈0
   CHECK_NEAR(r.outs.back().lra, 0.0, 0.2);
+}
+
+TEST_CASE("analysis / LRA：-23 dBFS 6 s + -33 dBFS 6 s → 接近 10 LU") {
+  Runner r(cfg714());
+  const int total = kFs * 12;
+  r.run(total, [&](int ch, int64_t i) -> float {
+    if (ch != 0 && ch != 1) return 0.0f;
+    const double db = i < kFs * 6 ? -33.0 : -23.0;
+    return static_cast<float>(dbToLin(db) * std::sin(2.0 * kPi * 997.0 * static_cast<double>(i) / kFs));
+  });
+  REQUIRE(!r.outs.empty());
+  // 稳态短时响度每 1 s 采样（10–95 分位），两段各持续 >3 s，LRA 应接近 10 LU（允许过渡段样本影响）
+  CHECK(std::isfinite(r.outs.back().lra));
+  CHECK(r.outs.back().lra > 7.0f);
+  CHECK(r.outs.back().lra < 11.5f);
 }
 
 TEST_CASE("analysis / 门控积分：-23 dBFS 5 s + -60 dBFS 5 s → 积分约 -23") {

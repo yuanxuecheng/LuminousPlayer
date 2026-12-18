@@ -219,6 +219,7 @@ struct PlayerEngine::Impl {
       slotMeter.lufsM = mf.lufsM;
       slotMeter.lufsS = mf.lufsS;
       slotMeter.lufsI = mf.lufsI;
+      slotMeter.lra = mf.lra;
       slotMeter.diffuseness = mf.diffuseness;
       for (int a = 0; a < 3; ++a) slotMeter.energy[a] = mf.energy[a];
       for (int sl = 0; sl < kSlots; ++sl) {
@@ -226,6 +227,11 @@ struct PlayerEngine::Impl {
         slotMeter.peakDb[static_cast<size_t>(sl)] = peak[static_cast<size_t>(sl)];
       }
       const int renderCh = static_cast<int>(std::min(renderNames.size(), static_cast<size_t>(mf.channels)));
+      for (int c = 0; c < renderCh; ++c) {
+        const int slot = slotOf(renderNames[static_cast<size_t>(c)]);
+        if (slot >= 0 && c < static_cast<int>(mf.truePeakDb.size()))
+          slotMeter.truePeakDb[static_cast<size_t>(slot)] = mf.truePeakDb[static_cast<size_t>(c)];
+      }
       for (int a = 0; a < renderCh; ++a) {
         const int sa = slotOf(renderNames[static_cast<size_t>(a)]);
         if (sa < 0) continue;

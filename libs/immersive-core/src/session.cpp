@@ -387,6 +387,8 @@ struct Session::Impl {
       callPcmTap(ptrs.data(), C, b.frames);
       for (auto& o : outs) {
         MeterFrame mf = std::move(o.frame);
+        mf.truePeakDb = o.truePeakDb;
+        mf.lra = o.lra;
         std::function<void(const MeterFrame&)> cb;
         {
           std::lock_guard<std::mutex> g(cbMutex);

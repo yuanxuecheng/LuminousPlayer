@@ -921,6 +921,9 @@ float slotRms(const ic::MeterFrame& m, int i) {
 float slotPeak(const ic::MeterFrame& m, int i) {
   return (i >= 0 && i < static_cast<int>(m.peakDb.size())) ? m.peakDb[static_cast<size_t>(i)] : -200.0f;
 }
+float slotTruePeak(const ic::MeterFrame& m, int i) {
+  return (i >= 0 && i < static_cast<int>(m.truePeakDb.size())) ? m.truePeakDb[static_cast<size_t>(i)] : -200.0f;
+}
 } // namespace
 
 void MainComponent::toggleEngineering() {
@@ -994,13 +997,19 @@ std::vector<MainComponent::EngCheck> MainComponent::computeEngineeringChecks(con
     }
   }
 
-  // 3) 峰值余量（采样峰；True Peak 待 ISA 4× 过采样实现后替换）
-  float maxPeak = -200.0f;
-  for (int i = 0; i < n; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
-  if (std::isfinite(maxPeak) && maxPeak > -100.0f) {
-    const float margin = -maxPeak;
+  // 3) 峰值余量（优先 True Peak，缺失时回退采样峰）
+  float maxPeak = -200.0f, maxTp = -200.0f;
+  for (int i = 0; i < n; ++i) {
+    maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+    maxTp = juce::jmax(maxTp, slotTruePeak(m, i));
+  }
+  const bool useTp = std::isfinite(maxTp) && maxTp > -100.0f;
+  const float peakVal = useTp ? maxTp : maxPeak;
+  const char* peakUnit = useTp ? " dBTP" : " dBFS";
+  if (std::isfinite(peakVal) && peakVal > -100.0f) {
+    const float margin = -peakVal;
     if (margin < 3.0f) {
-      rows.push_back({true, U8("峰值 ") + juce::String(maxPeak, 1) + U8(" dBFS，动态余量 ") +
+      rows.push_back({true, U8("峰值 ") + juce::String(peakVal, 1) + peakUnit + U8("，动态余量 ") +
                               juce::String(margin, 1) + U8(" dB 偏小"),
                       U8("实时")});
     } else {
@@ -1139,14 +1148,15 @@ void MainComponent::paintEngineering(juce::Graphics& g) {
   g.drawText(U8("响度与声场"), R(372, 590, 260, 24), juce::Justification::centredLeft, false);
   {
     float maxPeak = -200.0f;
-    for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+    for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotTruePeak(m, i));
+    const bool lraOk = live && std::isfinite(m.lra);
     struct Row { const char* k; juce::String v; };
     const Row rows[5] = {
         {"Momentary", live ? fmtLufsValue(m.lufsM, "LUFS") : juce::String(U8("—"))},
         {"Short-term", live ? fmtLufsValue(m.lufsS, "LUFS") : juce::String(U8("—"))},
         {"Integrated", live ? fmtLufsValue(m.lufsI, "LUFS") : juce::String(U8("—"))},
-        {"Peak", (live && std::isfinite(maxPeak) && maxPeak > -100.0f) ? juce::String(maxPeak, 1) + " dBFS" : juce::String(U8("—"))},
-        {"LRA", juce::String(U8("—"))},
+        {"True Peak", (live && std::isfinite(maxPeak) && maxPeak > -100.0f) ? juce::String(maxPeak, 1) + " dBTP" : juce::String(U8("—"))},
+        {"LRA", lraOk ? juce::String(m.lra, 1) + " LU" : juce::String(U8("—"))},
     };
     for (int i = 0; i < 5; ++i) {
       const float y = 638.0f + static_cast<float>(i) * 38.0f;
@@ -1334,11 +1344,15 @@ void MainComponent::exportEngineeringCsv() {
   csv << "loudness,lufsM," << finiteOrEmpty(m.lufsM) << "\r\n";
   csv << "loudness,lufsS," << finiteOrEmpty(m.lufsS) << "\r\n";
   csv << "loudness,lufsI," << finiteOrEmpty(m.lufsI) << "\r\n";
+  float maxTpCsv = -200.0f;
+  for (int i = 0; i < 12; ++i) maxTpCsv = juce::jmax(maxTpCsv, slotTruePeak(m, i));
+  csv << "loudness,truePeakDb," << finiteOrEmpty(maxTpCsv) << "\r\n";
+  csv << "loudness,lra," << ((s.hasSession && std::isfinite(m.lra)) ? juce::String(m.lra, 2) : juce::String()) << "\r\n";
   csv << "spatial,diffuseness," << (s.hasSession ? juce::String(m.diffuseness, 3) : juce::String()) << "\r\n";
-  csv << "\r\nchannel,slot,name,rmsDb,peakDb\r\n";
+  csv << "\r\nchannel,slot,name,rmsDb,peakDb,truePeakDb\r\n";
   for (int i = 0; i < 12; ++i) {
     csv << "channel," << i << "," << kChName[i] << "," << finiteOrEmpty(slotRms(m, i)) << ","
-        << finiteOrEmpty(slotPeak(m, i)) << "\r\n";
+        << finiteOrEmpty(slotPeak(m, i)) << "," << finiteOrEmpty(slotTruePeak(m, i)) << "\r\n";
   }
   csv << "\r\ncorr,i,j,nameI,nameJ,r\r\n";
   for (int i = 0; i < 12; ++i) {
@@ -1387,8 +1401,10 @@ void MainComponent::exportEngineeringReport() {
   float maxPeak = -200.0f;
   for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
   loud.getDynamicObject()->setProperty("maxPeakDb", numOrNull(maxPeak));
-  loud.getDynamicObject()->setProperty("truePeakNote", "not implemented in ISA yet (sample peak reported as maxPeakDb)");
-  loud.getDynamicObject()->setProperty("lraNote", "LRA not implemented in ISA yet");
+  float maxTp = -200.0f;
+  for (int i = 0; i < 12; ++i) maxTp = juce::jmax(maxTp, slotTruePeak(m, i));
+  loud.getDynamicObject()->setProperty("truePeakDb", numOrNull(maxTp));
+  loud.getDynamicObject()->setProperty("lraLu", std::isfinite(m.lra) ? juce::var(static_cast<double>(m.lra)) : juce::var());
   o->setProperty("loudness", loud);
 
   juce::var spatial(new juce::DynamicObject());
@@ -1412,6 +1428,7 @@ void MainComponent::exportEngineeringReport() {
     ch.getDynamicObject()->setProperty("name", juce::String(kChName[i]));
     ch.getDynamicObject()->setProperty("rmsDb", numOrNull(slotRms(m, i)));
     ch.getDynamicObject()->setProperty("peakDb", numOrNull(slotPeak(m, i)));
+    ch.getDynamicObject()->setProperty("truePeakDb", numOrNull(slotTruePeak(m, i)));
     chArr.add(ch);
   }
   o->setProperty("channels", juce::var(chArr));

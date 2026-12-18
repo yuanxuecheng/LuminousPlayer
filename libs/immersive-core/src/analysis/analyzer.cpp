@@ -98,7 +98,7 @@ struct Analyzer::Impl {
   std::vector<double> blockEnergy;
   double lufsI = -std::numeric_limits<double>::infinity();
   std::vector<double> stHistory;
-  double lra = 0.0;
+  double lra = std::numeric_limits<double>::quiet_NaN();
 
   // 时间基准
   bool hasBase = false;
@@ -136,7 +136,7 @@ struct Analyzer::Impl {
     blockEnergy.clear();
     lufsI = -std::numeric_limits<double>::infinity();
     stHistory.clear();
-    lra = 0.0;
+    lra = std::numeric_limits<double>::quiet_NaN();
     hasBase = false;
     basePtsUs = 0;
     baseHostNs = 0;
@@ -206,7 +206,7 @@ struct Analyzer::Impl {
 
   void recomputeLra() {
     if (stHistory.size() < 2) {
-      lra = 0.0;
+      lra = std::numeric_limits<double>::quiet_NaN();
       return;
     }
     const double p10 = percentile(stHistory, 10.0);

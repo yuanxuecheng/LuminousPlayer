@@ -31,6 +31,10 @@ struct MeterFrame {
   float lufsI = -std::numeric_limits<float>::infinity();
   float energy[3] = {0.0f, 0.0f, 0.0f};
   float diffuseness = 0.0f;
+  // v1.1 尾部追加（PRD §6.8 M4）：每通道真峰值（dBTP，4× 过采样，基于 400 ms 滑窗）；无有效数据 -inf
+  std::vector<float> truePeakDb;
+  // 响度范围 LRA（LU，短时响度 10–95 分位，每 1 s 采样）；数据不足（<2 个短时样本）为 NaN
+  float lra = std::numeric_limits<float>::quiet_NaN();
 
   // 打包索引入口：i<j 返回 corr 下标；i==j 返回 -1（对角线恒 1）；越界/非法返回 -1。
   static int corrIndex(int i, int j, int n) noexcept {
@@ -51,6 +55,8 @@ struct MeterFrame {
     channels = static_cast<uint16_t>(n);
     rmsDb.assign(static_cast<size_t>(n), -std::numeric_limits<float>::infinity());
     peakDb.assign(static_cast<size_t>(n), -std::numeric_limits<float>::infinity());
+    truePeakDb.assign(static_cast<size_t>(n), -std::numeric_limits<float>::infinity());
+    lra = std::numeric_limits<float>::quiet_NaN();
     corr.assign(static_cast<size_t>(n) * static_cast<size_t>(n > 0 ? n - 1 : 0) / 2, 0.0f);
   }
 };
