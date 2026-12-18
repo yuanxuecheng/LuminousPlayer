@@ -31,6 +31,8 @@ pwsh scripts/fetch_juce.ps1            # gitee 镜像，浅克隆 8.0.4
 cmake -S . -B build/windows-gui -G "Visual Studio 18 2026" -A x64 -DLP_BUILD_GUI=ON
 cmake --build build/windows-gui --config Debug --target LuminousPlayer --parallel 6
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Debug/Luminous Player.exe
+# 运行：直接启动 = A01 欢迎页（可拖入文件 / 点击「选择文件」）；加 --demo = 直接进入 A02 演示（Esc 返回欢迎页）
+# 实机截图：design/screenshots/a01_welcome.png、a02_playing.png
 ```
 
 也可直接使用预设：`cmake --preset windows-vs` / `cmake --preset windows-vs-gui`。
