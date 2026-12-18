@@ -28,4 +28,8 @@ bool parseFfprobeJson(const std::string& jsonText, const std::string& mediaPath,
 // 按 WAVE 声道掩码表（PRD 附录 C）由通道布局名得到 dwChannelMask；未知返回 0
 uint64_t waveMaskFromLayout(const std::string& layoutName);
 
+// 查找 ffmpeg（用于 M1 码流级 JOC 检测：抽取 ≤1 s E-AC-3 裸流）：
+// 环境变量 LP_FFMPEG → PATH。找不到返回空串。
+std::string locateFfmpeg();
+
 } // namespace lp

@@ -21,6 +21,13 @@ struct TrackInfo {
   std::string layoutName;      // "5.1" / "7.1" ...
   uint64_t channelMask = 0;    // dwChannelMask，未知为 0
   bool hasJOC = false;         // ✅/🟡 由探针三级交叉验证得出（PRD §6.1.1）
+  // ---- JOC 证据明细（PRD §6.1.1 三级交叉验证：容器级 dec3 + 码流级 addbsi 交叉核对）----
+  bool jocBitstreamChecked = false; // 码流级是否实际解析到 E-AC-3 syncframe
+  bool jocBitstreamJoc = false;     // 码流级确认：flag_ec3_extension_type_a=1 且索引 1..16
+  bool jocDec3Present = false;      // 容器级 dec3 / MKV CodecPrivate 是否解析到
+  bool jocDec3Joc = false;          // 容器级 dec3 是否声明 JOC 扩展
+  bool jocCrossVerified = false;    // 码流级与容器级结论一致（可信度可升至 HIGH）
+  int jocComplexityIndex = -1;      // complexity_index_type_a（码流级优先，其次 dec3；未知 -1）
   MatchLevel hasMAT = MatchLevel::No; // TrueHD+MAT 三态（PRD §6.1.2）
   std::string language;
   std::string title;

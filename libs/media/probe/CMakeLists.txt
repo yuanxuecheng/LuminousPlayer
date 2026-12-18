@@ -1,4 +1,4 @@
-add_library(lp-media-probe STATIC src/ffprobe_probe.cpp)
+add_library(lp-media-probe STATIC src/ffprobe_probe.cpp src/eac3_bitstream.cpp)
 add_library(lp::media-probe ALIAS lp-media-probe)
 target_include_directories(lp-media-probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(lp-media-probe PUBLIC lp::core ImmersiveCore::immersive-core)

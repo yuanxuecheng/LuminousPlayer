@@ -1,6 +1,7 @@
 add_executable(lp_unit_tests
   main.cpp
   test_core_probe.cpp
+  test_eac3_bitstream.cpp
   test_m2.cpp
 )
 target_include_directories(lp_unit_tests PRIVATE

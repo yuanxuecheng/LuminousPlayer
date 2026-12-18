@@ -12,12 +12,12 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | git 仓库初始化 + `.gitignore` | ✅ | 根目录 |
 | ImmersiveCore 独立库（布局/通道映射/决策矩阵/Session 状态机/ISA 分析器） | ✅ 自测 37/37 | `libs/immersive-core` |
 | lp-core（JSON 解析 + 日志） | ✅ | `libs/core` |
-| M01 过渡探针 `FfprobeCliProbe`（ffprobe JSON → MediaInfo） | ✅ | `libs/media/probe` |
-| `lp-cli probe` | ✅ | `apps/lp-cli` |
+| M01 过渡探针 `FfprobeCliProbe`（ffprobe JSON → MediaInfo）+ **M1 码流级/容器级 JOC 检测**：MP4/MOV 解析 `ec-3`→`dec3` 盒、MKV 解析 `A_EAC3` CodecPrivate；ffmpeg CLI 抽取 ≤1 s E-AC-3 裸流 → 逐 syncframe 解析头部至 addbsi（`flag_ec3_extension_type_a` + `complexity_index_type_a`，ETSI TS 102 366 / TS 103 420）；码流+容器一致给 HIGH，冲突只信码流级并告警 `WARN_JOC_CONFLICT`，单字节 addbsi 的假 flag 不判 JOC（`WARN_JOC_MALFORMED`） | ✅ | `libs/media/probe`（`eac3_bitstream.{h,cpp}`） |
+| `lp-cli probe`（文本/JSON 均输出 JOC 证据明细：码流级/容器级/交叉一致/complexity_index） | ✅ | `apps/lp-cli` |
 | M03/M07/M10 过渡实现：`FfmpegCliDecoder`（调用 ffmpeg 进程解码 f32le → planar）+ `lp::WavWriter`（32-bit float WAVE_FORMAT_EXTENSIBLE 多声道）+ Mock 平台后端（`MockAudioOutput` / `NullCapture` / `MockSignalDecoder`） | ✅ | `libs/media/ffmpeg`、`libs/core`、`libs/platform/mock` |
 | `lp-cli decode`（Session + 探针 + 解码 + 通道映射 + Mock 输出/WAV） | ✅ | `apps/lp-cli` |
 | M2 端到端验证脚本（逐声道主频校验） | ✅ 4/4 PASS | `scripts/verify_m2.ps1` |
-| lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射） | ✅ 10/10 | `tests/unit` |
+| lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射 / EC-3 addbsi + dec3 + 真实帧注入 JOC 端到端） | ✅ 16/16 | `tests/unit` |
 | JUCE 8.0.4（浅克隆 gitee 镜像） | ✅ | `libs/third_party/JUCE`（不入库） |
 | JUCE 应用外壳（A01 欢迎 + A02 主界面，v1.2 黑金） | ✅ | `apps/LuminousPlayer` |
 | GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
@@ -69,7 +69,12 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
 
 - `ffprobe` 查找顺序：环境变量 `LP_FFPROBE` → `PATH`。
 - 退出码：0 成功；2 探针失败/容器未知；3 无音轨；64 参数错误。
-- 本阶段 JOC 仅做**编码参数/标签级**检测（置信度 ≤ MEDIUM，并给出 `WARN_JOC_UNVERIFIED`）；TrueHD+Atmos 只给 `MAYBE`，绝不给 `YES`（PRD §6.1.2）。码流级（EC3 syncframe / dec3 / MLP major sync）解析在后续 M1 迭代补齐。
+- JOC 检测（PRD §6.1.1 三级交叉验证）：
+  - **码流级**（优先）：`ffmpeg -c copy -f eac3` 抽取 ≤1 s E-AC-3 裸流，逐 syncframe 解析头部到 `addbsi`：`flag_ec3_extension_type_a=1` 且其后 `complexity_index_type_a ∈ 1..16`（ETSI TS 103 420 §8.3/§8.3.2.2：bed + ISF + 动态对象总数，规范上限 16）→ 确认 JOC；`addbsi` 只有 1 字节的 flag 不计数（`WARN_JOC_MALFORMED`）。
+  - **容器级**：MP4/MOV 的 `dec3` 盒（`ec-3` 采样条目下）与 MKV `A_EAC3` 的 CodecPrivate，同样按同一位布局读取 JOC 扩展。
+  - **交叉判定**：码流+容器一致 → `conf=HIGH` 且 `jocCrossVerified=true`；冲突只信码流级并 `WARN_JOC_CONFLICT`；ffmpeg 不可用/无法抽流时退回标签/编码参数级，置信度 ≤ MEDIUM 并 `WARN_JOC_UNVERIFIED`；标签声称 Atmos 而码流无扩展 → `WARN_JOC_TAG_ONLY`。
+  - 说明：PRD §6.1.1 原文“复杂度索引 > 16 判定对象承载”与 ETSI TS 103 420 §8.3.2.2 不符（索引 1..16 为合法对象总数，>16 属非规范值），实现按规范执行并把越界值记为 `WARN_JOC_MALFORMED`。
+  - TrueHD+Atmos 仍只给 `MAYBE`，绝不给 `YES`（PRD §6.1.2）；TrueHD major sync / EMDF 深度解析待后续迭代。
 
 ### decode（M2：解码 → 通道映射 → Mock 多通道输出 → WAV）
 

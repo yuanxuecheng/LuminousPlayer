@@ -78,6 +78,12 @@ lp::Json toJson(const ic::MediaInfo& m) {
       j["channelMask"] = lp::Json::makeString(buf);
     }
     j["hasJOC"] = lp::Json::makeBool(t.hasJOC);
+    j["jocComplexityIndex"] = lp::Json::makeNumber(t.jocComplexityIndex);
+    j["jocBitstreamChecked"] = lp::Json::makeBool(t.jocBitstreamChecked);
+    j["jocBitstreamJoc"] = lp::Json::makeBool(t.jocBitstreamJoc);
+    j["jocDec3Present"] = lp::Json::makeBool(t.jocDec3Present);
+    j["jocDec3Joc"] = lp::Json::makeBool(t.jocDec3Joc);
+    j["jocCrossVerified"] = lp::Json::makeBool(t.jocCrossVerified);
     j["hasMAT"] = lp::Json::makeString(ic::toString(t.hasMAT));
     j["language"] = lp::Json::makeString(t.language);
     j["title"] = lp::Json::makeString(t.title);
@@ -130,6 +136,14 @@ int cmdProbe(const std::vector<std::string>& args) {
                   ic::toString(t.codec), t.codecName.c_str(), t.profile.c_str(), t.sampleRate, t.channels,
                   t.layoutName.c_str(), static_cast<unsigned long long>(t.channelMask),
                   t.hasJOC ? "yes" : "no", ic::toString(t.hasMAT));
+      if (t.codec == ic::Codec::Eac3 || t.jocDec3Present || t.jocBitstreamChecked) {
+        std::printf("       JOC 证据: 码流级=%s%s | 容器级 dec3=%s%s | 交叉一致=%s | complexity_index=%d\n",
+                    t.jocBitstreamChecked ? "已解析" : "不可用",
+                    t.jocBitstreamChecked ? (t.jocBitstreamJoc ? "(确认 JOC)" : "(无 JOC 扩展)") : "",
+                    t.jocDec3Present ? "已解析" : "缺失",
+                    t.jocDec3Present ? (t.jocDec3Joc ? "(声明 JOC)" : "(无 JOC 扩展)") : "",
+                    t.jocCrossVerified ? "是" : "否", t.jocComplexityIndex);
+      }
     }
     for (const auto& w : info.warnings) std::printf("  ! %s: %s\n", w.code.c_str(), w.message.c_str());
   }
