@@ -60,7 +60,13 @@ inline juce::Colour channelColour(int ch) {
 }
 
 // 字阶：42/32/26/20/17/15/13/11/10/9；中文标题宋体，正文无衬线，数值等宽
+// 可读性下限：面向中老年发烧友，界面最小字号不低于 12 px（正文/标签/数值），标题 13 px。
+inline constexpr float kMinReadableBodyPx = 13.0f;
+inline constexpr float kMinReadableTitlePx = 14.0f;
+inline constexpr float kUiFontBoost = 1.06f; // 整体轻微放大，优先保证 1080p/1440 宽度下可读
+inline float readablePx(float size, float minimum) { return juce::jmax(size * kUiFontBoost, minimum); }
 inline juce::Font serif(float size, float kerning = 0.08f) {
+  size = readablePx(size, kMinReadableTitlePx);
   juce::FontOptions opts("Source Han Serif SC", size, juce::Font::plain);
   // 部分系统以 Noto Serif CJK SC 名称注册
   juce::Font f(opts);
@@ -69,12 +75,14 @@ inline juce::Font serif(float size, float kerning = 0.08f) {
   return f.withExtraKerningFactor(kerning);
 }
 inline juce::Font sans(float size, float kerning = 0.0f) {
+  size = readablePx(size, kMinReadableBodyPx);
   juce::Font f(juce::FontOptions("Source Han Sans SC", size, juce::Font::plain));
   if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
     f = juce::Font(juce::FontOptions("Noto Sans CJK SC", size, juce::Font::plain));
   return f.withExtraKerningFactor(kerning);
 }
 inline juce::Font mono(float size, float kerning = 0.0f) {
+  size = readablePx(size, kMinReadableBodyPx);
   juce::Font f(juce::FontOptions("JetBrains Mono", size, juce::Font::plain));
   if (!f.getTypefaceName().containsIgnoreCase("JetBrains"))
     f = juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), size, juce::Font::plain));

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 // 应用侧播放引擎门面：probe → FfmpegCliDecoder → ic::Session → JuceAudioOutput（无设备时回退 Mock）
 // 界面只读取 PlayerSnapshot，不直接触碰 Session 线程与回调。
@@ -38,6 +39,10 @@ struct PlayerSnapshot {
   std::string hint;       // 告警/提示（如设备声道不足导致部分通道未输出）
   uint64_t underrunFrames = 0;
   bool allRouted = true;
+  // A08 通道映射：真实 ChannelMap（渲染布局 → 内部分析布局 → 设备布局）
+  std::vector<std::string> renderChNames, isaChNames, deviceChNames;
+  std::vector<int> renderToIsa, isaToDevice; // -1 = 未映射/静音
+  std::string isaLayout;
 };
 
 class PlayerEngine {

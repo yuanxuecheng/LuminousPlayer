@@ -107,11 +107,13 @@ struct PlayerEngine::Impl {
   bool ended = false;
   std::string err;
   std::string hint;
-  std::string trackName, containerText, codecText, engineText, deviceName, renderLayout, deviceLayout;
+  std::string trackName, containerText, codecText, engineText, deviceName, renderLayout, deviceLayout, isaLayout;
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
   bool demo = false;
   bool allRouted = true;
+  std::vector<std::string> renderChNames, isaChNames, deviceChNames;
+  std::vector<int> renderToIsa, isaToDevice;
 
   Impl() {
     juce = std::make_unique<lp::JuceAudioOutput>();
@@ -142,6 +144,11 @@ struct PlayerEngine::Impl {
     err.clear();
     hint.clear();
     renderNames.clear();
+    renderChNames.clear();
+    isaChNames.clear();
+    deviceChNames.clear();
+    renderToIsa.clear();
+    isaToDevice.clear();
   }
 
   void resetViz() {
@@ -253,7 +260,16 @@ struct PlayerEngine::Impl {
     const ic::LayoutTarget devLayout = cm.deviceLayout;
     std::lock_guard<std::mutex> g(m);
     renderNames = std::move(names);
+    renderChNames.clear();
+    isaChNames.clear();
+    deviceChNames.clear();
+    for (const auto& sp : cm.renderLayout.speakers) renderChNames.push_back(sp.name);
+    for (const auto& sp : cm.isaLayout.speakers) isaChNames.push_back(sp.name);
+    for (const auto& sp : cm.deviceLayout.speakers) deviceChNames.push_back(sp.name);
+    renderToIsa = cm.renderToIsa;
+    isaToDevice = cm.isaToDevice;
     renderLayout = cm.renderLayout.name;
+    isaLayout = cm.isaLayout.name;
     renderChannels = cm.renderLayout.channelCount();
     vizLayoutPtr = std::make_shared<luminous::SpeakerLayout>(makeVizLayout(cm.renderLayout));
     deviceLayout = devLayout.name;
@@ -509,6 +525,12 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.error = impl_->err;
   s.hint = impl_->hint;
   s.allRouted = impl_->allRouted;
+  s.renderChNames = impl_->renderChNames;
+  s.isaLayout = impl_->isaLayout;
+  s.isaChNames = impl_->isaChNames;
+  s.deviceChNames = impl_->deviceChNames;
+  s.renderToIsa = impl_->renderToIsa;
+  s.isaToDevice = impl_->isaToDevice;
   if (impl_->out) {
     s.latencyFrames = impl_->out->latencyFrames();
     const ic::OutputConfig oc = impl_->out->config();

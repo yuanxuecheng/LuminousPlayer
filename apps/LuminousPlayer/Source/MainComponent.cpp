@@ -278,8 +278,18 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
                          key.getModifiers().isShiftDown() &&
                          (key.getTextCharacter() == 'e' || key.getTextCharacter() == 'E');
   if (engineering_) {
-    if (cmdShiftE || key == juce::KeyPress::escapeKey) { exitEngineering(); return true; }
+    if (cmdShiftE || key == juce::KeyPress::escapeKey) {
+      if (key == juce::KeyPress::escapeKey && engPage_ == 1) { engPage_ = 0; repaint(); return true; }
+      exitEngineering();
+      return true;
+    }
     if (key == juce::KeyPress::spaceKey) { engine_.togglePlay(); return true; }
+    if (key == juce::KeyPress::tabKey || key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M') {
+      engPage_ = engPage_ == 0 ? 1 : 0;
+      engToast_.clear();
+      repaint();
+      return true;
+    }
     return false;
   }
   if (presentation_) {
@@ -931,6 +941,7 @@ void MainComponent::toggleEngineering() {
   if (view_ != View::Player) return;
   if (presentation_) exitPresentation();
   engineering_ = true;
+  engPage_ = 0;
   engToast_.clear();
   // GL 子窗口是原生子 HWND，会盖住自绘的工程面板 → 必须隐藏
   if (viz_) viz_->setVisible(false);
@@ -951,6 +962,19 @@ void MainComponent::exitEngineering() {
 
 void MainComponent::handleEngineeringClick(juce::Point<int> p) {
   if (engBackRect_.contains(p)) { exitEngineering(); return; }
+  if (engTabAnalysisRect_.contains(p)) {
+    if (engPage_ != 0) { engPage_ = 0; engToast_.clear(); repaint(); }
+    return;
+  }
+  if (engTabMapRect_.contains(p)) {
+    if (engPage_ != 1) { engPage_ = 1; engToast_.clear(); repaint(); }
+    return;
+  }
+  if (engPage_ == 1) {
+    if (engMapBackRect_.contains(p)) { engPage_ = 0; engToast_.clear(); repaint(); return; }
+    if (engMapCsvRect_.contains(p)) { exportChannelMapCsv(); return; }
+    return;
+  }
   if (engCsvRect_.contains(p)) { exportEngineeringCsv(); return; }
   if (engReportRect_.contains(p)) { exportEngineeringReport(); return; }
 }
@@ -1026,7 +1050,256 @@ std::vector<MainComponent::EngCheck> MainComponent::computeEngineeringChecks(con
   return rows;
 }
 
+void MainComponent::paintChannelMap(juce::Graphics& g) {
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  const float sx = w / 1440.0f, sy = h / 900.0f;
+  const float fs = juce::jmin(sx, sy);
+  auto X = [sx](float v) { return v * sx; };
+  auto Y = [sy](float v) { return v * sy; };
+  auto R = [=](float x, float y, float ww, float hh) { return juce::Rectangle<float>(X(x), Y(y), ww * sx, hh * sy); };
+  const PlayerSnapshot s = engine_.snapshot();
+
+  {
+    juce::ColourGradient bg(bgBase, 0.0f, 0.0f, bgDeep, 0.0f, h, false);
+    g.setGradientFill(bg);
+    g.fillRect(getLocalBounds());
+  }
+
+  // ---- 顶栏（与分析页共用，页签切到「通道映射」）----
+  {
+    g.setColour(hex(0x0D0B09));
+    g.fillRect(R(0, 0, 1440, 64));
+    g.setColour(hairline);
+    g.fillRect(R(0, 64, 1440, 1));
+    g.setColour(textGold);
+    g.setFont(serif(fs * 14.0f, 0.14f));
+    g.drawText(U8("工程模式"), R(32, 14, 110, 36), juce::Justification::centredLeft, false);
+    g.setColour(textMuted);
+    g.setFont(mono(fs * 10.0f, 0.06f));
+    juce::String sub = trackName_;
+    if (layoutText_.isNotEmpty() && !sub.containsIgnoreCase(layoutText_)) sub += U8("  ·  ") + layoutText_;
+    sub += U8("  ·  Engine ") + juce::String(s.engine);
+    g.drawText(sub, R(120, 14, 660, 36), juce::Justification::centredLeft, true);
+    auto tab = [&](juce::Rectangle<float> rr, const char* label, bool active) {
+      g.setColour(active ? textGold : textMuted);
+      g.setFont(serif(fs * 11.0f, 0.10f));
+      g.drawText(U8(label), rr, juce::Justification::centred, false);
+      if (active) {
+        g.setColour(gold2);
+        g.fillRect(rr.withHeight(2.0f * sy).withY(rr.getBottom() - 2.0f * sy).reduced(16.0f * sx, 0.0f));
+      }
+    };
+    engTabAnalysisRect_ = R(800, 0, 84, 64).toNearestInt();
+    engTabMapRect_ = R(884, 0, 112, 64).toNearestInt();
+    tab(R(800, 0, 84, 64), "分析", false);
+    tab(R(884, 0, 112, 64), "通道映射", true);
+#if JUCE_MAC
+    const juce::String backHint = U8("Cmd+Shift+E   返回");
+#else
+    const juce::String backHint = U8("Ctrl+Shift+E   返回");
+#endif
+    g.setColour(textMuted);
+    g.setFont(mono(fs * 10.0f, 0.06f));
+    g.drawText(backHint, R(1200, 14, 208, 36), juce::Justification::centredRight, false);
+    engBackRect_ = R(1180, 0, 240, 64).toNearestInt();
+  }
+
+  // ---- 居中文档卡片（设计画板 A08 980×680，基准 1440×900 居中）----
+  const float cx = 230.0f, cy = 110.0f;
+  auto C = [=](float x, float y, float ww, float hh) { return R(cx + x, cy + y, ww, hh); };
+  fillPanel(g, R(cx, cy, 980, 680), 14.0f * fs, 0.92f);
+
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 24.0f, 0.10f));
+  g.drawText(U8("通道映射"), C(48, 56, 340, 34), juce::Justification::centredLeft, false);
+  g.setColour(textMuted);
+  g.setFont(sans(fs * 10.5f, 0.05f));
+  g.drawText(U8("渲染布局 → 分析布局 → 设备输出，三层需一一对应（按规范通道名匹配，不隐式重混）"), C(48, 92, 760, 22),
+             juce::Justification::centredLeft, true);
+  g.setColour(hairline);
+  g.fillRect(C(48, 108, 884, 1));
+
+  // 列标题
+  auto colHead = [&](float x, const juce::String& t) {
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 9.0f, 0.12f));
+    g.drawText(t, C(x, 146, 280, 16), juce::Justification::centredLeft, false);
+  };
+  colHead(48, U8("渲染输出  ") + juce::String(s.renderLayout.empty() ? "-" : s.renderLayout));
+  colHead(360, U8("内部分析  ") + juce::String(s.isaLayout.empty() ? "-" : s.isaLayout));
+  colHead(672, U8("设备通道  ") + juce::String(s.deviceLayout.empty() ? "-" : s.deviceLayout));
+
+  if (!s.hasSession) {
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 12.0f, 0.04f));
+    g.drawText(U8("未加载媒体：打开文件或进入演示后，这里显示真实的三层通道映射"), C(48, 300, 884, 30),
+               juce::Justification::centred, true);
+  } else {
+    const int rowsN = juce::jmin(12, static_cast<int>(s.renderChNames.size()));
+    int unmapped = 0, offset = 0;
+    juce::String firstOffset, unmappedNames;
+    for (int i = 0; i < rowsN; ++i) {
+      const float y = 178.0f + static_cast<float>(i) * 36.0f;
+      if (i % 2 == 0) {
+        g.setColour(hex(0x100D0B).withAlpha(0.7f));
+        g.fillRoundedRectangle(C(40, y - 4, 900, 34), 6.0f * fs);
+      }
+      const juce::String rn(s.renderChNames[static_cast<size_t>(i)]);
+      const int ri = i < static_cast<int>(s.renderToIsa.size()) ? s.renderToIsa[static_cast<size_t>(i)] : -1;
+      const int dj = (ri >= 0 && ri < static_cast<int>(s.isaToDevice.size())) ? s.isaToDevice[static_cast<size_t>(ri)] : -1;
+      const juce::String isaName = (ri >= 0 && ri < static_cast<int>(s.isaChNames.size()))
+                                       ? juce::String(s.isaChNames[static_cast<size_t>(ri)])
+                                       : juce::String();
+      const juce::String devName = (dj >= 0 && dj < static_cast<int>(s.deviceChNames.size()))
+                                       ? juce::String(s.deviceChNames[static_cast<size_t>(dj)])
+                                       : juce::String();
+
+      g.setColour(textSecondary);
+      g.setFont(mono(fs * 10.0f, 0.04f));
+      g.drawText(rn, C(48, y + 2, 44, 22), juce::Justification::centredLeft, false);
+
+      const auto bar = C(96, y + 6, 190, 14);
+      g.setColour(hex(0x0A0806));
+      g.fillRoundedRectangle(bar, 4.0f * fs);
+      if (ri >= 0) {
+        g.setColour(channelColour(i % 12).withAlpha(0.24f));
+        g.fillRoundedRectangle(bar, 4.0f * fs);
+        g.setColour(hairline2);
+        g.drawRoundedRectangle(bar.reduced(0.5f), 4.0f * fs, 1.0f);
+      }
+
+      g.setColour(gold3);
+      g.setFont(mono(fs * 11.0f, 0.02f));
+      g.drawText(U8("→"), C(358, y + 2, 18, 22), juce::Justification::centred, false);
+      g.setColour(textSecondary);
+      g.setFont(mono(fs * 10.0f, 0.04f));
+      g.drawText(ri >= 0 ? (U8("ch") + juce::String(ri).paddedLeft('0', 2) + U8(" · ") + isaName)
+                         : juce::String(U8("— 静音")),
+                 C(388, y + 2, 240, 22), juce::Justification::centredLeft, false);
+
+      g.setColour(gold3);
+      g.setFont(mono(fs * 11.0f, 0.02f));
+      g.drawText(U8("→"), C(666, y + 2, 18, 22), juce::Justification::centred, false);
+      const auto outBox = C(700, y + 2, 120, 22);
+      g.setColour(hex(0x141110));
+      g.fillRoundedRectangle(outBox, 5.0f * fs);
+      g.setColour(hairline);
+      g.drawRoundedRectangle(outBox.reduced(0.5f), 5.0f * fs, 1.0f);
+      g.setColour(textPrimary);
+      g.setFont(mono(fs * 9.0f, 0.04f));
+      g.drawText(dj >= 0 ? (U8("OUT ") + juce::String(dj + 1) + U8(" · ") + devName) : juce::String(U8("—")),
+                 outBox, juce::Justification::centred, true);
+
+      juce::String status;
+      juce::Colour sc = sage;
+      bool isWarn = false;
+      if (dj < 0) {
+        status = ri < 0 ? U8("静音") : U8("未输出");
+        isWarn = ri >= 0;
+        ++unmapped;
+        if (!unmappedNames.isEmpty()) unmappedNames += " / ";
+        unmappedNames += rn;
+      } else if (devName == rn && dj == i) {
+        status = U8("匹配");
+      } else {
+        status = devName == rn ? U8("偏移") : U8("名称不符");
+        isWarn = true;
+        ++offset;
+        if (firstOffset.isEmpty()) {
+          firstOffset = U8("第 ") + juce::String(i + 1) + U8(" 路（") + rn + U8("）映射到设备 ") +
+                        juce::String(dj + 1) + U8(" 号口（") + devName + U8("）");
+        }
+      }
+      if (isWarn) sc = hex(0xE0A050);
+      g.setColour(sc);
+      g.setFont(sans(fs * 9.5f, 0.05f));
+      g.drawText(status, C(840, y + 2, 96, 22), juce::Justification::centredLeft, false);
+    }
+
+    g.setColour(hairline2.withAlpha(0.4f));
+    g.fillRect(C(48, 626, 884, 1));
+    juce::String msg;
+    juce::Colour mc = sage;
+    if (offset > 0) {
+      mc = hex(0xE0A050);
+      msg = firstOffset + U8("，建议检查通道顺序");
+      if (unmapped > 0) msg += U8("；另有 ") + juce::String(unmapped) + U8(" 路未输出");
+    } else if (unmapped > 0) {
+      mc = hex(0xE0A050);
+      msg = juce::String(unmapped) + U8(" 路渲染通道未到达设备（") + unmappedNames +
+            U8("；设备布局 ") + juce::String(s.deviceLayout) + U8(" 仅 ") +
+            juce::String(s.deviceChannels) + U8(" 通道）");
+    } else {
+      msg = U8("三层一一对应，全部渲染通道已路由到设备");
+    }
+    g.setColour(mc);
+    g.setFont(sans(fs * 9.5f, 0.04f));
+    g.drawText(msg, C(48, 646, 620, 22), juce::Justification::centredLeft, true);
+
+    if (engToast_.isNotEmpty()) {
+      g.setColour(gold2);
+      g.setFont(mono(fs * 8.5f, 0.02f));
+      g.drawText(engToast_, C(48, 600, 620, 20), juce::Justification::centredLeft, true);
+    }
+  }
+
+  // 底部按钮：导出 CSV（金色）/ 返回分析（幽灵）——均为真实动作
+  {
+    const auto exp = C(812, 638, 120, 36);
+    juce::ColourGradient goldGrad(gold1, exp.getX(), exp.getY(), gold3, exp.getX(), exp.getBottom(), false);
+    goldGrad.addColour(0.55, gold2);
+    g.setGradientFill(goldGrad);
+    g.fillRoundedRectangle(exp, 7.0f * fs);
+    g.setColour(hex(0x1A1208));
+    g.setFont(sans(fs * 10.5f, 0.08f));
+    g.drawText(U8("导出 CSV"), exp, juce::Justification::centred, false);
+    engMapCsvRect_ = exp.toNearestInt();
+
+    const auto back = C(690, 638, 110, 36);
+    g.setColour(gold2.withAlpha(0.55f));
+    g.drawRoundedRectangle(back.reduced(0.5f), 7.0f * fs, 1.0f);
+    g.setColour(gold1);
+    g.setFont(sans(fs * 10.5f, 0.08f));
+    g.drawText(U8("返回分析"), back, juce::Justification::centred, false);
+    engMapBackRect_ = back.toNearestInt();
+  }
+}
+
+void MainComponent::exportChannelMapCsv() {
+  const PlayerSnapshot s = engine_.snapshot();
+  const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+  const auto file = reportDirectory().getChildFile("luminous_channelmap_" + stamp + ".csv");
+  juce::String csv;
+  csv << "render_index,render_name,isa_index,isa_name,device_index,device_name,status\r\n";
+  const int rowsN = static_cast<int>(s.renderChNames.size());
+  for (int i = 0; i < rowsN; ++i) {
+    const juce::String rn(s.renderChNames[static_cast<size_t>(i)]);
+    const int ri = i < static_cast<int>(s.renderToIsa.size()) ? s.renderToIsa[static_cast<size_t>(i)] : -1;
+    const int dj = (ri >= 0 && ri < static_cast<int>(s.isaToDevice.size())) ? s.isaToDevice[static_cast<size_t>(ri)] : -1;
+    const juce::String isaName = (ri >= 0 && ri < static_cast<int>(s.isaChNames.size()))
+                                     ? juce::String(s.isaChNames[static_cast<size_t>(ri)])
+                                     : juce::String();
+    const juce::String devName = (dj >= 0 && dj < static_cast<int>(s.deviceChNames.size()))
+                                     ? juce::String(s.deviceChNames[static_cast<size_t>(dj)])
+                                     : juce::String();
+    juce::String status;
+    if (ri < 0) status = U8("静音");
+    else if (dj < 0) status = U8("未输出");
+    else if (devName == rn && dj == i) status = U8("匹配");
+    else status = devName == rn ? U8("偏移") : U8("名称不符");
+    csv << i << "," << csvQuoteFrame(rn) << "," << ri << "," << csvQuoteFrame(isaName) << "," << dj << ","
+        << csvQuoteFrame(devName) << "," << csvQuoteFrame(status) << "\r\n";
+  }
+  if (!file.replaceWithText(csv)) {
+    engToast_ = U8("通道映射导出失败：无法写入 ") + file.getFullPathName();
+  } else {
+    engToast_ = U8("已导出通道映射：") + file.getFileName();
+  }
+  repaint();
+}
+
 void MainComponent::paintEngineering(juce::Graphics& g) {
+  if (engPage_ == 1) { paintChannelMap(g); return; }
   const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
   const float sx = w / 1440.0f, sy = h / 900.0f;
   const float fs = juce::jmin(sx, sy);
@@ -1059,7 +1332,21 @@ void MainComponent::paintEngineering(juce::Graphics& g) {
     juce::String sub = trackName_;
     if (layoutText_.isNotEmpty() && !sub.containsIgnoreCase(layoutText_)) sub += U8("  ·  ") + layoutText_;
     sub += U8("  ·  Engine ") + juce::String(s.engine);
-    g.drawText(sub, R(120, 14, 900, 36), juce::Justification::centredLeft, false);
+    g.drawText(sub, R(120, 14, 660, 36), juce::Justification::centredLeft, true);
+    // A07/A08 页签
+    auto tab = [&](juce::Rectangle<float> rr, const char* label, bool active) {
+      g.setColour(active ? textGold : textMuted);
+      g.setFont(serif(fs * 11.0f, 0.10f));
+      g.drawText(U8(label), rr, juce::Justification::centred, false);
+      if (active) {
+        g.setColour(gold2);
+        g.fillRect(rr.withHeight(2.0f * sy).withY(rr.getBottom() - 2.0f * sy).reduced(16.0f * sx, 0.0f));
+      }
+    };
+    engTabAnalysisRect_ = R(800, 0, 84, 64).toNearestInt();
+    engTabMapRect_ = R(884, 0, 112, 64).toNearestInt();
+    tab(R(800, 0, 84, 64), "分析", true);
+    tab(R(884, 0, 112, 64), "通道映射", false);
 #if JUCE_MAC
     const juce::String backHint = U8("Cmd+Shift+E   返回");
 #else

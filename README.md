@@ -26,6 +26,10 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | A03 演示全屏（PRD §6.9 / §7.5 / §7.8 / §7.9）：`F` 或点击顶栏整体区域进入（`--present` 启动即进入），隐藏全部控件仅保留可视化 + 左上巨型时间码/标题 + 右上布局/渲染标识 + 细节金线；3 s 无鼠标移动隐藏光标；ESC/F 退出，Space 播放暂停，←/→ ±5 s，V 切视图。体积渲染路径的文字由 `LuminousVizView` 用 GL 纹理叠加合成进帧（Windows 上 JUCE OpenGLContext 是独立原生子窗口，会遮挡普通 JUCE 兄弟组件） | ✅ 截图 `design/screenshots/a03_presentation_{classic,volume_gl}.png` | `MainComponent.{h,cpp}`、`LuminousVizView.{h,cpp}` |
 | A07 工程模式·分析（PRD §7.5 / §7.9）：`Cmd/Ctrl+Shift+E`（或 `--engineering` 启动参数，仅进入播放页时）切换；全窗自绘——12 通道电平条（-60..0 dBFS 映射，-6 dBFS 参考线）、12×12 通道相关矩阵（反相 r<-0.5 标红、对角线金色渐变）、响度与声场（Momentary/Short-term/Integrated LUFS、True Peak dBTP（ISA 4× 过采样）、LRA（短时响度 10–95 分位）、扩散度、能量重心方位/仰角）、检查结果（无信号通道 / 反相通道 / 峰值余量 / 欠载，全部由真实 `ic::MeterFrame` 推导）、内容信息与处理状态；「导出报告」写 JSON、`CSV` 写 CSV 到 `文档/LuminousPlayer/reports/`。`PlayerEngine::latestSlotMeter()` 把渲染通道顺序的 MeterFrame 重排为 12 槽位（含相关矩阵上三角） | ✅ 截图 `design/screenshots/a07_engineering_{demo,file}.png`；导出 JSON/CSV 经真实点击验证 | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
 
+| A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（或 `M`/`Tab` 切换），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
+| 可读性（中老年发烧友）：`Theme.h` 统一字号下限——正文/标签/数值最小 13 px、标题最小 14 px，并整体微放大 6%（`sans/serif/mono` 统一生效）；A02/A07/A08 实机截图复核无溢出 | ✅ 截图 `design/screenshots/a02_real_channelcheck.png` 等 | `Theme.h` |
+| 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，`test-media/README.md` 记录来源、探测结果、SHA-256 与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证 | `test-media/README.md` |
+
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
 ```powershell

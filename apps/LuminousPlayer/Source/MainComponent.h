@@ -68,7 +68,9 @@ private:
   void toggleEngineering();
   void exitEngineering();
   void paintEngineering(juce::Graphics& g);
+  void paintChannelMap(juce::Graphics& g);
   void handleEngineeringClick(juce::Point<int> p);
+  void exportChannelMapCsv();
   struct EngCheck {
     bool warn = false;
     juce::String text;
@@ -101,6 +103,8 @@ private:
   bool engineering_ = false;
   juce::String engToast_;
   juce::Rectangle<int> engBackRect_, engReportRect_, engCsvRect_;
+  juce::Rectangle<int> engTabAnalysisRect_, engTabMapRect_, engMapCsvRect_, engMapBackRect_;
+  int engPage_ = 0; // 0 = A07 分析，1 = A08 通道映射
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧
   std::atomic<bool> glOverlayActive_{false};
   // 演示模式文字快照：GL 线程不能裸读消息线程正在改写的 juce::String，统一经锁拷贝

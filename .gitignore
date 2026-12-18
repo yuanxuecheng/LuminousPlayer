@@ -26,7 +26,11 @@ scripts/macos/env.sh
 # ---- OS noise ----
 Thumbs.db
 .DS_Store
-# ---- binary design inputs (fonts shipped separately) ----
+# ---- 本地测试样片（体积大不入库，仅保留 README）----
+test-media/*
+!test-media/README.md
+
+# ---- 二进制设计输入（fonts shipped separately）----
 Docs/Luminous-Fonts/
 *.ttf
 *.otf
