@@ -116,6 +116,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
     if (glOverlayActive_.load(std::memory_order_relaxed)) paintPresentationOverlayTo(g, static_cast<float>(w), static_cast<float>(h));
   });
   startTimerHz(30);
+  loadRecent();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
     loadDemo();
@@ -302,6 +303,16 @@ void MainComponent::layoutFor(int w, int h) {
   const int dzW = 600, dzH = 190;
   dropZone_ = {(w - dzW) / 2, static_cast<int>(h * 0.44), dzW, dzH};
   chooseBtn_ = {w / 2 - 70, dropZone_.getBottom() - 56, 140, 38};
+  // A01 最近播放三卡（286×116，与设计稿一致；按实际条数居中）
+  for (auto& rr : recentRects_) rr = {};
+  const int recentCount = static_cast<int>(std::min<size_t>(recent_.size(), 3));
+  if (recentCount > 0) {
+    constexpr int cardW = 286, cardH = 116, gap = 20;
+    const int total = recentCount * cardW + (recentCount - 1) * gap;
+    const int x0 = (w - total) / 2;
+    const int y = juce::jmax(dropZone_.getBottom() + 16, juce::jmin(dropZone_.getBottom() + 34, h - cardH - 76));
+    for (int i = 0; i < recentCount; ++i) recentRects_[static_cast<size_t>(i)] = {x0 + i * (cardW + gap), y, cardW, cardH};
+  }
   // 控制条：播放键 52 居中偏左；进度条贯穿
   const int ty = transport_.getY() + (kTransportH - 52) / 2;
   playBtn_ = {leftBar_.getRight() + 28, ty, 52, 52};
@@ -321,7 +332,23 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
   if (view_ == View::Welcome) {
-    if (chooseBtn_.contains(p) || dropZone_.contains(p)) openChooser();
+    if (chooseBtn_.contains(p) || dropZone_.contains(p)) { openChooser(); return; }
+    const int n = static_cast<int>(std::min<size_t>(recent_.size(), 3));
+    for (int i = 0; i < n; ++i) {
+      if (!recentRects_[static_cast<size_t>(i)].contains(p)) continue;
+      const auto& e = recent_[static_cast<size_t>(i)];
+      juce::File f(e.path);
+      if (f.existsAsFile()) {
+        loadFile(f);
+      } else {
+        recent_.erase(recent_.begin() + i);
+        saveRecent();
+        errorText_ = U8("找不到该文件，已从最近列表移除");
+        layoutFor(getWidth(), getHeight());
+        repaint();
+      }
+      return;
+    }
     return;
   }
   if (playBtn_.expanded(8).contains(p)) {
@@ -455,6 +482,7 @@ void MainComponent::goWelcome() {
   hintText_ = {};
   errorText_ = {};
   stateText_ = "IDLE";
+  layoutFor(getWidth(), getHeight());
   repaint();
 }
 
@@ -470,6 +498,7 @@ void MainComponent::loadFile(const juce::File& f) {
   view_ = View::Player;
   posSec_ = 0.0;
   hasLufs_ = false;
+  rememberRecentFile(f, engine_.snapshot());
   syncVizLayout();
   if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
@@ -491,6 +520,80 @@ void MainComponent::loadDemo() {
   if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
   repaint();
+}
+
+juce::File MainComponent::recentStoreFile() const {
+  return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+      .getChildFile("LuminousPlayer")
+      .getChildFile("recent.json");
+}
+
+void MainComponent::loadRecent() {
+  recent_.clear();
+  const auto file = recentStoreFile();
+  if (!file.existsAsFile()) return;
+  const juce::var root = juce::JSON::parse(file);
+  const juce::Array<juce::var>* arr = root.getArray();
+  if (!arr) return;
+  for (const auto& item : *arr) {
+    if (auto* o = item.getDynamicObject()) {
+      RecentEntry e;
+      e.path = o->getProperty("path").toString();
+      e.name = o->getProperty("name").toString();
+      e.meta = o->getProperty("meta").toString();
+      e.durationSec = static_cast<double>(o->getProperty("durationSec"));
+      e.lastOpenedMs = static_cast<juce::int64>(o->getProperty("lastOpenedMs"));
+      if (e.path.isEmpty() || !juce::File(e.path).existsAsFile()) continue;
+      if (e.name.isEmpty()) e.name = juce::File(e.path).getFileNameWithoutExtension();
+      if (e.name.isEmpty()) e.name = juce::File(e.path).getFileName();
+      if (e.meta.isEmpty()) e.meta = U8("多声道");
+      recent_.push_back(std::move(e));
+    }
+  }
+  std::sort(recent_.begin(), recent_.end(), [](const RecentEntry& a, const RecentEntry& b) {
+    return a.lastOpenedMs > b.lastOpenedMs;
+  });
+  if (recent_.size() > 3) recent_.resize(3);
+}
+
+void MainComponent::saveRecent() const {
+  juce::Array<juce::var> arr;
+  for (const auto& e : recent_) {
+    auto* o = new juce::DynamicObject();
+    o->setProperty("path", e.path);
+    o->setProperty("name", e.name);
+    o->setProperty("meta", e.meta);
+    o->setProperty("durationSec", e.durationSec);
+    o->setProperty("lastOpenedMs", static_cast<juce::int64>(e.lastOpenedMs));
+    arr.add(juce::var(o));
+  }
+  const auto file = recentStoreFile();
+  const auto dir = file.getParentDirectory();
+  if (!dir.exists()) dir.createDirectory();
+  file.replaceWithText(juce::JSON::toString(juce::var(arr), false));
+}
+
+void MainComponent::rememberRecentFile(const juce::File& f, const PlayerSnapshot& s) {
+  RecentEntry e;
+  e.path = f.getFullPathName();
+  e.name = f.getFileNameWithoutExtension();
+  if (e.name.isEmpty()) e.name = f.getFileName();
+  std::string lay = s.renderLayout.empty() ? s.targetLayout : s.renderLayout;
+  lay = lay.empty() ? std::string("多声道") : lay;
+  lay = viewLayoutName(lay).toStdString();
+  juce::String kind = U8("多声道");
+  if (lay.rfind("7.1.4", 0) == 0 || lay.rfind("5.1.4", 0) == 0) kind = U8("空间音频");
+  else if (lay.rfind("2.0", 0) == 0 || lay.rfind("1.0", 0) == 0) kind = U8("立体声");
+  else if (lay.rfind("5.1", 0) == 0 || lay.rfind("7.1", 0) == 0) kind = U8("多声道");
+  e.meta = juce::String::fromUTF8(lay.c_str()) + U8(" · ") + kind;
+  e.durationSec = s.durationSec;
+  e.lastOpenedMs = juce::Time::currentTimeMillis();
+  recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
+                              [&e](const RecentEntry& x) { return x.path == e.path; }),
+                recent_.end());
+  recent_.insert(recent_.begin(), std::move(e));
+  if (recent_.size() > 3) recent_.resize(3);
+  saveRecent();
 }
 
 void MainComponent::syncVizLayout() {
@@ -732,15 +835,53 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
     g.drawText(U8("选择文件"), b, juce::Justification::centred, false);
   }
 
-  // 底部提示
-  if (errorText_.isNotEmpty()) {
+  // 最近播放三卡（A01：286×116，真实持久化记录，点击重新打开）
+  const int recentCount = static_cast<int>(std::min<size_t>(recent_.size(), 3));
+  for (int i = 0; i < recentCount; ++i) {
+    const auto r = recentRects_[static_cast<size_t>(i)].toFloat();
+    if (r.isEmpty()) continue;
+    juce::ColourGradient cardCol(hex(0x1A1512, 0.92f), r.getX(), r.getY(), hex(0x100D0B, 0.92f), r.getX(), r.getBottom(), false);
+    g.setGradientFill(cardCol);
+    g.fillRoundedRectangle(r, 14.0f);
+    g.setColour(gold3.withAlpha(0.45f));
+    g.drawRoundedRectangle(r.reduced(0.5f), 14.0f, 1.0f);
+    g.setColour(gold1.withAlpha(0.10f));
+    g.drawLine(r.getX() + 14.0f, r.getY() + 1.0f, r.getRight() - 14.0f, r.getY() + 1.0f, 1.0f);
+    // 缩略图：64×64 深底 + 金环 + 金点
+    const juce::Rectangle<float> th(r.getX() + 16.0f, r.getY() + 16.0f, 64.0f, 64.0f);
+    juce::ColourGradient thCol(hex(0x141110), th.getX(), th.getY(), hex(0x070605), th.getX(), th.getBottom(), false);
+    g.setGradientFill(thCol);
+    g.fillRoundedRectangle(th, 8.0f);
+    g.setColour(hairline);
+    g.drawRoundedRectangle(th.reduced(0.5f), 8.0f, 1.0f);
+    g.setColour(gold3.withAlpha(0.60f));
+    g.drawEllipse(th.getCentreX() - 12.0f, th.getCentreY() - 12.0f, 24.0f, 24.0f, 1.0f);
+    g.setColour(gold2);
+    g.fillEllipse(th.getCentreX() - 3.0f, th.getCentreY() - 3.0f, 6.0f, 6.0f);
+    const auto& e = recent_[static_cast<size_t>(i)];
+    const float tx = r.getX() + 96.0f;
+    const float tw = r.getRight() - tx - 16.0f;
+    g.setColour(textPrimary);
+    g.setFont(sans(16.0f, 0.02f));
+    g.drawText(e.name, juce::Rectangle<float>(tx, r.getY() + 18.0f, tw, 24.0f), juce::Justification::centredLeft, true);
+    g.setColour(textMuted);
+    g.setFont(sans(13.0f, 0.02f));
+    g.drawText(e.meta, juce::Rectangle<float>(tx, r.getY() + 46.0f, tw, 20.0f), juce::Justification::centredLeft, true);
+    g.setColour(gold3);
+    g.setFont(mono(13.0f, 0.02f));
+    g.drawText(fmtTime(e.durationSec), juce::Rectangle<float>(tx, r.getY() + 70.0f, tw, 20.0f),
+               juce::Justification::centredLeft, false);
+  }
+
+  // 底部提示（错误放在最近卡下方，避免与最近卡重叠）
+  if (errorText_.isNotEmpty() && errorText_.trim().isNotEmpty()) {
     g.setColour(danger);
-    g.setFont(sans(12.0f, 0.02f));
-    g.drawText(errorText_, juce::Rectangle<float>(0, dropZone_.getBottom() + 18.0f, w, 22.0f),
+    g.setFont(sans(13.0f, 0.02f));
+    g.drawText(errorText_, juce::Rectangle<float>(20.0f, h - 90.0f, w - 40.0f, 24.0f),
                juce::Justification::centred, true);
   }
   g.setColour(textMuted);
-  g.setFont(sans(11.0f, 0.04f));
+  g.setFont(sans(13.0f, 0.04f));
   g.drawText(U8("按回车进入 Mock 7.1.4 演示 · 设计规范 v1.2 黑金 · 1440×900"), juce::Rectangle<float>(0, h - 46.0f, w, 22.0f),
              juce::Justification::centred, false);
 }

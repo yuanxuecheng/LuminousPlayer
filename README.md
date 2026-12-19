@@ -4,7 +4,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 设计输入：`Docs/Luminous-Player-PRD.md`（v1.3）、`Docs/mastergo-design-pack/mastergo/`（v1.2 黑金设计包）。
 
-## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染 + A05 设备与房间）
+## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染 + A05 设备与房间 + A01 最近播放）
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
@@ -29,6 +29,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（或 `M`/`Tab` 切换），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
 | A04「播放方式」对话框（PRD §7.5 / §7.8）：播放页顶栏 ⚙ 打开 720×560 三卡（自动 / 沉浸渲染 / 系统渲染，自动带「推荐」徽章）；点击「应用」调用 `PlayerEngine::setEnginePreference` → `ic::Session::switchEngine`（Auto 走决策矩阵，Immersive 强制 Engine A，System 强制 Engine B），不重建解码器、保持播放位置；顶部 Toast 提示切换结果与 `ic::reasonTextZh` 中文理由（2.8 s 自动消失），底部显示当前引擎/决策理由与「当前文件：容器 / 编码」；对话框打开时隐藏原生 GL 体积渲染子窗（避免遮挡自绘面板），关闭后恢复。Windows 开发版 Engine B 为逻辑切换（实际仍由 A 链路出声，界面如实标注） | ✅ 截图 `design/screenshots/a04_playback_mode.png`、`a04_switch_toast.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`ic::Session::decision()` |
 | A05「声音从哪里出来」设备与房间（PRD §7.5 / 画板 `A05_DeviceRoom.svg`）：A02 左栏底部固定入口按钮打开 980×700 黑金对话框，6 张布局卡（2.0/5.1/7.1/5.1.4/7.1.4/自定义（待开放，点击如实提示）），每卡用 `ic::makeBuiltinLayout` 真实方位/仰角投影绘制声场示意；「逐只试音」按 12 个真实通道名槽位逐只播放 880 Hz 正弦（1.1 s + 0.1 s 间隔，15 ms 淡入淡出，直接写入当前输出设备的物理通道；设备未覆盖声道变灰并给出真实未覆盖提示，不可点出声）；「延迟校准」如实展示驱动报告延迟（`latencyFrames/sampleRate`）并注明「未做声学回环」，「重新读取延迟」仅刷新驱动延迟；「应用」调用 `PlayerEngine::setTargetLayout`，暂停并重开当前文件/演示以新目标布局重建会话并恢复原播放位置（Mock 演示按所选布局真实生成通道；JOC 文件按新预设重新调用 OpenJOC 渲染并重建缓存；非 JOC 文件不做上混，Toast 如实提示实际渲染布局）。**实测**：`channelcheck-ddplus_480.mp4`（EAC3 5.1）切 5.1.4 后 Toast「目标布局已设为 5.1.4（10 只音箱）；当前文件实际渲染 5.1(side)（不做上混）」；Dolby 官方 7.1.4 测试音 TFL 30 s 片段切 5.1.4 后 OpenJOC 兼容渲染完成（缓存 WAV `ch7 TFL RMS -21.39 dB`，12→10 声道重排正确），实机播放时 `Ltf` 电平条真实起表、状态 `PLAYING` | ✅ 截图 `design/screenshots/a05_room_dialog.png`、`a05_speaker_tone.png`、`a05_select_514.png`、`a05_apply_toast.png`、`a05_joc_514_playing.png` | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`JuceAudioOutput.{h,cpp}`、`ic::makeBuiltinLayout` |
+| A01 欢迎页 · 最近播放（PRD §7.5 画板 `A01_Welcome.svg`）：真实读取成功打开过的文件记录（最多 3 条，按最近打开排序，去重，文件不存在自动剔除），持久化到 `%APPDATA%\LuminousPlayer\recent.json`（macOS 为 Application Support 对应目录）；卡片显示文件名、实际渲染布局 + 类别（空间音频/多声道/立体声）、时长，点击重新打开，找不到文件时移除并提示；按实际条数居中排布（286×116）。实测：依次打开 `channelcheck-ddplus_480.mp4`、TFL 30 s 片段、`H264_EAC3.mkv` 后返回欢迎页显示 3 张真实最近卡，点击第一张成功重开（JOC 7.1.4 播放中 `Ltf` 起表） | ✅ 截图 `design/screenshots/a01_recent_cards.png` | `MainComponent.{h,cpp}` |
 | 可读性（中老年发烧友）：`Theme.h` 统一字号下限——正文/标签/数值最小 13 px、标题最小 14 px，并整体微放大 6%（`sans/serif/mono` 统一生效）；A02/A07/A08 实机截图复核无溢出 | ✅ 截图 `design/screenshots/a02_real_channelcheck.png` 等 | `Theme.h` |
 | 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、Dolby OTT Kit / Dolby Developer / Heimkino Atmos 测试页、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，含 Dolby 官方 E-AC-3 JOC 样片与 7.1.4 测试音：`dolby_official_livingroom_atmos_720p.{mp4,mkv}`、`dolby_official_voices_ddp_joc_audio.mp4`、`dolby_official_test_tones_7_1_4_atmos.mp4`、`dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4`、`dolby_official_amaze_atmos.mp4`、`dolby_developer_{shattered,universe_fury2}_atmos.mp4`；`test-media/README.md` 记录来源、探测结果、SHA-256、渲染结论与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证（JOC MP4 交叉一致、置信度 HIGH） | `test-media/README.md` |
 | 可视化房间环境贴合暖黑金 UI：`volume.frag` 的房间框线/FRONT 字/低音音箱/地板网格/LFE 光池/背景空气改为暖黑底 + 古铜金发丝线 + 极淡铜金径向微光与室内薄暖雾（`RenderCoreGl.h` 兜底底色同步）；声像球与扬声器分区分色保持原 Luminous 规则不动；非体素化，保留解析式盒边界薄雾 | ✅ 截图 `design/screenshots/a02_warm_room_channelcheck.png` | `libs/luminous-viz/render/shaders/volume.frag`、`render/src/RenderCoreGl.h` |
@@ -49,7 +50,8 @@ cmake -S . -B build/windows-gui -G "Visual Studio 18 2026" -A x64 -DLP_BUILD_GUI
 cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_selftest --parallel 6
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Debug/Luminous Player.exe
 #       build/windows-gui/apps/LuminousPlayer/lp_audio_selftest_artefacts/Debug/lp_audio_selftest.exe
-# 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 回车进入 Mock 7.1.4 演示）
+# 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 点击最近播放卡 / 回车进入 Mock 7.1.4 演示）
+#       最近播放持久化在 %APPDATA%\LuminousPlayer\recent.json（最多 3 条，只显示真实存在文件）
 #       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
 #       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染；顶栏「视图」或 V 键随时切换）
 #       `--present` = 启动后直接进入 A03 演示全屏（`--demo --present` 或 `<文件> --present`）

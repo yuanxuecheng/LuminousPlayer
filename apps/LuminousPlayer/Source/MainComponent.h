@@ -101,6 +101,18 @@ private:
   void loadDemo();
   void openChooser();
   void goWelcome();
+  // A01 最近播放：本地 JSON 持久化（最多 3 条，只保留真实存在文件）
+  struct RecentEntry {
+    juce::String path;
+    juce::String name;
+    juce::String meta;
+    double durationSec = 0.0;
+    juce::int64 lastOpenedMs = 0;
+  };
+  juce::File recentStoreFile() const;
+  void loadRecent();
+  void saveRecent() const;
+  void rememberRecentFile(const juce::File& f, const PlayerSnapshot& s);
   void toggleVizMode();
   void syncVizLayout();
   void seekBy(double deltaSec);
@@ -197,6 +209,8 @@ private:
   // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）
   juce::Rectangle<int> topBar_, leftBar_, rightBar_, center_, transport_, statusBar_;
   juce::Rectangle<int> logoRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
+  std::vector<RecentEntry> recent_;
+  std::array<juce::Rectangle<int>, 3> recentRects_{};
   juce::Rectangle<int> vizToggleRect_, vizRect_;
   juce::Rectangle<int> topFullRect_, ctrlFullRect_;
   std::unique_ptr<juce::FileChooser> chooser_;
