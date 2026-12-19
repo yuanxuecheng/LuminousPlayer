@@ -236,6 +236,9 @@ TEST_CASE("session / 播放：解码线程 → 环形缓冲 → 假输出泵 →
   CHECK(lf.rmsDb[2] <= -199.0f);
   CHECK(lf.lufsM > -20.0f && lf.lufsM < 0.0f);
   CHECK(lf.hostTime > 0);
+  CHECK(lf.hoa[0] > 0.01f);              // HOA W：L/R 有信号
+  CHECK(lf.hoa[3] > 0.01f);              // HOA X（前）：L/R 都在前方
+  CHECK(std::fabs(lf.hoa[1]) < 0.01f);   // HOA Y（左）：L/R 对称抵消
   CHECK_EQ(s->stats().framesUnderrun + 0 >= 0, true);
 
   // 暂停

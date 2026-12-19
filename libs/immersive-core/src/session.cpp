@@ -391,6 +391,7 @@ struct Session::Impl {
         MeterFrame mf = std::move(o.frame);
         mf.truePeakDb = o.truePeakDb;
         mf.lra = o.lra;
+        for (int m = 0; m < 9; ++m) mf.hoa[m] = o.hoa[m];
         std::function<void(const MeterFrame&)> cb;
         {
           std::lock_guard<std::mutex> g(cbMutex);

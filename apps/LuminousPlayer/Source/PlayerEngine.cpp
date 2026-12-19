@@ -239,6 +239,7 @@ struct PlayerEngine::Impl {
       slotMeter.lufsI = mf.lufsI;
       slotMeter.lra = mf.lra;
       slotMeter.diffuseness = mf.diffuseness;
+      for (int m = 0; m < 9; ++m) slotMeter.hoa[m] = mf.hoa[m];
       for (int a = 0; a < 3; ++a) slotMeter.energy[a] = mf.energy[a];
       for (int sl = 0; sl < kSlots; ++sl) {
         slotMeter.rmsDb[static_cast<size_t>(sl)] = rms[static_cast<size_t>(sl)];

@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- （两者）**视觉编码口径与 M4 HOA 接入**：顶栏经典视图文案改为「视图：经典金球·对照 ⇄」（宽度 196），主视图底部提示明确「位置=声道方位 · 亮度=电平 · 颜色=频段」，经典金球底部提示明确为整体能量/扩散参照、不用于逐声道定位；`ic::MeterFrame` 尾部追加二阶 HOA 9 系数（ACN/N3D），`Session` → `PlayerEngine::slotMeter` 全链路复制，A07「响度与声场」新增 HOA 二阶 9 系数与坐标说明（`design/screenshots/a07_hoa_demo.png`），诊断导出 `metrics.spatial.hoa` 写入系数与标签；`ic_selftest` 新增 HOA 会话级断言（L/R 对称：W>0、X>0、Y≈0，checks 1850→1853）。
 - （两者）**品牌名与可视化切换显性化**：A01/A02 左上角品牌名由旧「◉ LUMINOUS」更正为 **Luminous Player**（保留金色圆点标记）；顶栏视图切换文案改为「视图：体积渲染 ⇄ / 视图：经典金球 ⇄」并加宽到 176 px，明确可来回切换；默认启动仍为原 Luminous 体积渲染多球视图（`--classic` 只作为经典金球对照截图开关）。实机合成截图 `design/screenshots/a02_luminous_multiball_demo.png`（默认多球 + 暖黑金房间 + 新品牌名）。
 - （两者）**A05 目标房间布局持久化**：应用布局后写入 `%APPDATA%\LuminousPlayer\settings.json`（`targetLayout`），启动时 `MainComponent::loadSettings()` 读取并校验预设后恢复，`openFile/openDemo` 自动沿用；实测应用 5.1.4 后重启直接打开 TFL 30 s 片段，左栏显示「全景声 JOC · 5.1.4」、底部 `渲染布局 5.1.4 (10 ch)`、A05 对话框默认选中 5.1.4 且无「待应用」，实机截图 `design/screenshots/a05_persisted_joc_514.png`、`a05_persisted_dialog.png`。
 - （两者）**A01 欢迎页·最近播放列表（PRD §7.5 A01）**：`MainComponent` 新增本地 JSON 持久化最近打开文件（最多 3 条，按 `lastOpenedMs` 倒序去重，路径不存在自动跳过/移除），存储位置 `%APPDATA%\LuminousPlayer\recent.json`（macOS 为 `Application Support/LuminousPlayer/recent.json`）；欢迎页按设计稿 286×116 三卡卡片（深底金框、圆形声场缩略图、文件名、真实渲染布局 + 类别「空间音频/多声道/立体声」、时长），按实际条数居中；点击真实文件重新打开，失效路径移除并提示。实测依次打开 `channelcheck-ddplus_480.mp4`、TFL 30 s 片段、`H264_EAC3.mkv` 后返回欢迎页显示 3 张真实卡，点击第一张成功重开（JOC 7.1.4 播放中 `Ltf` 起表）；截图 `design/screenshots/a01_recent_cards.png`。

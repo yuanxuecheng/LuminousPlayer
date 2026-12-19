@@ -35,6 +35,8 @@ struct MeterFrame {
   std::vector<float> truePeakDb;
   // 响度范围 LRA（LU，短时响度 10–95 分位，每 1 s 采样）；数据不足（<2 个短时样本）为 NaN
   float lra = std::numeric_limits<float>::quiet_NaN();
+  // v1.2 尾部追加（PRD §6.8 M4）：二阶 HOA 9 系数（ACN 顺序，N3D 归一化；0=W,1=Y,2=Z,3=X,4=XY,5=YZ,6=Z²,7=XZ,8=X²−Y²）
+  float hoa[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
   // 打包索引入口：i<j 返回 corr 下标；i==j 返回 -1（对角线恒 1）；越界/非法返回 -1。
   static int corrIndex(int i, int j, int n) noexcept {

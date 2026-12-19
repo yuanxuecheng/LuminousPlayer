@@ -295,8 +295,8 @@ void MainComponent::layoutFor(int w, int h) {
   center_ = {kSideW, bodyTop, w - 2 * kSideW, bodyH};
 
   logoRect_ = {24, 20, 180, 32};
-  // 顶栏右侧「视图」切换开关（Luminous 体积渲染 / 经典金球）
-  vizToggleRect_ = {topBar_.getRight() - 280, 22, 176, 28};
+  // 顶栏右侧「视图」切换开关（Luminous 体积渲染 / 经典金球·对照）
+  vizToggleRect_ = {topBar_.getRight() - 300, 22, 196, 28};
   // 中区可视化区域：底部留 40px 给提示文字（GL 子组件不盖住它）
   vizRect_ = center_.withTrimmedBottom(40);
   if (viz_) viz_->setBounds(vizRect_);
@@ -949,7 +949,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.drawRoundedRectangle(vr.reduced(0.5f), 14.0f, 1.0f);
       g.setColour(volumeViz_ ? textGold : textSecondary);
       g.setFont(sans(11.0f, 0.04f));
-      g.drawText(volumeViz_ ? U8("视图：体积渲染 ⇄") : U8("视图：经典金球 ⇄"), vr,
+      g.drawText(volumeViz_ ? U8("视图：体积渲染 ⇄") : U8("视图：经典金球·对照 ⇄"), vr,
                  juce::Justification::centred, false);
     }
     // 右侧图标
@@ -1099,8 +1099,8 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
   if (!volumeViz_) {
     paintSphere(g, center_.toFloat());
   } else {
-    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 实时分析 · 拖动环绕 / 滚轮缩放 / 双击复位"))
-                                                : U8("播放中 · 拖动环绕 / 滚轮缩放 / 双击复位"))
+    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 位置=声道方位 · 亮度=电平 · 颜色=频段"))
+                                                : U8("播放中 · 位置=声道方位 · 亮度=电平 · 颜色=频段 · 拖动环绕/缩放"))
                                        : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
                                                                 : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
     g.setColour(textMuted);
@@ -2461,6 +2461,35 @@ void MainComponent::paintEngineering(juce::Graphics& g) {
     g.setFont(sans(fs * 10.0f, 0.04f));
     g.drawText(feel, R(700, 742, 240, 20), juce::Justification::centredLeft, false);
 
+    // M4：二阶 HOA 9 系数（ACN/N3D；不越过 ic::MeterFrame 契约）
+    {
+      g.setColour(textMuted);
+      g.setFont(sans(fs * 9.0f, 0.04f));
+      g.drawText(U8("HOA 二阶（ACN/N3D）"), R(700, 764, 240, 16), juce::Justification::centredLeft, false);
+      const bool hoaNonZero = live && [&] {
+        for (int i = 0; i < 9; ++i) if (std::fabs(m.hoa[i]) > 1e-6f) return true;
+        return false;
+      }();
+      auto f3 = [](float v) {
+        if (std::fabs(v) < 0.0005f) v = 0.0f; // 避免显示 -0.000
+        return juce::String::formatted("%.3f", static_cast<double>(v));
+      };
+      g.setColour(textSecondary);
+      g.setFont(mono(fs * 8.5f, 0.01f));
+      if (hoaNonZero) {
+        g.drawText("W " + f3(m.hoa[0]) + "  Y " + f3(m.hoa[1]) + "  Z " + f3(m.hoa[2]),
+                   R(700, 780, 244, 14), juce::Justification::centredLeft, true);
+        g.drawText("X " + f3(m.hoa[3]) + "  XY " + f3(m.hoa[4]) + "  YZ " + f3(m.hoa[5]),
+                   R(700, 793, 244, 14), juce::Justification::centredLeft, true);
+        g.drawText("Z2 " + f3(m.hoa[6]) + "  XZ " + f3(m.hoa[7]) + "  X2-Y2 " + f3(m.hoa[8]),
+                   R(700, 806, 244, 14), juce::Justification::centredLeft, true);
+        g.setColour(textMuted);
+        g.drawText(U8("坐标：X 前 / Y 左 / Z 上"), R(700, 820, 244, 14), juce::Justification::centredLeft, true);
+      } else {
+        g.drawText(U8("— 等待声场数据"), R(700, 780, 244, 14), juce::Justification::centredLeft, false);
+      }
+    }
+
     // 诊断报告导出为隐藏调试功能（Ctrl/Cmd+Alt+Shift+D），不在此绘制面向用户的导出按钮（PRD §16.5）
     if (engToast_.isNotEmpty()) {
       g.setColour(gold2);
@@ -2692,6 +2721,17 @@ void MainComponent::exportDiagnosticReport() {
       spatial.getDynamicObject()->setProperty("elevationDeg",
                                               std::atan2(ez, horiz) * 180.0 / static_cast<double>(kPi));
     }
+    juce::Array<juce::var> hoaArr;
+    hoaArr.add("W"); hoaArr.add("Y"); hoaArr.add("Z"); hoaArr.add("X");
+    hoaArr.add("XY"); hoaArr.add("YZ"); hoaArr.add("Z2"); hoaArr.add("XZ"); hoaArr.add("X2-Y2");
+    juce::Array<juce::var> hoaValArr;
+    for (int i = 0; i < 9; ++i) hoaValArr.add(static_cast<double>(m.hoa[i]));
+    juce::var hoaObj(new juce::DynamicObject());
+    hoaObj.getDynamicObject()->setProperty("order", 2);
+    hoaObj.getDynamicObject()->setProperty("normalization", "N3D");
+    hoaObj.getDynamicObject()->setProperty("orderLabels", juce::var(hoaArr));
+    hoaObj.getDynamicObject()->setProperty("values", juce::var(hoaValArr));
+    spatial.getDynamicObject()->setProperty("hoa", hoaObj);
     metrics.getDynamicObject()->setProperty("spatial", spatial);
 
     juce::Array<juce::var> chArr;
@@ -2811,7 +2851,8 @@ void MainComponent::paintSphere(juce::Graphics& g, juce::Rectangle<float> area) 
   if (!presentation_) {
     g.setColour(textMuted);
     g.setFont(sans(11.0f, 0.08f));
-    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 实时分析")) : U8("播放中 · 实时分析"))
+    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 经典金球（对照）· 整体能量/扩散参照"))
+                                                : U8("经典金球（对照）· 整体能量/扩散参照 · 拖动环绕 / 滚轮缩放 / 双击复位"))
                                        : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
                                                                 : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
     g.drawText(hint, juce::Rectangle<float>(area.getX(), cy + r + 36.0f, w, 18.0f), juce::Justification::centred, false);
