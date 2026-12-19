@@ -188,6 +188,8 @@ private:
   bool firstRunDone_ = false;
   int onboardStep_ = 0;    // 0 从哪出声音 / 1 逐只试音 / 2 完成
   int onboardChoice_ = 2;  // 0 耳机 2.0 / 1 电视 5.1 / 2 多只音箱 7.1.4
+  int onboardEngineChoice_ = 0; // 0 自动 / 1 沉浸渲染 Engine A / 2 系统渲染 Engine B
+  std::array<juce::Rectangle<int>, 3> onboardEngineRect_{};
   std::array<juce::Rectangle<int>, 3> onboardOptRect_{};
   juce::Rectangle<int> onboardPrevRect_, onboardNextRect_, onboardSkipRect_, onboardToneStartRect_;
   bool roomSlotRoutable_[12] = {};

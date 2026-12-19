@@ -260,8 +260,10 @@ juce::String MainComponent::accessibleDescription() {
                 U8(" 声道，本布局可试 ") + juce::String(routable) + U8(" / ") + juce::String(static_cast<int>(slots.size())) +
                 U8(" 只音箱。响一只、亮一只；灰色声道表示当前输出设备未覆盖，不会出声。"));
     } else {
+      static const char* kEngSummary[3] = {"自动选择（推荐）", "沉浸渲染 Engine A", "系统渲染 Engine B"};
       parts.add(U8("已选场景：") + U8(kOnboardCards[choice].title) + U8("，目标布局 ") + juce::String(preset) + U8("，") +
-                juce::String(ic::makeBuiltinLayout(preset).channelCount()) + U8(" 只音箱。按回车开始聆听。"));
+                juce::String(ic::makeBuiltinLayout(preset).channelCount()) + U8(" 只音箱；默认播放方式：") +
+                U8(kEngSummary[std::clamp(onboardEngineChoice_, 0, 2)]) + U8("。按 1 自动、2 沉浸、3 系统切换，按回车开始聆听。"));
     }
   } else if (licenseDlg_) {
     parts.add(U8("开源许可与第三方组件：JUCE 8（AGPLv3 或商业许可）、原 Luminous 可视化内核（AGPLv3）、OpenJOC 0.22.1（Apache 2.0）、FFmpeg/FFprobe（LGPL/GPL，外部调用）、思源黑体与思源宋体（OFL 1.1）、JetBrains Mono（OFL 1.1）。本软件为非 Dolby 认证的本地播放器。按 Escape 关闭。"));
@@ -338,6 +340,12 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
       }
       const auto tr = onboardToneStartRect_;
       add(tr, roomToneRunning_ ? U8("停止试音") : U8("开始逐只试音"), [this, tr] { handleOnboardClick(tr.getCentre()); });
+    } else {
+      static const char* kEng[3] = {"自动选择（推荐）", "沉浸渲染 Engine A", "系统渲染 Engine B"};
+      for (int i = 0; i < 3; ++i) {
+        const auto rect = onboardEngineRect_[static_cast<size_t>(i)];
+        add(rect, U8("默认播放方式：") + U8(kEng[i]), [this, rect] { handleOnboardClick(rect.getCentre()); });
+      }
     }
     if (onboardStep_ > 0) {
       const auto pr = onboardPrevRect_;
@@ -855,6 +863,11 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
       if (kc == juce::KeyPress::leftKey) { setOnboardStep(0); return true; }
       if (key == juce::KeyPress::returnKey || kc == juce::KeyPress::rightKey) { setOnboardStep(2); return true; }
     } else {
+      if (tc >= '1' && tc <= '3') {
+        onboardEngineChoice_ = tc - '1';
+        repaint();
+        return true;
+      }
       if (kc == juce::KeyPress::leftKey) { setOnboardStep(1); return true; }
       if (key == juce::KeyPress::returnKey) { finishOnboarding(); return true; }
     }
@@ -1423,7 +1436,11 @@ void MainComponent::rememberRecentFile(const juce::File& f, const PlayerSnapshot
 
 void MainComponent::saveSettings() const {
   auto* o = new juce::DynamicObject();
+  const auto pref = engine_.enginePreference();
+  const char* mode = pref == ic::EnginePreference::Immersive ? "immersive"
+                   : (pref == ic::EnginePreference::System ? "system" : "auto");
   o->setProperty("targetLayout", juce::String(engine_.targetLayoutPreset()));
+  o->setProperty("engineMode", juce::String(mode));
   o->setProperty("firstRunDone", firstRunDone_);
   const auto file = settingsStoreFile();
   const auto dir = file.getParentDirectory();
@@ -1441,6 +1458,10 @@ void MainComponent::loadSettings() {
   bool valid = false;
   for (int i = 0; i < kRoomPresetCount; ++i) if (preset == kRoomPresets[i]) valid = true;
   if (valid) engine_.setTargetLayout(preset.toStdString(), nullptr);
+  const juce::String em = o->getProperty("engineMode").toString();
+  if (em == "immersive") engine_.setEnginePreference(ic::EnginePreference::Immersive);
+  else if (em == "system") engine_.setEnginePreference(ic::EnginePreference::System);
+  else if (em == "auto") engine_.setEnginePreference(ic::EnginePreference::Auto);
   if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
 }
 
@@ -2415,6 +2436,7 @@ void MainComponent::handleEngineDialogClick(juce::Point<int> p) {
     const PlayerSnapshot s = engine_.snapshot();
     juce::String msg;
     if (ok) {
+      saveSettings();
       msg = U8("已切换播放方式：Engine ") + juce::String(s.engine.empty() ? "-" : s.engine);
       if (!s.engineReason.empty()) msg += U8(" · ") + juce::String::fromUTF8(s.engineReason.c_str());
     } else {
@@ -3018,11 +3040,14 @@ void MainComponent::setOnboardStep(int step) {
   if (onboardStep_ == 1) {
     roomChoice_ = roomPresetIndex(kOnboardPresets[std::clamp(onboardChoice_, 0, kOnboardCount - 1)]);
     refreshRoomSpeakerState();
+  } else if (onboardStep_ == 2) {
+    const auto pref = engine_.enginePreference();
+    onboardEngineChoice_ = pref == ic::EnginePreference::Immersive ? 1 : (pref == ic::EnginePreference::System ? 2 : 0);
   }
   static const char* kStepAnnounce[3] = {
       "初次引导，第 1 步，共 3 步：声音从哪里出来？请选择使用场景。",
       "初次引导，第 2 步，共 3 步：逐只试音。按空格键开始或停止逐只试音，Tab 可聚焦单只声道，Enter 试听。",
-      "初次引导，第 3 步，共 3 步：设置完成。按回车开始聆听。"};
+      "初次引导，第 3 步，共 3 步：确认设置并选择默认播放方式。按 1 自动、2 沉浸渲染、3 系统渲染，按回车开始聆听。"};
   juce::AccessibilityHandler::postAnnouncement(U8(kStepAnnounce[onboardStep_]),
                                                juce::AccessibilityHandler::AnnouncementPriority::medium);
   if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
@@ -3033,6 +3058,9 @@ void MainComponent::finishOnboarding() {
   focusIdx_ = -1;
   stopRoomTone();
   const std::string preset = kOnboardPresets[std::clamp(onboardChoice_, 0, kOnboardCount - 1)];
+  const ic::EnginePreference pref = onboardEngineChoice_ == 1 ? ic::EnginePreference::Immersive
+                                   : (onboardEngineChoice_ == 2 ? ic::EnginePreference::System : ic::EnginePreference::Auto);
+  engine_.setEnginePreference(pref);
   std::string msg;
   const bool ok = engine_.setTargetLayout(preset, &msg);
   firstRunDone_ = true;
@@ -3083,6 +3111,16 @@ void MainComponent::handleOnboardClick(juce::Point<int> p) {
         repaint();
       }
       return;
+    }
+    return;
+  }
+  if (onboardStep_ == 2) {
+    for (int i = 0; i < 3; ++i) {
+      if (onboardEngineRect_[static_cast<size_t>(i)].contains(p)) {
+        onboardEngineChoice_ = i;
+        repaint();
+        return;
+      }
     }
     return;
   }
@@ -3148,7 +3186,7 @@ void MainComponent::paintOnboardDialog(juce::Graphics& g) {
   static const char* kStepSubs[3] = {
       "选一个最接近的使用场景，我们会帮你预设房间布局；之后可随时在「声音从哪里出来」里细调。",
       "只播放 880 Hz 舒缓短音，音量适中；响一只、亮一只。",
-      "确认一下设置，就可以开始聆听空间音频了。"};
+      "确认一下设置并选择默认播放方式，就可以开始聆听空间音频了。"};
   g.setColour(textPrimary);
   g.setFont(serif(fs * 30.0f, 0.06f));
   g.drawText(U8(kStepTitles[onboardStep_]), C(48, 58, 720, 44), juce::Justification::centredLeft, false);
@@ -3361,24 +3399,46 @@ void MainComponent::paintOnboardDialog(juce::Graphics& g) {
     g.setColour(hairline);
     g.drawRoundedRectangle(card.reduced(0.5f), 14.0f * fs, 1.0f);
     const juce::String devName = s.deviceName.empty() ? U8("未知输出设备") : juce::String::fromUTF8(s.deviceName.c_str());
+    static const char* kEngSummary[3] = {"自动选择（推荐）", "沉浸渲染 Engine A", "系统渲染 Engine B"};
     struct Row { const char* label; juce::String value; };
     const Row rows[4] = {
         {"使用场景", U8(kOnboardCards[choice].title)},
         {"目标布局", juce::String(preset) + U8(" · ") + juce::String(cnt) + U8(" 只音箱")},
-        {"播放方式", U8("自动选择（推荐）")},
+        {"播放方式", U8(kEngSummary[std::clamp(onboardEngineChoice_, 0, 2)])},
         {"输出设备", devName}};
     for (int i = 0; i < 4; ++i) {
-      const float y = 188.0f + static_cast<float>(i) * 60.0f;
+      const float y = 184.0f + static_cast<float>(i) * 50.0f;
       g.setColour(textSecondary);
       g.setFont(sans(fs * 15.5f, 0.04f));
-      g.drawText(U8(rows[i].label), C(76, y, 110, 32), juce::Justification::centredLeft, false);
+      g.drawText(U8(rows[i].label), C(76, y, 110, 30), juce::Justification::centredLeft, false);
       g.setColour(i == 1 ? textGold : textPrimary);
-      g.setFont(i == 1 ? mono(fs * 21.0f, 0.02f) : sans(fs * 20.0f, 0.03f));
-      g.drawText(rows[i].value, C(196, y, 584, 32), juce::Justification::centredLeft, true);
+      g.setFont(i == 1 ? mono(fs * 19.5f, 0.02f) : sans(fs * 18.5f, 0.03f));
+      g.drawText(rows[i].value, C(196, y, 584, 30), juce::Justification::centredLeft, true);
       if (i < 3) {
         g.setColour(hairline2);
-        g.fillRect(C(76, y + 46, 708, 1));
+        g.fillRect(C(76, y + 40, 708, 1));
       }
+    }
+    // ③ 选默认播放方式（自动 / 沉浸 Engine A / 系统 Engine B），随设置持久化
+    static const char* kEngBtns[3] = {"自动（推荐）", "沉浸渲染", "系统渲染"};
+    for (int i = 0; i < 3; ++i) {
+      const auto br = C(196.0f + static_cast<float>(i) * 188.0f, 386.0f, 176.0f, 38.0f);
+      onboardEngineRect_[static_cast<size_t>(i)] = br.toNearestInt();
+      const bool sel = onboardEngineChoice_ == i;
+      if (sel) {
+        juce::ColourGradient gold(gold1, br.getX(), br.getY(), gold3, br.getX(), br.getBottom(), false);
+        g.setGradientFill(gold);
+        g.fillRoundedRectangle(br, 8.0f * fs);
+        g.setColour(hex(0x1A1208));
+      } else {
+        g.setColour(hex(0x120F0C, 0.8f));
+        g.fillRoundedRectangle(br, 8.0f * fs);
+        g.setColour(gold2.withAlpha(0.55f));
+        g.drawRoundedRectangle(br.reduced(0.5f), 8.0f * fs, 1.0f);
+        g.setColour(gold1);
+      }
+      g.setFont(sans(fs * 15.5f, 0.03f));
+      g.drawText(U8(kEngBtns[i]), br, juce::Justification::centred, false);
     }
     g.setColour(textMuted);
     g.setFont(sans(fs * 15.0f, 0.02f));
