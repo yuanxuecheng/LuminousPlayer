@@ -73,6 +73,9 @@ struct PlayerSnapshot {
   int sourceChannels = 0;
   bool hasJOC = false;
   int jocComplexityIndex = -1;
+  // 视频轨（M6 左栏动态封面预览；仅真实非封面图视频流）
+  bool hasVideo = false;
+  std::string videoCodecName;
   bool jocBitstreamChecked = false;
   bool jocBitstreamJoc = false;
   bool jocDec3Present = false;

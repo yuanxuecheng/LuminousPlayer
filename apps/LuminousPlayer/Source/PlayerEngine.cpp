@@ -115,6 +115,8 @@ struct PlayerEngine::Impl {
   int audioStreamIndex = -1, sourceSampleRate = 0, sourceChannels = 0;
   bool hasJOC = false;
   int jocComplexityIndex = -1;
+  bool hasVideo = false;
+  std::string videoCodecName;
   bool jocBitstreamChecked = false, jocBitstreamJoc = false, jocDec3Present = false, jocDec3Joc = false,
        jocCrossVerified = false;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
@@ -412,6 +414,13 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
     impl_->jocDec3Present = at->jocDec3Present;
     impl_->jocDec3Joc = at->jocDec3Joc;
     impl_->jocCrossVerified = at->jocCrossVerified;
+    if (const ic::TrackInfo* vt = info.firstVideo()) {
+      impl_->hasVideo = true;
+      impl_->videoCodecName = vt->codecName;
+    } else {
+      impl_->hasVideo = false;
+      impl_->videoCodecName.clear();
+    }
   }
   impl_->fillMeta(impl_->session.get(), info, at);
   return true;
@@ -704,6 +713,8 @@ void PlayerEngine::close() {
   impl_->jocComplexityIndex = -1;
   impl_->jocBitstreamChecked = impl_->jocBitstreamJoc = false;
   impl_->jocDec3Present = impl_->jocDec3Joc = impl_->jocCrossVerified = false;
+  impl_->hasVideo = false;
+  impl_->videoCodecName.clear();
 }
 
 luminous::AudioVisualData PlayerEngine::vizLatest() const {
@@ -809,6 +820,8 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.jocDec3Present = impl_->jocDec3Present;
   s.jocDec3Joc = impl_->jocDec3Joc;
   s.jocCrossVerified = impl_->jocCrossVerified;
+  s.hasVideo = impl_->hasVideo;
+  s.videoCodecName = impl_->videoCodecName;
   if (impl_->jocDiag) {
     std::lock_guard<std::mutex> dg(impl_->jocDiag->m);
     s.jocRenderMode = impl_->jocDiag->renderMode;

@@ -17,6 +17,8 @@ set(LP_APP_COMMON_SOURCES
   Source/PlayerEngine.h
   Source/LuminousVizView.cpp
   Source/LuminousVizView.h
+  Source/VideoPreview.cpp
+  Source/VideoPreview.h
 )
 set(LP_APP_COMMON_LIBS
   juce::juce_audio_devices

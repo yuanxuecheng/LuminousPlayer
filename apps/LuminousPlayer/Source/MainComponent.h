@@ -13,6 +13,7 @@ using namespace lp::theme;
 #include <vector>
 
 class LuminousVizView;
+class VideoPreview;
 
 // Luminous Player 主界面：A01 欢迎/空状态 + A02 播放中主界面（v1.2 黑金）
 // M2 起：真实文件播放（FfprobeCliProbe → FfmpegCliDecoder → ic::Session → JuceAudioOutput），
@@ -127,6 +128,10 @@ private:
   // 中区可视化：默认「体积渲染」（复用原 Luminous 的 AudioAnalyzer + VolumeRenderer 成型方案），
   // 可切换回 M2 的「经典金球」（2D 射线视图，见 paintSphere）——两套共用同一个真实引擎数据源
   std::unique_ptr<LuminousVizView> viz_;
+  // M6 视频预览：左栏 232×232 动态封面（以音频主时钟同步，不改变中区可视化布局）
+  std::unique_ptr<VideoPreview> videoPreview_;
+  juce::Image videoFrame_;
+  uint64_t videoSeq_ = 0;
   std::unique_ptr<PresentationOverlay> overlay_;
   bool volumeViz_ = true;
   juce::String vizLayoutKey_;

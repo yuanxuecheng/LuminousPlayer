@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "LuminousVizView.h"
 #include "Theme.h"
+#include "VideoPreview.h"
 
 #include "ic/layout.h"
 
@@ -106,6 +107,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   viz_ = std::make_unique<LuminousVizView>(engine_);
   addChildComponent(*viz_);
   viz_->setVisible(false);
+  videoPreview_ = std::make_unique<VideoPreview>();
   // A03 覆盖层（经典视图路径）：透明子组件浮在自绘球体之上
   overlay_ = std::make_unique<PresentationOverlay>(*this);
   addChildComponent(*overlay_);
@@ -142,6 +144,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
 
 MainComponent::~MainComponent() {
   stopTimer();
+  if (videoPreview_) videoPreview_->stop();
   engine_.close();
 }
 
@@ -244,6 +247,23 @@ void MainComponent::timerCallback() {
   publishPresentationModel();
   updatePresentationCursor();
   if (presentation_ && overlay_) overlay_->repaint();
+  // M6 视频预览：以音频主时钟推进；有新帧时转成 juce::Image 供左栏封面绘制
+  if (videoPreview_ && videoPreview_->active()) {
+    videoPreview_->update(posSec_, playing_);
+    uint64_t seq = 0;
+    int sz = 0;
+    std::vector<uint8_t> rgb;
+    if (videoPreview_->copyFrameIfNew(seq, sz, rgb) && sz > 0 &&
+        rgb.size() == static_cast<size_t>(sz) * static_cast<size_t>(sz) * 3) {
+      videoSeq_ = seq;
+      videoFrame_ = juce::Image(juce::Image::RGB, sz, sz, true);
+      juce::Image::BitmapData bd(videoFrame_, juce::Image::BitmapData::writeOnly);
+      const int rowBytes = sz * 3;
+      for (int y = 0; y < sz; ++y) {
+        std::memcpy(bd.getLinePointer(y), rgb.data() + static_cast<size_t>(y) * rowBytes, static_cast<size_t>(rowBytes));
+      }
+    }
+  }
   repaint();
 }
 
@@ -473,6 +493,9 @@ void MainComponent::goWelcome() {
   if (presentation_) exitPresentation();
   if (engineering_) exitEngineering();
   engine_.close();
+  if (videoPreview_) videoPreview_->stop();
+  videoFrame_ = {};
+  videoSeq_ = 0;
   view_ = View::Welcome;
   if (viz_) viz_->setVisible(false);
   vizLayoutKey_.clear();
@@ -499,7 +522,14 @@ void MainComponent::loadFile(const juce::File& f) {
   view_ = View::Player;
   posSec_ = 0.0;
   hasLufs_ = false;
-  rememberRecentFile(f, engine_.snapshot());
+  const PlayerSnapshot snap = engine_.snapshot();
+  rememberRecentFile(f, snap);
+  if (videoPreview_) {
+    videoFrame_ = {};
+    videoSeq_ = 0;
+    if (snap.hasVideo) videoPreview_->start(f.getFullPathName().toStdString(), 232, 12);
+    else videoPreview_->stop();
+  }
   syncVizLayout();
   if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
@@ -517,6 +547,9 @@ void MainComponent::loadDemo() {
   view_ = View::Player;
   posSec_ = 0.0;
   hasLufs_ = false;
+  if (videoPreview_) videoPreview_->stop();
+  videoFrame_ = {};
+  videoSeq_ = 0;
   syncVizLayout();
   if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
@@ -969,21 +1002,31 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     const float pad = 20.0f;
     juce::Rectangle<float> cover(lr.getX() + pad, lr.getY() + 20.0f, 232.0f, 232.0f);
     {
-      juce::ColourGradient cg(bgElevated, cover.getX(), cover.getY(), bgInset, cover.getRight(), cover.getBottom(), false);
-      g.setGradientFill(cg);
-      g.fillRoundedRectangle(cover, 14.0f);
+      if (videoFrame_.isValid()) {
+        // M6：有视频轨时左栏封面显示与音频主时钟同步的真实画面（232×232 RGB）
+        g.saveState();
+        juce::Path clip;
+        clip.addRoundedRectangle(cover, 14.0f);
+        g.reduceClipRegion(clip);
+        g.drawImage(videoFrame_, cover, juce::RectanglePlacement::stretchToFit, false);
+        g.restoreState();
+      } else {
+        juce::ColourGradient cg(bgElevated, cover.getX(), cover.getY(), bgInset, cover.getRight(), cover.getBottom(), false);
+        g.setGradientFill(cg);
+        g.fillRoundedRectangle(cover, 14.0f);
+        // 封面装饰：同心圆 + 光点（无视频轨时）
+        const auto cc = cover.getCentre();
+        for (int i = 0; i < 4; ++i) {
+          const float rr = 24.0f + static_cast<float>(i) * 22.0f;
+          g.setColour((i % 2 == 0 ? gold3 : gold4).withAlpha(0.55f - 0.1f * static_cast<float>(i)));
+          g.drawEllipse(cc.x - rr, cc.y - rr, rr * 2, rr * 2, 1.0f);
+        }
+        juce::ColourGradient dot(gold1, cc.x, cc.y, gold2.withAlpha(0.0f), cc.x + 18.0f, cc.y, true);
+        g.setGradientFill(dot);
+        g.fillEllipse(cc.x - 18.0f, cc.y - 18.0f, 36.0f, 36.0f);
+      }
       g.setColour(gold3.withAlpha(0.55f));
       g.drawRoundedRectangle(cover.reduced(0.5f), 14.0f, 1.0f);
-      // 封面装饰：同心圆 + 光点
-      const auto cc = cover.getCentre();
-      for (int i = 0; i < 4; ++i) {
-        const float rr = 24.0f + static_cast<float>(i) * 22.0f;
-        g.setColour((i % 2 == 0 ? gold3 : gold4).withAlpha(0.55f - 0.1f * static_cast<float>(i)));
-        g.drawEllipse(cc.x - rr, cc.y - rr, rr * 2, rr * 2, 1.0f);
-      }
-      juce::ColourGradient dot(gold1, cc.x, cc.y, gold2.withAlpha(0.0f), cc.x + 18.0f, cc.y, true);
-      g.setGradientFill(dot);
-      g.fillEllipse(cc.x - 18.0f, cc.y - 18.0f, 36.0f, 36.0f);
     }
     float y = cover.getBottom() + 20.0f;
     g.setColour(textPrimary);
