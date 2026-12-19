@@ -181,6 +181,8 @@ struct Session::Impl {
   // ---- 线程 ----
   std::thread decodeThread;
   std::thread analysisThread;
+  std::thread waitReadyThread;
+  std::atomic<bool> waitReadyRunning{false};
   std::atomic<bool> stopDecode{false};
   std::atomic<bool> stopAnalysis{false};
   std::atomic<bool> eof{false};        // 解码器已读到流末尾
@@ -405,6 +407,9 @@ struct Session::Impl {
     stopDecode.store(false);
     decodeThread = std::thread([this] { decodeLoop(); });
   }
+  void joinWaitReadyThread() {
+    if (waitReadyThread.joinable()) waitReadyThread.join();
+  }
   void joinDecodeThread() {
     stopDecode.store(true);
     if (decodeThread.joinable()) decodeThread.join();
@@ -422,6 +427,10 @@ struct Session::Impl {
     if (output && outputStarted.exchange(false)) output->stop();
   }
   void shutdownThreads() {
+    // 若解码器仍在异步准备（如 OpenJOC 整段渲染），先取消以免 join 卡住
+    stopDecode.store(true);
+    if (decoder) decoder->cancel();
+    joinWaitReadyThread();
     joinDecodeThread();
     // 停止分析线程前先唤醒并丢弃未处理块（避免退出卡在等待）
     {
@@ -499,6 +508,7 @@ struct Session::Impl {
     if (minFloats == 0) return;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (ring.size() < minFloats && !eof.load(std::memory_order_acquire) &&
+           state.load(std::memory_order_acquire) != SessionState::Error &&
            std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -669,6 +679,8 @@ bool Session::play() {
   if (st != SessionState::Ready && st != SessionState::Paused && st != SessionState::Ended &&
       st != SessionState::Error)
     return false;
+  if (st == SessionState::Ready && s.decoder && s.decoder->isPreparing() && s.waitReadyRunning.load())
+    return true; // 已在等待后台渲染完成，幂等（不阻塞调用线程）
 
   if (st == SessionState::Ended) {
     // 从头重播
@@ -685,6 +697,51 @@ bool Session::play() {
 
   if (!s.analysisThread.joinable()) s.startAnalysisThread();
   if (!s.decodeThread.joinable()) s.startDecodeThread();
+  if (s.waitReadyThread.joinable()) s.waitReadyThread.join();
+  if (s.decoder && s.decoder->isPreparing()) {
+    // JOC 对象渲染在后台进行：先不启动输出（避免 30 秒静音欠载），
+    // 解码线程在 readFrames 等待就绪；准备完成后由等待线程预卷并启动输出
+    s.waitReadyRunning.store(true, std::memory_order_release);
+    s.waitReadyThread = std::thread([&s] {
+      struct RunningGuard {
+        std::atomic<bool>& flag;
+        ~RunningGuard() { flag.store(false, std::memory_order_release); }
+      } guard{s.waitReadyRunning};
+      while (!s.stopDecode.load(std::memory_order_acquire)) {
+        if (!s.decoder || !s.decoder->isPreparing()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      if (s.stopDecode.load(std::memory_order_acquire)) return;
+      std::this_thread::sleep_for(std::chrono::milliseconds(40));
+      // 用 try_lock 获取控制权（避免与析构持锁 join 本线程形成死锁）
+      for (;;) {
+        if (s.stopDecode.load(std::memory_order_acquire)) return;
+        std::unique_lock<std::mutex> g(s.ctrl, std::try_to_lock);
+        if (!g.owns_lock()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+          continue;
+        }
+        if (s.stopDecode.load(std::memory_order_acquire) || s.state.load() == SessionState::Error) return;
+        if (s.decoder && s.decoder->isPreparing()) {
+          g.unlock();
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          continue;
+        }
+        if (s.state.load() != SessionState::Ready) return;
+        s.preroll(s.prerollFloats(), 2000);
+        if (s.stopDecode.load(std::memory_order_acquire) || s.state.load() != SessionState::Ready) return;
+        if (!s.startOutput()) {
+          s.setState(SessionState::Error);
+          s.emit(EventType::ErrorRaised, s.positionUs(), "E_PROBE_FAIL", "audio output start failed");
+          return;
+        }
+        s.setState(SessionState::Playing);
+        s.emit(EventType::Playing, s.positionUs());
+        return;
+      }
+    });
+    return true;
+  }
   s.preroll(s.prerollFloats(), 2000);
   if (!s.startOutput()) {
     s.joinDecodeThread();
@@ -789,6 +846,13 @@ SessionState Session::state() const { return impl_->state.load(); }
 EngineId Session::activeEngine() const { return impl_->activeEngine; }
 const Decision& Session::decision() const { return impl_->decision; }
 const LayoutTarget& Session::targetLayout() const { return impl_->target; }
+bool Session::decoderPreparing() const { return impl_->decoder && impl_->decoder->isPreparing(); }
+std::string Session::decoderPreparingStatus() const {
+  return impl_->decoder ? impl_->decoder->preparingStatus() : std::string();
+}
+std::string Session::decoderError() const {
+  return impl_->decoder ? impl_->decoder->lastError() : std::string();
+}
 int64_t Session::positionUs() const { return impl_->positionUs(); }
 int64_t Session::durationUs() const { return impl_->durationUs; }
 

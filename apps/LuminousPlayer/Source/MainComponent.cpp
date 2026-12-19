@@ -137,6 +137,15 @@ void MainComponent::timerCallback() {
     errorText_ = juce::String::fromUTF8(s.error.c_str());
     hintText_ = juce::String::fromUTF8(s.hint.c_str());
     stateText_ = juce::String(s.stateText);
+    jocMode_ = juce::String(s.jocMode);
+    jocMessage_ = juce::String::fromUTF8(s.jocMessage.c_str());
+    jocPreparing_ = s.jocPreparing;
+    jocPrepareStatus_ = juce::String::fromUTF8(s.jocPreparingStatus.c_str());
+    jocError_ = juce::String::fromUTF8(s.jocError.c_str());
+    if (s.jocMode == "openjoc") {
+      badgeText_ = jocError_.isNotEmpty() ? U8("Atmos JOC · 渲染失败")
+                 : (jocPreparing_ ? U8("Atmos JOC · 对象渲染准备中") : (U8("全景声 JOC · ") + viewLayoutName(s.renderLayout)));
+    }
     // 渲染布局变化（打开新文件 / 演示）→ 同步到体积渲染视图的扬声器布局
     const juce::String key = juce::String::fromUTF8(s.renderLayout.c_str());
     if (key != vizLayoutKey_) syncVizLayout();
@@ -759,6 +768,44 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.drawRoundedRectangle(pill.reduced(0.5f), 11.0f, 1.0f);
     g.setColour(textGold);
     g.drawText(badge, pill, juce::Justification::centred, false);
+
+    // M3 JOC 状态卡：对象渲染（OpenJOC）/ bed 降级 / 正在后台渲染
+    if (jocMode_.isNotEmpty()) {
+      const bool fallback = (jocMode_ == "bed-fallback");
+      const bool failed = (jocMode_ == "openjoc" && jocError_.isNotEmpty());
+      const bool preparing = jocPreparing_;
+      const auto accent = fallback ? juce::Colour(0xffE0B050u)
+                                   : (failed ? danger : (preparing ? gold2 : sage));
+      const float cardH = fallback ? 128.0f : 96.0f;
+      const juce::Rectangle<float> card(lr.getX() + pad, y + 34.0f, 232.0f, cardH);
+      g.setColour(accent.withAlpha(0.10f));
+      g.fillRoundedRectangle(card, 10.0f);
+      g.setColour(accent.withAlpha(0.70f));
+      g.drawRoundedRectangle(card.reduced(0.5f), 10.0f, 1.0f);
+      g.setColour(accent);
+      g.setFont(sans(12.0f, 0.04f));
+      const juce::String title =
+          fallback ? U8("JOC 对象流 · bed 降级")
+                   : (failed ? U8("Atmos JOC · 渲染失败")
+                             : (preparing ? U8("Atmos JOC · 正在渲染…") : U8("Atmos JOC · 对象渲染")));
+      g.drawText(title, card.reduced(12.0f, 8.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
+      g.setColour(fallback ? juce::Colour(0xffE7D3A6u) : textSecondary);
+      g.setFont(sans(10.5f));
+      juce::String body;
+      if (fallback) {
+        body = jocMessage_.isNotEmpty()
+                   ? jocMessage_
+                   : U8("检测到 JOC 对象流，但对象渲染器不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感");
+      } else if (failed) {
+        body = jocError_;
+      } else if (preparing) {
+        body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : U8("OpenJOC 正在渲染 7.1.4 对象（首次约 30 秒，之后有缓存）…");
+      } else {
+        body = jocMessage_ + U8("\n对象声像已渲染到 7.1.4 扬声器布局");
+      }
+      g.drawFittedText(body, card.reduced(12.0f, 6.0f).withTrimmedTop(24.0f).toNearestInt(),
+                       juce::Justification::topLeft, 4, 0.92f);
+    }
   }
 
   // ---- 中区：可视化 ----

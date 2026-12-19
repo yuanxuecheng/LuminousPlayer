@@ -25,7 +25,7 @@ public:
   double durationSec() const override { return durationSec_; }
   int sampleRate() const override { return sampleRate_; }
 
-  const std::string& lastError() const noexcept { return err_; }
+  std::string lastError() const override { return err_; }
   static std::string locateFfmpeg();
 
   // ffmpeg channel_layout 名（"5.1(side)" 等）→ 我方规范通道名顺序布局（按 ffmpeg 原生通道顺序）

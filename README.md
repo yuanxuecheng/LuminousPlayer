@@ -4,13 +4,13 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 设计输入：`Docs/Luminous-Player-PRD.md`（v1.3）、`Docs/mastergo-design-pack/mastergo/`（v1.2 黑金设计包）。
 
-## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出）
+## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 对象渲染）
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
 | 环境自检脚本 / 依赖清单 | ✅ | `Docs/Luminous-Player-deps/` |
 | git 仓库初始化 + `.gitignore` | ✅ | 根目录 |
-| ImmersiveCore 独立库（布局/通道映射/决策矩阵/Session 状态机/ISA 分析器） | ✅ 自测 37/37 | `libs/immersive-core` |
+| ImmersiveCore 独立库（布局/通道映射/决策矩阵/Session 状态机/ISA 分析器） | ✅ 自测 38/38 | `libs/immersive-core` |
 | lp-core（JSON 解析 + 日志） | ✅ | `libs/core` |
 | M01 过渡探针 `FfprobeCliProbe`（ffprobe JSON → MediaInfo）+ **M1 码流级/容器级 JOC 检测**：MP4/MOV 解析 `ec-3`→`dec3` 盒、MKV 解析 `A_EAC3` CodecPrivate；ffmpeg CLI 抽取 ≤1 s E-AC-3 裸流 → 逐 syncframe 解析头部至 addbsi（`flag_ec3_extension_type_a` + `complexity_index_type_a`，ETSI TS 102 366 / TS 103 420）；码流+容器一致给 HIGH，冲突只信码流级并告警 `WARN_JOC_CONFLICT`，单字节 addbsi 的假 flag 不判 JOC（`WARN_JOC_MALFORMED`） | ✅ | `libs/media/probe`（`eac3_bitstream.{h,cpp}`） |
 | `lp-cli probe`（文本/JSON 均输出 JOC 证据明细：码流级/容器级/交叉一致/complexity_index） | ✅ | `apps/lp-cli` |
@@ -31,6 +31,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | 可读性（中老年发烧友）：`Theme.h` 统一字号下限——正文/标签/数值最小 13 px、标题最小 14 px，并整体微放大 6%（`sans/serif/mono` 统一生效）；A02/A07/A08 实机截图复核无溢出 | ✅ 截图 `design/screenshots/a02_real_channelcheck.png` 等 | `Theme.h` |
 | 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、Dolby OTT Kit、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，含 Dolby 官方 E-AC-3 JOC 样片（`dolby_official_livingroom_atmos_720p.{mp4,mkv}`、`dolby_official_voices_ddp_joc_audio.mp4`）；`test-media/README.md` 记录来源、探测结果、SHA-256 与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证（JOC MP4 交叉一致、置信度 HIGH） | `test-media/README.md` |
 | 可视化房间环境贴合暖黑金 UI：`volume.frag` 的房间框线/FRONT 字/低音音箱/地板网格/LFE 光池/背景空气改为暖黑底 + 古铜金发丝线 + 极淡铜金径向微光与室内薄暖雾（`RenderCoreGl.h` 兜底底色同步）；声像球与扬声器分区分色保持原 Luminous 规则不动；非体素化，保留解析式盒边界薄雾 | ✅ 截图 `design/screenshots/a02_warm_room_channelcheck.png` | `libs/luminous-viz/render/shaders/volume.frag`、`render/src/RenderCoreGl.h` |
+| **M3 JOC 对象渲染（PRD §6.4.1）**：`lp::OpenJocCliDecoder`（`ic::IDecoder` 实现）用 ffmpeg 抽 E-AC-3 裸流 → `openjoc render-joc --layout 7.1.4` 整段渲染为 48 kHz / 12 ch f32 WAV（按 WAVE `dwChannelMask` 重排为项目 7.1.4 规范顺序）并按「路径+大小+mtime+布局+OpenJOC 路径」哈希缓存到 `%LOCALAPPDATA%\LuminousPlayer\openjoc_cache`；首次异步准备约几十秒，就绪后自动播放；官方 Dolby JOC 流首帧 OAMD 异常时用 `openjoc inspect --json` 定位 `MALFORMED_OAMD_METADATA` AU（本样本 AU 0，跳过损失约 32 ms）并以 `--validation-profile observed-vendor-compat` 重试。`ic::IDecoder` / `Session` 新增后台准备状态与取消；`PlayerEngine` 在无 OpenJOC 时自动降级为 FFmpeg bed 声道床并明确告警「不代表 Atmos 最终听感」；A02 左栏新增 JOC 状态卡（准备中 / 对象渲染 7.1.4 / bed 降级 / 渲染失败均如实显示）与徽章。**真实验证**：Dolby 官方 `dolby_official_livingroom_atmos_720p.mp4`（EAC3 5.1 + JOC complexity_index=16）成功渲染 7.1.4 12ch 并实时播放（12 路 ISA 电平/顶部声道有读数、零欠载），GL 帧缓冲出现对象声像；无 OpenJOC 时显示 bed 降级告警 | ✅ 截图 `design/screenshots/m3_joc_{preparing,openjoc_playing,openjoc_room,bed_fallback}.png` | `libs/media/ffmpeg/{include/lp,src}/openjoc_cli_decoder.*`、`libs/immersive-core/{include/ic,src}/session.*`、`apps/LuminousPlayer/Source/{PlayerEngine,MainComponent}.*` |
 
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
@@ -42,6 +43,7 @@ ctest --test-dir build/windows -C Debug --output-on-failure
 
 # 2) GUI（需先拉取 JUCE：pwsh scripts/fetch_juce.ps1）
 pwsh scripts/fetch_juce.ps1            # gitee 镜像，浅克隆 8.0.4
+pwsh scripts/fetch_openjoc.ps1         # 可选：下载 OpenJOC 0.22.1 Windows CLI 到 libs/third_party/_deps/openjoc（不入库）
 cmake -S . -B build/windows-gui -G "Visual Studio 18 2026" -A x64 -DLP_BUILD_GUI=ON
 cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_selftest --parallel 6
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Debug/Luminous Player.exe
@@ -85,6 +87,23 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
   - 说明：PRD §6.1.1 原文“复杂度索引 > 16 判定对象承载”与 ETSI TS 103 420 §8.3.2.2 不符（索引 1..16 为合法对象总数，>16 属非规范值），实现按规范执行并把越界值记为 `WARN_JOC_MALFORMED`。
   - TrueHD+Atmos 仍只给 `MAYBE`，绝不给 `YES`（PRD §6.1.2）；TrueHD major sync / EMDF 深度解析待后续迭代。
 
+### M3：JOC 对象渲染（OpenJOC CLI 过渡后端）
+
+- 依赖：OpenJOC 0.22.1 Windows CLI（`openjoc.exe`，GPL/上游 `chyinan/OpenJOC` release，二进制**不入库**）。运行前用环境变量指定：
+  ```powershell
+  $env:LP_OPENJOC = "D:\My Documents\My development\LuminousPlayer\libs\third_party\_deps\openjoc\bin\openjoc-0.22.1-x86_64-pc-windows-msvc\bin\openjoc.exe"
+  $env:LP_FFPROBE = "E:\Software\ffmpeg20251224\bin\ffprobe.exe"
+  $env:LP_FFMPEG  = "E:\Software\ffmpeg20251224\bin\ffmpeg.exe"
+  ```
+  `LP_OPENJOC` 也可指向其所在目录，或把 `openjoc.exe` 加入 `PATH`；未找到时 GUI 对 JOC 文件自动退回 FFmpeg bed 声道床并在左栏显示黄色降级告警（明确说明不代表 Atmos 最终听感）。
+- 流程（`lp::OpenJocCliDecoder`）：ffmpeg `-map 0:<audio stream> -c:a copy -f eac3` 抽裸流 → `openjoc render-joc <ec3> --layout 7.1.4 --output <wav> --no-progress --overwrite`。若因真实流首帧保留 OAMD 元数据被拒（`MALFORMED_OAMD_METADATA`，官方 `ChID_voices` 样本为 AU 0 多出 25 字节），先 `openjoc inspect --json` 定位异常 AU（≤8 个），按 E-AC-3 syncframe 切帧跳过这些 AU（每帧约 32 ms，属兼容性损失，界面/文档如实记录）后带 `--validation-profile observed-vendor-compat` 重试。
+- 缓存：`%LOCALAPPDATA%\LuminousPlayer\openjoc_cache\oj_<hash>_<preset>.wav`（键含输入路径、大小、mtime、布局、OpenJOC 路径），首次约几十秒（本机首次实测约 3 分钟为 Intel 核显驱动异常导致 GL 线程抢占；正常空闲环境手动实测约 29 秒/75 s 素材），之后秒开；单文件约 174 MB（48 kHz/12ch/f32/75 s），当前无自动清理策略。
+- 通道重排：OpenJOC 输出 WAV `WAVE_FORMATEXTENSIBLE`、`dwChannelMask=0x2D63F`，WAV 通道位序为 `FL FR FC LFE BL BR SL SR TFL TFR TBL TBR`；解码器按掩码重排为项目 7.1.4 规范顺序（`L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr`），避免 Lb/Rb 与 Ls/Rs 颠倒在仪表/可视化里错位。
+- 异步准备：`ic::IDecoder` 新增 `isPreparing()/preparingStatus()/lastError()/cancel()`，`ic::Session` 新增 `decoderPreparing()/decoderPreparingStatus()/decoderError()`；`Session::play()` 在 decoder 准备期间启动等待线程（不阻塞 UI、不启动输出避免长时间静音欠载），准备完成后预卷 200 ms 再启动输出；打开文件后的自动播放在准备完成后自动开始；`shutdownThreads()` 会取消子进程并回收等待线程。
+- 范围说明：M3 为**过渡实现**（CLI + 整段 WAV 缓存），非进程内解码；OpenJOC CLI 不支持 MKV 输入（本实现统一先抽 EC-3 裸流，因此 MKV 容器里的 JOC 同样可渲染）；GUI 目标布局当前固定为 7.1.4（A05 设备与房间接入后再开放目标布局选择）。
+- 界面：A02 左栏状态卡与徽章显示「Atmos JOC · 对象渲染准备中 / 全景声 JOC · 7.1.4 / Atmos JOC · 对象渲染 / JOC 对象流 · bed 降级 / Atmos JOC · 渲染失败」；底部状态条显示 `PREPARING` / `PLAYING` 以及真实渲染布局 `7.1.4 (12 ch)`。
+- 实机验证截图：`design/screenshots/m3_joc_preparing.png`（首次渲染准备中）、`m3_joc_openjoc_playing.png`（播放中，中区 GL 帧为同源 `LP_VIZ_SNAPSHOT` 与 UI PrintWindow 合成——本机 Intel 核显当前驱动 TDR 异常导致 PrintWindow 捕获不到原生 GL 子窗，合成仅用于文档展示，不改运行逻辑）、`m3_joc_openjoc_room.png`（GL 帧缓冲原始快照，暖黑金房间 + 7.1.4 顶部扬声器 + 对象声像居中出现）、`m3_joc_bed_fallback.png`（无 OpenJOC 时 bed 降级告警）。
+
 ### decode（M2：解码 → 通道映射 → Mock 多通道输出 → WAV）
 
 ```powershell
@@ -109,12 +128,12 @@ libs/immersive-core/       ★ 独立内核（对外头 include/ic，自测 test
 libs/core/                 lp-core：json、log
 libs/media/probe/          FfprobeCliProbe
 libs/platform/mock/        Mock 音频输出 / NullCapture / MockSignalDecoder（Windows/Linux 调试后端）
-libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡：ffmpeg 子进程解码）
+libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡）+ OpenJocCliDecoder（M3 JOC 对象渲染过渡）
 libs/luminous-viz/         原 Luminous 的 core（AudioAnalyzer）+ render（VolumeRenderer/FeatureMapper/shaders），见 NOTICE.md
 libs/viz/                  （待 M5：LuminousModel 数据驱动映射）
 apps/LuminousPlayer/       JUCE 应用：M2 真实播放（PlayerEngine/JuceAudioOutput）+ LuminousVizView + lp-audio-selftest
 apps/lp-cli/               lp-cli
 tests/unit/                lp_unit_tests
-scripts/                   fetch_juce.ps1 / gen_test_media.ps1 / gen_m2_tones.ps1 / verify_m2.ps1
+scripts/                   fetch_juce.ps1 / fetch_openjoc.ps1 / gen_test_media.ps1 / gen_m2_tones.ps1 / verify_m2.ps1 / capture_window.ps1
 Docs/                      PRD、设计包、字体、依赖清单
 ```

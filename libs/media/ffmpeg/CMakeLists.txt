@@ -1,4 +1,4 @@
-add_library(lp-media-ffmpeg STATIC src/ffmpeg_cli_decoder.cpp)
+add_library(lp-media-ffmpeg STATIC src/ffmpeg_cli_decoder.cpp src/openjoc_cli_decoder.cpp)
 add_library(lp::media-ffmpeg ALIAS lp-media-ffmpeg)
 target_include_directories(lp-media-ffmpeg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(lp-media-ffmpeg PUBLIC lp::core ImmersiveCore::immersive-core)

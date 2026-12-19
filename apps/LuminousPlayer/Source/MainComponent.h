@@ -160,6 +160,12 @@ private:
   juce::String stateText_{"IDLE"};
   juce::String layoutText_{"7.1.4"};
   juce::String engineLabel_{U8("沉浸渲染")};
+  // M3 JOC 状态（左栏状态卡）
+  juce::String jocMode_;
+  juce::String jocMessage_;
+  juce::String jocPrepareStatus_;
+  juce::String jocError_;
+  bool jocPreparing_ = false;
   bool demo_ = false;
 
   // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）

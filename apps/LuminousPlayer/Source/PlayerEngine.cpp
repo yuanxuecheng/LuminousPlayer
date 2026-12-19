@@ -8,6 +8,7 @@
 #include "lp/ffprobe_probe.h"
 #include "lp/mock_audio_output.h"
 #include "lp/mock_signal_decoder.h"
+#include "lp/openjoc_cli_decoder.h"
 
 #include <luminous/AudioAnalyzer.h>
 
@@ -108,6 +109,7 @@ struct PlayerEngine::Impl {
   std::string err;
   std::string hint;
   std::string trackName, containerText, codecText, engineText, engineReason, deviceName, renderLayout, deviceLayout, isaLayout;
+  std::string jocMode, jocMessage;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
@@ -288,7 +290,7 @@ struct PlayerEngine::Impl {
     if (deviceSampleRate <= 0) deviceSampleRate = 48000;
     durationSec = info.durationSec;
     containerText = ic::toString(info.container);
-    codecText = at ? std::string(ic::toString(at->codec)) + " · " + at->layoutName + " · " +
+    codecText = at ? std::string(ic::toString(at->codec)) + (at->hasJOC ? " JOC" : "") + " · " + at->layoutName + " · " +
                         std::to_string(at->sampleRate / 1000) + " kHz"
                    : std::string("-");
     engineText = ic::toString(s->activeEngine());
@@ -338,7 +340,23 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
 
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
-  session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
+  std::string jocMode, jocMessage;
+  if (at->hasJOC) {
+    auto oj = std::make_unique<lp::OpenJocCliDecoder>();
+    if (oj->available()) {
+      session->setDecoder(std::move(oj));
+      jocMode = "openjoc";
+      jocMessage = "Dolby Atmos · JOC 对象渲染（OpenJOC）· 7.1.4";
+      if (at->jocComplexityIndex > 0)
+        jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
+    } else {
+      session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
+      jocMode = "bed-fallback";
+      jocMessage = "检测到 JOC 对象流，但对象渲染器不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感";
+    }
+  } else {
+    session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
+  }
   impl_->resetMeterState();
   impl_->attachCallbacks(session.get());
   if (!session->open()) {
@@ -356,6 +374,8 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
     std::lock_guard<std::mutex> g(impl_->m);
     impl_->demo = false;
     impl_->trackName = baseName(utf8Path);
+    impl_->jocMode = std::move(jocMode);
+    impl_->jocMessage = std::move(jocMessage);
   }
   impl_->fillMeta(impl_->session.get(), info, at);
   return true;
@@ -411,6 +431,8 @@ bool PlayerEngine::openDemo(std::string* error) {
     std::lock_guard<std::mutex> g(impl_->m);
     impl_->demo = true;
     impl_->trackName = "Luminous Demo · 7.1.4";
+    impl_->jocMode.clear();
+    impl_->jocMessage.clear();
   }
   impl_->fillMeta(impl_->session.get(), info, at);
   return true;
@@ -556,6 +578,8 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.error = impl_->err;
   s.hint = impl_->hint;
   s.allRouted = impl_->allRouted;
+  s.jocMode = impl_->jocMode;
+  s.jocMessage = impl_->jocMessage;
   s.renderChNames = impl_->renderChNames;
   s.isaLayout = impl_->isaLayout;
   s.isaChNames = impl_->isaChNames;
@@ -574,6 +598,17 @@ PlayerSnapshot PlayerEngine::snapshot() const {
     s.posSec = static_cast<double>(se->positionUs()) / 1e6;
     const ic::SessionStats st = se->stats();
     s.underrunFrames = st.framesUnderrun;
+    s.jocPreparing = se->decoderPreparing();
+    if (s.jocPreparing) {
+      s.jocPreparingStatus = se->decoderPreparingStatus();
+      s.stateText = "PREPARING";
+    } else if (s.jocMode == "openjoc") {
+      s.jocError = se->decoderError();
+      if (!s.jocError.empty()) {
+        s.stateText = "ERROR";
+        if (s.error.empty()) s.error = s.jocError;
+      }
+    }
   } else {
     s.stateText = "IDLE";
   }

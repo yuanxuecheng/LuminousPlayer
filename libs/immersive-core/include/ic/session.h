@@ -79,6 +79,9 @@ public:
   // 最近一次引擎决策（含 reasonKey/ruleId/warnings；A04 播放方式与状态栏使用）
   const Decision& decision() const;
   const LayoutTarget& targetLayout() const;
+  bool decoderPreparing() const;
+  std::string decoderPreparingStatus() const;
+  std::string decoderError() const;
   int64_t positionUs() const;
   int64_t durationUs() const;
   SessionStats stats() const;

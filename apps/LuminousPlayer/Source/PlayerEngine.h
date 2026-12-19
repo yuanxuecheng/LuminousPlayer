@@ -42,6 +42,12 @@ struct PlayerSnapshot {
   std::string hint;       // 告警/提示（如设备声道不足导致部分通道未输出）
   uint64_t underrunFrames = 0;
   bool allRouted = true;
+  // M3 JOC：""（普通）/ "openjoc"（对象渲染）/ "bed-fallback"（仅 bed 声道床降级）
+  std::string jocMode;
+  std::string jocMessage;
+  bool jocPreparing = false;
+  std::string jocPreparingStatus;
+  std::string jocError;
   // A08 通道映射：真实 ChannelMap（渲染布局 → 内部分析布局 → 设备布局）
   std::vector<std::string> renderChNames, isaChNames, deviceChNames;
   std::vector<int> renderToIsa, isaToDevice; // -1 = 未映射/静音
