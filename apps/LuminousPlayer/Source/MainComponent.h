@@ -9,6 +9,7 @@ using namespace lp::theme;
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -30,6 +31,7 @@ public:
   void resized() override;
   void mouseDown(const juce::MouseEvent& e) override;
   bool keyPressed(const juce::KeyPress& key) override;
+  std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
   // A03 演示全屏（供 Main.cpp / 快捷键 / ⛶ 图标调用）
   void enterPresentation();
@@ -44,6 +46,7 @@ public:
 
 private:
   enum class View { Welcome, Player };
+  class MainAccessibilityHandler;
 
   // A03 覆盖层（经典视图路径）：透明子组件，浮在 JUCE 自绘背景之上。
   // 注意：体积渲染（OpenGL 子窗口）路径不能靠它——GL 是原生子 HWND 会盖住兄弟组件，
@@ -73,6 +76,13 @@ private:
   void paintChannelMap(juce::Graphics& g);
   void handleEngineeringClick(juce::Point<int> p);
   void exportChannelMapCsv();
+  // M8 首次引导（PRD §6.13 / §7.8 流程 3）：从哪出声音 → 逐只试音 → 完成
+  void openOnboarding();
+  void setOnboardStep(int step);
+  void finishOnboarding();
+  void skipOnboarding();
+  void paintOnboardDialog(juce::Graphics& g);
+  void handleOnboardClick(juce::Point<int> p);
   // A04 播放方式对话框
   void openEngineDialog();
   void closeEngineDialog();
@@ -87,6 +97,21 @@ private:
   void startRoomToneQueue(bool allSpeakers);
   bool beginRoomToneSlot(int slot);
   void stopRoomTone();
+  // M8 无障碍：Tab 焦点环（1.5px 金 + 3px 15% 金光）、键盘激活与 VoiceOver 文字摘要
+  struct FocusTarget {
+    juce::Rectangle<int> rect;
+    juce::String label;
+    std::function<void()> activate;
+  };
+  std::vector<FocusTarget> collectFocusTargets();
+  void paintFocusRing(juce::Graphics& g);
+  bool moveKeyboardFocus(bool backwards);
+  bool activateFocusedTarget();
+  void announceFocusTarget();
+  juce::String buildSpatialSummary(const PlayerSnapshot& s) const;
+  juce::String accessibleTitle();
+  juce::String accessibleDescription();
+  juce::String channelMeterAccessibleSummary() const;
   void showPlayerToast(const juce::String& text);
   struct EngCheck {
     bool warn = false;
@@ -148,6 +173,13 @@ private:
   // A05 设备与房间对话框状态
   bool roomDlg_ = false;
   int roomChoice_ = 4; // 0=2.0 1=5.1 2=7.1 3=5.1.4 4=7.1.4；自定义（5）仅提示待开放
+  // M8 首次引导状态（与 A05 复用 roomChoice_ / 试音队列 / roomSlotRoutable_）
+  bool onboardDlg_ = false;
+  bool firstRunDone_ = false;
+  int onboardStep_ = 0;    // 0 从哪出声音 / 1 逐只试音 / 2 完成
+  int onboardChoice_ = 2;  // 0 耳机 2.0 / 1 电视 5.1 / 2 多只音箱 7.1.4
+  std::array<juce::Rectangle<int>, 3> onboardOptRect_{};
+  juce::Rectangle<int> onboardPrevRect_, onboardNextRect_, onboardSkipRect_, onboardToneStartRect_;
   bool roomSlotRoutable_[12] = {};
   bool roomToneRunning_ = false;
   int roomToneActiveSlot_ = -1;
@@ -181,6 +213,10 @@ private:
   juce::Point<float> lastMouseScreenPos_;
   bool playing_ = false;
   bool dragOver_ = false;
+  int focusIdx_ = -1; // 当前 Tab 焦点控件序号（-1 = 不显示焦点环）
+  std::array<float, 3> energy_{}; // 平滑后的声场能量重心（M8 文字摘要）
+  juce::String spatialSummary_{U8("打开文件后，这里会用一句话描述声场能量方向与扩散度。")};
+  double lastA11yNotifyMs_ = 0.0;
   double phase_ = 0.0;
   double posSec_ = 0.0;
   double durSec_ = 0.0;

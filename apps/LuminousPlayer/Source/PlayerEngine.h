@@ -25,6 +25,7 @@ struct PlayerSnapshot {
   double posSec = 0.0;
   float lufs = -200.0f;
   float diffuseness = 0.0f;
+  std::array<float, 3> energy{};    // 声场能量重心向量 E（x=右, y=前, z=上），用于 M8 文字摘要/VoiceOver
   std::array<float, 12> rmsDb{};      // 槽位顺序 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr
   std::array<float, 12> peakDb{};
   std::string renderLayout; // "7.1.4" / "ffmpeg:7.1" ...
@@ -114,6 +115,8 @@ public:
   bool setTargetLayout(const std::string& preset, std::string* message = nullptr);
   // A05 逐只试音：slot 为 12 槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr；
   // 按设备实际通道名直接映射到物理输出通道（与当前文件源布局无关）
+  // M8 首次引导：未打开文件时也探测一次当前默认输出设备的通道布局，供逐只试音使用
+  void probeOutputDeviceForSetup();
   bool canTestSpeakerSlot(int slot, std::string* reason = nullptr) const;
   bool startSpeakerTone(int slot, double durationSec = 1.1, std::string* reason = nullptr);
   void stopSpeakerTone();

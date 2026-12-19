@@ -4,7 +4,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 设计输入：`Docs/Luminous-Player-PRD.md`（v1.3）、`Docs/mastergo-design-pack/mastergo/`（v1.2 黑金设计包）。
 
-## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染 + A05 设备与房间 + A01 最近播放 + M4 HOA + M5 ISA 驱动可视化 + M6 音频主时钟与视频预览）
+## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染 + A05 设备与房间 + A01 最近播放 + M4 HOA + M5 ISA 驱动可视化 + M6 音频主时钟与视频预览 + M8 首次引导与无障碍）
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
@@ -17,7 +17,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | M03/M07/M10 过渡实现：`FfmpegCliDecoder`（调用 ffmpeg 进程解码 f32le → planar）+ `lp::WavWriter`（32-bit float WAVE_FORMAT_EXTENSIBLE 多声道）+ Mock 平台后端（`MockAudioOutput` / `NullCapture` / `MockSignalDecoder`） | ✅ | `libs/media/ffmpeg`、`libs/core`、`libs/platform/mock` |
 | `lp-cli decode`（Session + 探针 + 解码 + 通道映射 + Mock 输出/WAV） | ✅ | `apps/lp-cli` |
 | M2 端到端验证脚本（逐声道主频校验） | ✅ 4/4 PASS | `scripts/verify_m2.ps1` |
-| lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射 / EC-3 addbsi + dec3 + 真实帧注入 JOC 端到端 / M5 ISA→可视映射 / M6 视频同步策略） | ✅ 26/26（953 checks） | `tests/unit` |
+| lp_unit_tests（JSON / 探针解析 / WAVE 掩码 / WavWriter / Mock / 布局命名映射 / EC-3 addbsi + dec3 + 真实帧注入 JOC 端到端 / M5 ISA→可视映射 / M6 视频同步策略 / M8 声场摘要） | ✅ 31/31（967 checks） | `tests/unit` |
 | JUCE 8.0.4（浅克隆 gitee 镜像） | ✅ | `libs/third_party/JUCE`（不入库） |
 | JUCE 应用外壳（A01 欢迎 + A02 主界面，v1.2 黑金） | ✅ | `apps/LuminousPlayer` |
 | GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
@@ -28,7 +28,8 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 | **M6 音频主时钟（ClockMaster 基础）**：`ic::Session::positionUs()` 从「解码/预卷进度」改为「输出回调实际消费帧数」，播放中扣除驱动报告延迟帧数；暂停/Seek 精确停在目标位置。解决此前解码线程预卷 200 ms + 环形缓冲填充导致 UI 进度条/可视化领先发声数百毫秒的问题。`ic_selftest` 新增起播位置为 0 断言（38/38，1854 checks；`lp_unit_tests` 20/20，934 checks） | ✅ 单测 + 实机播放正常 | `libs/immersive-core/src/session.cpp` |
 | **M6 视频预览（左栏 232×232 动态封面，PRD §6.6）**：新增 `VideoPreview`（ffmpeg 子进程输出 232×232 RGB24 rawvideo @12 fps，独立线程按音频主时钟节流：超前 >80 ms 等待、落后 >80 ms 丢帧；Seek/大跳变重开 ffmpeg `-ss pos-0.05` 精确跟随）；`PlayerSnapshot` 新增 `hasVideo/videoCodecName`；`MainComponent` 打开带视频流文件时启动，左栏「封面」圆角绘制真实视频帧，无视频时保持同心圆装饰；A02 中区仍为可视化，不改变布局。同步重启策略抽为纯函数 `VideoSyncPolicy.h`（大跳变 >0.60 s / 跳回流起点之前 / 持续落后流 >1.20 s 触发重启，重启后 2.5 s 启动宽限期，修复 ffmpeg 启动/Seek 首帧未到时反复重启的活锁）；新增 `tests/unit/test_m6_video.cpp` 6 用例，`lp_unit_tests` 26/26（953 checks）。实机验证 `channelcheck-ddplus_480.mp4`：播放 00:06 左栏为对应线稿帧，点击进度条 Seek 到约 60% 后时间码 00:50、左栏为 50 s 处明亮房间帧（与 ffmpeg 参考帧一致） | ✅ 单测 + 实机截图 `build/testmedia/_m6_seek_ui_fixed.png`（临时，未入库） | `apps/LuminousPlayer/Source/{VideoPreview,VideoSyncPolicy,MainComponent,PlayerEngine}.*` |
-| A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（或 `M`/`Tab` 切换），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
+| **M8 首次引导、焦点环、全键盘可达与播放文字摘要（PRD §7.9 无障碍 / 适老化）**：首次无参启动（`!firstRunDone`）自动弹出三步向导——① 选择从哪里出声音（2.0 / 5.1 / 7.1.4 三张场景卡，含真实内置布局扬声器点投影）② 设备信息 + 布局声道 chips + 逐只试音（复用 A05 880 Hz 真实试音队列；设备未覆盖声道如实灰显「设备未覆盖」，不伪装出声）③ 设置完成摘要 +「开始聆听」；可选择跳过，完成/跳过写入 `%APPDATA%\LuminousPlayer\settings.json` 的 `firstRunDone=true`，再次启动不再弹出。全部交互支持鼠标与键盘（`Tab`/`Shift+Tab` 焦点环 1.5 px 金 + 3 px 金光、方向键、`1–3`、`Enter`/`Space`、`Esc`）。`MainComponent` 新增 `FocusTarget`/`collectFocusTargets`/`moveKeyboardFocus`/`activateFocusedTarget`/`paintFocusRing`，覆盖引导、欢迎页、播放页（播放/暂停、视图切换、播放方式、声音从哪里出来、返回首页、全屏）、A04/A05/A07；A07 工程模式翻页改为 `M` 键，`Tab` 用于焦点轮转。新增嵌套 `juce::AccessibilityHandler`（group，press/toggle actions，动态 title/description/help）与 `accessibleTitle/accessibleDescription`（引导步骤、欢迎页最近播放、播放页曲目/状态/布局/引擎/声场摘要/12 通道电平数值/当前焦点标签），引导切换/完成/跳过与页面切换调用 `postAnnouncement` 播报，播放时每秒 `notifyAccessibilityEvent(valueChanged)`。新增纯函数 `apps/LuminousPlayer/Source/SpatialSummary.h`（`lp::ui::SpatialSummaryInput` / `spatialDirectionUtf8` / `buildSpatialSummaryUtf8`）与 `PlayerSnapshot::energy[3]`（`PlayerEngine` 从 `ic::MeterFrame::energy` 抓取、重置并复制）；播放页右栏「声场一句话」按能量重心方向与扩散度阈值给出摘要（`d≥0.85` 分布较均匀 / `0.60≤d<0.85` 偏向某方向 / `d<0.60` 集中在某方向），暂停/完毕自动加前缀，无会话/静音有专属提示；实测真实 TFL JOC 7.1.4 片段显示「能量集中在左前方，扩散度 0.08」。引导字号按适老化放大（标题 30、副标题 16.5、场景卡标题 22、按钮 16.5、摘要 20/21）。`lp_unit_tests` 新增 `tests/unit/test_m8_accessibility.cpp` 5 用例，31/31（967 checks）；`ic_selftest` 38/38（1854 checks） | ✅ 截图 `design/screenshots/m8_onboarding_step1_scene.png`、`m8_onboarding_step2_tone.png`、`m8_onboarding_step3_done.png`、`m8_onboarding_focus_ring.png`、`m8_player_focus_ring.png`、`m8_tfl_spatial_summary.png` | `apps/LuminousPlayer/Source/{MainComponent,PlayerEngine,SpatialSummary}.*`、`tests/unit/test_m8_accessibility.cpp` |
+| A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（`M` 键切换；`Tab` 用于焦点轮转），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
 | A04「播放方式」对话框（PRD §7.5 / §7.8）：播放页顶栏 ⚙ 打开 720×560 三卡（自动 / 沉浸渲染 / 系统渲染，自动带「推荐」徽章）；点击「应用」调用 `PlayerEngine::setEnginePreference` → `ic::Session::switchEngine`（Auto 走决策矩阵，Immersive 强制 Engine A，System 强制 Engine B），不重建解码器、保持播放位置；顶部 Toast 提示切换结果与 `ic::reasonTextZh` 中文理由（2.8 s 自动消失），底部显示当前引擎/决策理由与「当前文件：容器 / 编码」；对话框打开时隐藏原生 GL 体积渲染子窗（避免遮挡自绘面板），关闭后恢复。Windows 开发版 Engine B 为逻辑切换（实际仍由 A 链路出声，界面如实标注） | ✅ 截图 `design/screenshots/a04_playback_mode.png`、`a04_switch_toast.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`ic::Session::decision()` |
 | A05「声音从哪里出来」设备与房间（PRD §7.5 / 画板 `A05_DeviceRoom.svg`）：A02 左栏底部固定入口按钮打开 980×700 黑金对话框，6 张布局卡（2.0/5.1/7.1/5.1.4/7.1.4/自定义（待开放，点击如实提示）），每卡用 `ic::makeBuiltinLayout` 真实方位/仰角投影绘制声场示意；「逐只试音」按 12 个真实通道名槽位逐只播放 880 Hz 正弦（1.1 s + 0.1 s 间隔，15 ms 淡入淡出，直接写入当前输出设备的物理通道；设备未覆盖声道变灰并给出真实未覆盖提示，不可点出声）；「延迟校准」如实展示驱动报告延迟（`latencyFrames/sampleRate`）并注明「未做声学回环」，「重新读取延迟」仅刷新驱动延迟；「应用」调用 `PlayerEngine::setTargetLayout`，保存到 `%APPDATA%\LuminousPlayer\settings.json`（下次启动自动沿用），并暂停重开当前文件/演示以新目标布局重建会话并恢复原播放位置（Mock 演示按所选布局真实生成通道；JOC 文件按新预设重新调用 OpenJOC 渲染并重建缓存；非 JOC 文件不做上混，Toast 如实提示实际渲染布局）。**实测**：`channelcheck-ddplus_480.mp4`（EAC3 5.1）切 5.1.4 后 Toast「目标布局已设为 5.1.4（10 只音箱）；当前文件实际渲染 5.1(side)（不做上混）」；Dolby 官方 7.1.4 测试音 TFL 30 s 片段切 5.1.4 后 OpenJOC 兼容渲染完成（缓存 WAV `ch7 TFL RMS -21.39 dB`，12→10 声道重排正确），实机播放时 `Ltf` 电平条真实起表、状态 `PLAYING`；重启后直接打开 TFL 片段自动沿用 5.1.4（左栏「全景声 JOC · 5.1.4」、底部 `渲染布局 5.1.4 (10 ch)`、A05 已选 5.1.4 且无「待应用」） | ✅ 截图 `design/screenshots/a05_room_dialog.png`、`a05_speaker_tone.png`、`a05_select_514.png`、`a05_apply_toast.png`、`a05_joc_514_playing.png`、`a05_persisted_joc_514.png`、`a05_persisted_dialog.png` | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`JuceAudioOutput.{h,cpp}`、`ic::makeBuiltinLayout` |
 | A01 欢迎页 · 最近播放（PRD §7.5 画板 `A01_Welcome.svg`）：真实读取成功打开过的文件记录（最多 3 条，按最近打开排序，去重，文件不存在自动剔除），持久化到 `%APPDATA%\LuminousPlayer\recent.json`（macOS 为 Application Support 对应目录）；卡片显示文件名、实际渲染布局 + 类别（空间音频/多声道/立体声）、时长，点击重新打开，找不到文件时移除并提示；按实际条数居中排布（286×116）。实测：依次打开 `channelcheck-ddplus_480.mp4`、TFL 30 s 片段、`H264_EAC3.mkv` 后返回欢迎页显示 3 张真实最近卡，点击第一张成功重开（JOC 7.1.4 播放中 `Ltf` 起表） | ✅ 截图 `design/screenshots/a01_recent_cards.png` | `MainComponent.{h,cpp}` |
@@ -53,13 +54,15 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Debug/Luminous Player.exe
 #       build/windows-gui/apps/LuminousPlayer/lp_audio_selftest_artefacts/Debug/lp_audio_selftest.exe
 # 运行：直接启动 = A01 欢迎页（拖入文件 / 点击「选择文件」/ 点击最近播放卡 / 回车进入 Mock 7.1.4 演示）
+#       首次无参启动自动弹出三步引导（从哪出声音 → 逐只试音 → 完成）；可跳过，完成/跳过写入 settings.json 的 firstRunDone
+#       Tab / Shift+Tab 轮转焦点环，Enter / Space 激活焦点；播放页右栏「声场一句话」实时摘要能量方向与扩散度
 #       最近播放持久化在 %APPDATA%\LuminousPlayer\recent.json（最多 3 条，只显示真实存在文件）
 #       目标房间布局持久化在 %APPDATA%\LuminousPlayer\settings.json（A05 应用后记住，下次启动沿用）
 #       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
 #       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染多球；顶栏「视图：体积渲染 ⇄」/「视图：经典金球·对照 ⇄」或 V 键随时切换）
 #       `--present` = 启动后直接进入 A03 演示全屏（`--demo --present` 或 `<文件> --present`）
 #       `--engineering` = 启动后直接进入 A07 工程模式（需配合 `--demo` 或文件参数）
-#       工程模式（A07）：Cmd/Ctrl+Shift+E 或 ESC 退出，Space 播放/暂停；主界面不显示导出按钮
+#       工程模式（A07）：Cmd/Ctrl+Shift+E 或 ESC 退出，Space 播放/暂停，M 切换「分析 / 通道映射」页签，Tab 轮转焦点；主界面不显示导出按钮
 #       隐藏调试快捷键（仅 A07）：Ctrl/Cmd+Alt+Shift+D 导出解析/解码/渲染诊断日志到 文档/LuminousPlayer/reports/luminous_diagnostics_<stamp>.json
 #       Esc 返回欢迎页（演示模式下 ESC 退出演示）；F 进入演示；点击进度条 seek；空格 / ▶ 暂停继续；
 #       A02 左栏底部「声音从哪里出来」打开 A05：布局卡选择目标布局（2.0/5.1/7.1/5.1.4/7.1.4），逐只试音（真实 880 Hz 测试音），延迟校准（读取驱动延迟，非声学回环）

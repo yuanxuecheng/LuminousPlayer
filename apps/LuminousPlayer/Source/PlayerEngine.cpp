@@ -104,6 +104,7 @@ struct PlayerEngine::Impl {
   std::array<float, kSlots> peak{};
   float lufs = -std::numeric_limits<float>::infinity();
   float diff = 0.0f;
+  std::array<float, 3> energy{};
   ic::MeterFrame slotMeter; // 12 槽位重排后的最近一帧（A07 工程模式）
   bool ended = false;
   std::string err;
@@ -151,6 +152,7 @@ struct PlayerEngine::Impl {
     }
     lufs = -std::numeric_limits<float>::infinity();
     diff = 0.0f;
+    energy = {0.0f, 0.0f, 0.0f};
     slotMeter = ic::MeterFrame{};
     slotMeter.resizeChannels(kSlots);
     ended = false;
@@ -230,6 +232,8 @@ struct PlayerEngine::Impl {
       if (std::isfinite(mf.lufsM)) lufs = mf.lufsM;
       else if (std::isfinite(mf.lufsI)) lufs = mf.lufsI;
       diff = mf.diffuseness;
+      for (int a = 0; a < 3; ++a)
+        energy[static_cast<size_t>(a)] = std::isfinite(mf.energy[a]) ? mf.energy[a] : 0.0f;
 
       // A07：把渲染通道顺序的 MeterFrame 重排为 12 槽位（含 12×12 相关矩阵上三角）
       slotMeter = ic::MeterFrame{};
@@ -627,6 +631,31 @@ bool PlayerEngine::setTargetLayout(const std::string& preset, std::string* messa
   return true;
 }
 
+void PlayerEngine::probeOutputDeviceForSetup() {
+  if (!impl_ || !impl_->juce || impl_->out != impl_->juce.get()) return;
+  if (impl_->session) return; // 播放会话已给出权威设备映射，不覆盖
+  const auto devs = impl_->juce->devices();
+  if (devs.empty()) return;
+  const ic::AudioDeviceInfo& d = devs.front();
+  int ch = d.maxOutputChannels > 0 ? d.maxOutputChannels : 2;
+  // 与 Session::open 相同的设备布局选取口径：按通道数取最接近的内置布局，再截断到设备通道数
+  ic::LayoutTarget devLayout = ic::makeBuiltinLayout("2.0");
+  for (const char* nm : {"7.1.4", "5.1.4", "7.1", "5.1", "2.0"}) {
+    const ic::LayoutTarget cand = ic::makeBuiltinLayout(nm);
+    if (cand.channelCount() <= ch) { devLayout = cand; break; }
+  }
+  if (devLayout.channelCount() > ch) {
+    while (devLayout.speakers.size() > static_cast<size_t>(ch)) devLayout.speakers.pop_back();
+  }
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->deviceChNames.clear();
+  for (const auto& sp : devLayout.speakers) impl_->deviceChNames.push_back(sp.name);
+  impl_->deviceLayout = devLayout.name;
+  impl_->deviceChannels = devLayout.channelCount();
+  impl_->deviceName = d.name;
+  impl_->deviceSampleRate = d.nominalSampleRate > 0.0 ? static_cast<int>(d.nominalSampleRate + 0.5) : 48000;
+}
+
 bool PlayerEngine::canTestSpeakerSlot(int slot, std::string* reason) const {
   if (!impl_ || slot < 0 || slot >= kSlots) {
     if (reason) *reason = "无效的声道";
@@ -637,7 +666,7 @@ bool PlayerEngine::canTestSpeakerSlot(int slot, std::string* reason) const {
     return false;
   }
   std::lock_guard<std::mutex> g(impl_->m);
-  if (!impl_->session) {
+  if (!impl_->session && impl_->deviceChNames.empty()) {
     if (reason) *reason = "请先打开文件或演示";
     return false;
   }
@@ -786,6 +815,7 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.peakDb = impl_->peak;
   s.lufs = impl_->lufs;
   s.diffuseness = impl_->diff;
+  s.energy = impl_->energy;
   s.renderLayout = impl_->renderLayout;
   s.renderChannels = impl_->renderChannels;
   s.targetLayout = impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;

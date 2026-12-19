@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "LuminousVizView.h"
+#include "SpatialSummary.h"
 #include "Theme.h"
 #include "VideoPreview.h"
 
@@ -30,6 +31,19 @@ const RoomCardInfo kRoomCards[6] = {
     {"全景声", "7.1.4 · 12 只"},
     {"自定义", "按你的摆位"},
 };
+// M8 首次引导的三个「从哪出声音」场景 → 对应目标布局预设
+constexpr int kOnboardCount = 3;
+const char* kOnboardPresets[kOnboardCount] = {"2.0", "5.1", "7.1.4"};
+const RoomCardInfo kOnboardCards[kOnboardCount] = {
+    {"耳机 / 桌面音箱", "2.0 · 两声道，最常用"},
+    {"电视 / 回音壁", "5.1 · 客厅环绕"},
+    {"多只音箱", "7.1.4 · 全景声 12 只"},
+};
+int onboardIndexForPreset(const std::string& preset) {
+  if (preset == "2.0") return 0;
+  if (preset == "5.1" || preset == "7.1") return 1;
+  return 2;
+}
 
 int roomPresetIndex(const std::string& preset) {
   for (int i = 0; i < kRoomPresetCount; ++i)
@@ -120,6 +134,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   startTimerHz(30);
   loadRecent();
   loadSettings();
+  if (!firstRunDone_ && !demo && openFilePath.isEmpty()) openOnboarding();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
     loadDemo();
@@ -140,6 +155,11 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
       if (safe) safe->toggleEngineering();
     });
   }
+  // M8 无障碍：窗口显示后立即让主组件持有键盘焦点，无需先点一下鼠标即可使用 Tab/快捷键
+  juce::Component::SafePointer<MainComponent> safeFocus(this);
+  juce::MessageManager::callAsync([safeFocus] {
+    if (safeFocus) safeFocus->grabKeyboardFocus();
+  });
 }
 
 MainComponent::~MainComponent() {
@@ -148,10 +168,286 @@ MainComponent::~MainComponent() {
   engine_.close();
 }
 
+// ---------------- M8 无障碍 / VoiceOver ----------------
+class MainComponent::MainAccessibilityHandler final : public juce::AccessibilityHandler {
+public:
+  explicit MainAccessibilityHandler(MainComponent& owner)
+      : juce::AccessibilityHandler(
+            owner, juce::AccessibilityRole::group,
+            juce::AccessibilityActions()
+                .addAction(juce::AccessibilityActionType::press, [&owner] { owner.activateFocusedTarget(); })
+                .addAction(juce::AccessibilityActionType::toggle, [&owner] {
+                  if (!owner.activateFocusedTarget() && !owner.onboardDlg_ && !owner.roomDlg_ && !owner.engineDlg_)
+                    owner.engine_.togglePlay();
+                })),
+        owner_(owner) {}
+  juce::String getTitle() const override { return owner_.accessibleTitle(); }
+  juce::String getDescription() const override { return owner_.accessibleDescription(); }
+  juce::String getHelp() const override {
+    return juce::String::fromUTF8("Tab 切换控件焦点，Enter 或空格激活；Space 播放暂停，左右方向键快退快进 5 秒，F 进入演示全屏。");
+  }
+
+private:
+  MainComponent& owner_;
+};
+
+std::unique_ptr<juce::AccessibilityHandler> MainComponent::createAccessibilityHandler() {
+  return std::make_unique<MainAccessibilityHandler>(*this);
+}
+
+juce::String MainComponent::accessibleTitle() {
+  if (onboardDlg_)
+    return U8("Luminous Player 初次引导，第 ") + juce::String(onboardStep_ + 1) + U8(" 步，共 3 步");
+  if (engineDlg_) return U8("Luminous Player 播放方式");
+  if (roomDlg_) return U8("Luminous Player 声音从哪里出来");
+  if (engineering_) return U8("Luminous Player 工程分析");
+  if (presentation_) return U8("Luminous Player 演示全屏");
+  if (view_ == View::Welcome) return U8("Luminous Player 欢迎页");
+  return U8("Luminous Player 播放器 · ") + trackName_;
+}
+
+juce::String MainComponent::channelMeterAccessibleSummary() const {
+  juce::StringArray parts;
+  for (int i = 0; i < 12; ++i) {
+    const float db = rmsDb_[static_cast<size_t>(i)];
+    if (db <= -59.5f) {
+      parts.add(juce::String(kChName[i]) + U8(" 静音"));
+    } else {
+      char buf[48];
+      std::snprintf(buf, sizeof buf, "%s %.0f dB", kChName[i], static_cast<double>(db));
+      parts.add(juce::String::fromUTF8(buf));
+    }
+  }
+  return parts.joinIntoString(U8("，"));
+}
+
+juce::String MainComponent::accessibleDescription() {
+  juce::StringArray parts;
+  if (onboardDlg_) {
+    static const char* kStepTitles[3] = {"声音从哪里出来？", "逐只试音：听清每只音箱的位置", "设置完成"};
+    parts.add(U8(kStepTitles[onboardStep_]));
+    const int choice = std::clamp(onboardChoice_, 0, kOnboardCount - 1);
+    const char* preset = kOnboardPresets[choice];
+    if (onboardStep_ == 0) {
+      parts.add(U8("当前选择：") + U8(kOnboardCards[choice].title) + U8("，目标布局 ") + juce::String(preset) +
+                U8("。可选：耳机 / 桌面音箱 2.0、电视 / 回音壁 5.1、多只音箱 7.1.4。"));
+    } else if (onboardStep_ == 1) {
+      const auto slots = roomSpeakerSlots(roomChoice_);
+      int routable = 0;
+      for (int slot : slots)
+        if (slot >= 0 && slot < 12 && roomSlotRoutable_[slot]) ++routable;
+      const PlayerSnapshot s = engine_.snapshot();
+      const juce::String dev = s.deviceName.empty() ? U8("未知输出设备") : juce::String::fromUTF8(s.deviceName.c_str());
+      parts.add(U8("输出设备：") + dev + U8("，当前设备 ") + juce::String(s.deviceChannels > 0 ? s.deviceChannels : 2) +
+                U8(" 声道，本布局可试 ") + juce::String(routable) + U8(" / ") + juce::String(static_cast<int>(slots.size())) +
+                U8(" 只音箱。响一只、亮一只；灰色声道表示当前输出设备未覆盖，不会出声。"));
+    } else {
+      parts.add(U8("已选场景：") + U8(kOnboardCards[choice].title) + U8("，目标布局 ") + juce::String(preset) + U8("，") +
+                juce::String(ic::makeBuiltinLayout(preset).channelCount()) + U8(" 只音箱。按回车开始聆听。"));
+    }
+  } else if (engineDlg_) {
+    parts.add(U8("选择播放方式：自动选择（推荐）适合大多数情况，也可强制指定引擎 A 或引擎 B。Tab 切换，Enter 激活。"));
+  } else if (roomDlg_) {
+    parts.add(U8("声音从哪里出来：选择房间布局预设，逐只试音确认每只音箱的位置，再应用到当前播放。Tab 切换，Enter 激活。"));
+  } else if (engineering_) {
+    parts.add(U8("工程分析：显示真实探针、响度、声场指标与通道映射。按 Tab 切换页签，Escape 退出工程模式。"));
+  } else if (presentation_) {
+    parts.add(U8("演示全屏。Escape 或 F 退出，空格键播放暂停，左右方向键前后跳转 5 秒。"));
+  } else if (view_ == View::Welcome) {
+    juce::String recentText;
+    if (!recent_.empty()) {
+      recentText = U8("最近播放：");
+      const int n = std::min<int>(static_cast<int>(recent_.size()), 3);
+      for (int i = 0; i < n; ++i) recentText += (i > 0 ? U8("；") : juce::String()) + recent_[static_cast<size_t>(i)].name;
+      recentText += U8("。");
+    }
+    parts.add(U8("把声音放进房间。") + recentText + U8("按 Tab 选择文件或最近播放，按回车激活。"));
+  } else {
+    parts.add(trackName_ + U8("，") + stateText_ + U8("，目标布局 ") + layoutText_ + U8("，") + engineLabel_ + U8("。"));
+    parts.add(U8("声场摘要：") + spatialSummary_);
+    parts.add(U8("12 通道电平：") + channelMeterAccessibleSummary());
+  }
+  auto targets = collectFocusTargets();
+  if (focusIdx_ >= 0 && focusIdx_ < static_cast<int>(targets.size()))
+    parts.add(U8("当前焦点：") + targets[static_cast<size_t>(focusIdx_)].label + U8("。"));
+  parts.add(U8("Tab 移动焦点，Enter 或空格激活；Space 播放暂停，左右方向键快退快进 5 秒。"));
+  return parts.joinIntoString(U8(" "));
+}
+
+juce::String MainComponent::buildSpatialSummary(const PlayerSnapshot& s) const {
+  lp::ui::SpatialSummaryInput in;
+  in.hasSession = s.hasSession;
+  in.playing = s.playing;
+  in.ended = s.ended;
+  in.energy[0] = energy_[0];
+  in.energy[1] = energy_[1];
+  in.energy[2] = energy_[2];
+  in.diffuseness = diffusion_;
+  return juce::String::fromUTF8(lp::ui::buildSpatialSummaryUtf8(in).c_str());
+}
+
+std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
+  std::vector<FocusTarget> v;
+  auto add = [&](juce::Rectangle<int> r, const juce::String& label, std::function<void()> fn) {
+    if (!r.isEmpty()) v.push_back(FocusTarget{r, label, std::move(fn)});
+  };
+  if (onboardDlg_) {
+    if (onboardStep_ == 0) {
+      for (int i = 0; i < kOnboardCount; ++i) {
+        const auto rect = onboardOptRect_[static_cast<size_t>(i)];
+        add(rect, U8("使用场景：") + U8(kOnboardCards[i].title) + U8("，") + juce::String(kOnboardPresets[i]) + U8("，") +
+                      juce::String(ic::makeBuiltinLayout(kOnboardPresets[i]).channelCount()) + U8(" 只音箱"),
+            [this, rect] { handleOnboardClick(rect.getCentre()); });
+      }
+    } else if (onboardStep_ == 1) {
+      const auto slots = roomSpeakerSlots(roomChoice_);
+      for (int i = 0; i < static_cast<int>(slots.size()) && i < 12; ++i) {
+        const auto rect = roomSpeakerRect_[i];
+        const int slot = slots[static_cast<size_t>(i)];
+        if (rect.isEmpty() || slot < 0 || slot >= 12) continue;
+        const bool rout = roomSlotRoutable_[slot];
+        add(rect, U8("试音声道 ") + juce::String(kChName[slot]) + (rout ? U8("，可试音") : U8("，设备未覆盖")),
+            [this, rect] { handleOnboardClick(rect.getCentre()); });
+      }
+      const auto tr = onboardToneStartRect_;
+      add(tr, roomToneRunning_ ? U8("停止试音") : U8("开始逐只试音"), [this, tr] { handleOnboardClick(tr.getCentre()); });
+    }
+    if (onboardStep_ > 0) {
+      const auto pr = onboardPrevRect_;
+      add(pr, U8("上一步"), [this, pr] { handleOnboardClick(pr.getCentre()); });
+    }
+    const auto sk = onboardSkipRect_;
+    add(sk, U8("跳过引导"), [this, sk] { handleOnboardClick(sk.getCentre()); });
+    const auto nx = onboardNextRect_;
+    const juce::String nxLabel = onboardStep_ == 0 ? U8("下一步：试音") : (onboardStep_ == 1 ? U8("下一步：完成") : U8("开始聆听"));
+    add(nx, nxLabel, [this, nx] { handleOnboardClick(nx.getCentre()); });
+    return v;
+  }
+  if (engineDlg_) {
+    static const char* kLabels[3] = {"播放方式：自动选择（推荐）", "播放方式：引擎 A", "播放方式：引擎 B"};
+    for (int i = 0; i < 3; ++i) {
+      const auto rect = dlgCardRect_[i];
+      add(rect, U8(kLabels[i]), [this, rect] { handleEngineDialogClick(rect.getCentre()); });
+    }
+    const auto ap = dlgApplyRect_, cc = dlgCancelRect_;
+    add(ap, U8("应用播放方式"), [this, ap] { handleEngineDialogClick(ap.getCentre()); });
+    add(cc, U8("取消"), [this, cc] { handleEngineDialogClick(cc.getCentre()); });
+    return v;
+  }
+  if (roomDlg_) {
+    for (int i = 0; i < 6; ++i) {
+      const auto rect = roomCardRect_[i];
+      add(rect, U8("房间布局预设：") + U8(kRoomCards[i].title) + U8("，") + (i < 5 ? juce::String(kRoomPresets[i]) : U8("自定义待开放")),
+          [this, rect] { handleRoomDialogClick(rect.getCentre()); });
+    }
+    const auto slots = roomSpeakerSlots(roomChoice_);
+    for (int i = 0; i < static_cast<int>(slots.size()) && i < 12; ++i) {
+      const auto rect = roomSpeakerRect_[i];
+      const int slot = slots[static_cast<size_t>(i)];
+      if (rect.isEmpty() || slot < 0 || slot >= 12) continue;
+      add(rect, U8("试音声道 ") + juce::String(kChName[slot]), [this, rect] { handleRoomDialogClick(rect.getCentre()); });
+    }
+    const auto st = roomStartRect_, rc = roomRecalRect_, ap = roomApplyRect_, cc = roomCancelRect_;
+    add(st, U8("逐只试音"), [this, st] { handleRoomDialogClick(st.getCentre()); });
+    add(rc, U8("重新校准"), [this, rc] { handleRoomDialogClick(rc.getCentre()); });
+    add(ap, U8("应用目标布局"), [this, ap] { handleRoomDialogClick(ap.getCentre()); });
+    add(cc, U8("取消"), [this, cc] { handleRoomDialogClick(cc.getCentre()); });
+    return v;
+  }
+  if (engineering_) {
+    const auto bk = engBackRect_;
+    add(bk, U8("退出工程模式"), [this, bk] { handleEngineeringClick(bk.getCentre()); });
+    const auto ta = engTabAnalysisRect_, tm = engTabMapRect_;
+    add(ta, U8("分析页签"), [this, ta] { handleEngineeringClick(ta.getCentre()); });
+    add(tm, U8("通道映射页签"), [this, tm] { handleEngineeringClick(tm.getCentre()); });
+    if (engPage_ == 1) {
+      const auto mb = engMapBackRect_, mc = engMapCsvRect_;
+      add(mb, U8("返回分析"), [this, mb] { handleEngineeringClick(mb.getCentre()); });
+      add(mc, U8("导出通道映射 CSV"), [this, mc] { handleEngineeringClick(mc.getCentre()); });
+    }
+    return v;
+  }
+  if (view_ == View::Welcome) {
+    const auto cb = chooseBtn_;
+    add(cb, U8("选择文件"), [this] { openChooser(); });
+    const int n = std::min<int>(static_cast<int>(recent_.size()), 3);
+    for (int i = 0; i < n; ++i) {
+      const auto rect = recentRects_[static_cast<size_t>(i)];
+      add(rect, U8("最近播放：") + recent_[static_cast<size_t>(i)].name, [this, i] {
+        const auto& e = recent_[static_cast<size_t>(i)];
+        juce::File f(e.path);
+        if (f.existsAsFile()) {
+          loadFile(f);
+        } else {
+          recent_.erase(recent_.begin() + i);
+          saveRecent();
+          errorText_ = U8("找不到该文件，已从最近列表移除");
+          layoutFor(getWidth(), getHeight());
+        }
+      });
+    }
+    return v;
+  }
+  const auto pb = playBtn_;
+  add(pb, playing_ ? U8("暂停") : U8("播放"), [this] { engine_.togglePlay(); });
+  const auto vt = vizToggleRect_;
+  add(vt, U8("切换可视化：Luminous 多球 / 经典金球"), [this] { toggleVizMode(); });
+  const auto gr = gearRect_;
+  add(gr, U8("播放方式"), [this] { openEngineDialog(); });
+  const auto rb = roomBtnRect_;
+  add(rb, U8("声音从哪里出来"), [this] { openRoomDialog(); });
+  const auto lg = logoRect_;
+  add(lg, U8("返回首页"), [this] { goWelcome(); });
+  const auto tf = topFullRect_;
+  add(tf, U8("进入演示全屏"), [this] { enterPresentation(); });
+  return v;
+}
+
+bool MainComponent::moveKeyboardFocus(bool backwards) {
+  auto targets = collectFocusTargets();
+  if (targets.empty()) return false;
+  const int n = static_cast<int>(targets.size());
+  if (focusIdx_ < 0 || focusIdx_ >= n) focusIdx_ = backwards ? n - 1 : 0;
+  else focusIdx_ = (focusIdx_ + (backwards ? -1 : 1) + n) % n;
+  announceFocusTarget();
+  repaint();
+  return true;
+}
+
+bool MainComponent::activateFocusedTarget() {
+  auto targets = collectFocusTargets();
+  if (focusIdx_ < 0 || focusIdx_ >= static_cast<int>(targets.size())) return false;
+  auto fn = targets[static_cast<size_t>(focusIdx_)].activate;
+  if (fn) fn();
+  repaint();
+  return true;
+}
+
+void MainComponent::announceFocusTarget() {
+  auto targets = collectFocusTargets();
+  if (focusIdx_ < 0 || focusIdx_ >= static_cast<int>(targets.size())) return;
+  const juce::String msg = U8("已聚焦：") + targets[static_cast<size_t>(focusIdx_)].label + U8("，按回车或空格激活。");
+  juce::AccessibilityHandler::postAnnouncement(msg, juce::AccessibilityHandler::AnnouncementPriority::low);
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+}
+
+void MainComponent::paintFocusRing(juce::Graphics& g) {
+  if (presentation_ || focusIdx_ < 0) return;
+  auto targets = collectFocusTargets();
+  if (focusIdx_ >= static_cast<int>(targets.size())) return;
+  const auto r = targets[static_cast<size_t>(focusIdx_)].rect.toFloat().reduced(1.0f);
+  if (r.getWidth() < 4.0f || r.getHeight() < 4.0f) return;
+  // PRD §7.9：焦点环 1.5 px 金色 + 外侧 3 px 15% 金光，必须可见
+  g.setColour(gold1.withAlpha(0.15f));
+  g.drawRoundedRectangle(r.expanded(3.0f), 12.0f, 3.0f);
+  g.setColour(gold1);
+  g.drawRoundedRectangle(r, 10.0f, 1.5f);
+}
+
 void MainComponent::timerCallback() {
   phase_ += 0.033 * 2.0;
   // A05 逐只试音推进：每只 880 Hz 响 1.1 s，间隔 0.1 s（12 只约 15 秒）
-  if (roomDlg_ && roomToneRunning_) {
+  if ((roomDlg_ || onboardDlg_) && roomToneRunning_) {
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (now >= roomToneUntilMs_) {
       engine_.stopSpeakerTone();
@@ -243,6 +539,21 @@ void MainComponent::timerCallback() {
   }
   if (playing_) {
     diffusion_ += (juce::jlimit(0.0f, 1.0f, s.diffuseness) - diffusion_) * 0.25f;
+    for (int a = 0; a < 3; ++a) {
+      const float ev = std::isfinite(s.energy[static_cast<size_t>(a)]) ? s.energy[static_cast<size_t>(a)] : 0.0f;
+      energy_[static_cast<size_t>(a)] += (ev - energy_[static_cast<size_t>(a)]) * 0.22f;
+    }
+  }
+  if (!s.hasSession) {
+    energy_ = {0.0f, 0.0f, 0.0f};
+    diffusion_ = 0.0f;
+  }
+  spatialSummary_ = buildSpatialSummary(s);
+  // VoiceOver：播放时每秒通知一次值变化（含一句话摘要与电平数值），避免 30 Hz 刷屏
+  const double nowMsA11y = juce::Time::getMillisecondCounterHiRes();
+  if (s.hasSession && nowMsA11y - lastA11yNotifyMs_ >= 1000.0) {
+    lastA11yNotifyMs_ = nowMsA11y;
+    if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
   }
   publishPresentationModel();
   updatePresentationCursor();
@@ -348,7 +659,9 @@ void MainComponent::layoutFor(int w, int h) {
 
 void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (presentation_) return; // 演示模式无控件（ESC / F 退出，Space 播放暂停）
+  focusIdx_ = -1;            // 鼠标操作后收起键盘焦点环，下一次 Tab 重新从首个控件开始
   const auto p = e.getPosition();
+  if (onboardDlg_) { handleOnboardClick(p); return; }
   if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
@@ -399,6 +712,76 @@ void MainComponent::seekBy(double deltaSec) {
 }
 
 bool MainComponent::keyPressed(const juce::KeyPress& key) {
+  // M8 无障碍：Tab / Shift+Tab 轮转可见焦点环；有焦点时 Enter/Space 激活当前控件
+  if (!presentation_ && key == juce::KeyPress::tabKey)
+    return moveKeyboardFocus(key.getModifiers().isShiftDown());
+  if (!presentation_ && focusIdx_ >= 0 &&
+      (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)) {
+    if (activateFocusedTarget()) return true;
+  }
+  if (!presentation_ && focusIdx_ >= 0 && key == juce::KeyPress::escapeKey && !onboardDlg_ && !roomDlg_ &&
+      !engineDlg_ && !engineering_) {
+    focusIdx_ = -1;
+    repaint();
+    return true;
+  }
+  // M8 首次引导：Esc 跳过；Enter 继续/完成；←/→ 在场景卡间选择或上一步/下一步；Space 开始/停止试音
+  if (onboardDlg_) {
+    const int kc = key.getKeyCode();
+    const int tc = key.getTextCharacter();
+    if (key == juce::KeyPress::escapeKey) { skipOnboarding(); return true; }
+    if (onboardStep_ == 0) {
+      if (tc >= '1' && tc <= '3') {
+        const int idx = tc - '1';
+        if (idx != onboardChoice_) {
+          stopRoomTone();
+          onboardChoice_ = idx;
+          roomChoice_ = roomPresetIndex(kOnboardPresets[idx]);
+          roomNotice_.clear();
+          roomStatus_.clear();
+          repaint();
+        }
+        return true;
+      }
+      if (kc == juce::KeyPress::leftKey && onboardChoice_ > 0) {
+        stopRoomTone();
+        --onboardChoice_;
+        roomChoice_ = roomPresetIndex(kOnboardPresets[onboardChoice_]);
+        roomNotice_.clear();
+        roomStatus_.clear();
+        repaint();
+        return true;
+      }
+      if (kc == juce::KeyPress::rightKey && onboardChoice_ < kOnboardCount - 1) {
+        stopRoomTone();
+        ++onboardChoice_;
+        roomChoice_ = roomPresetIndex(kOnboardPresets[onboardChoice_]);
+        roomNotice_.clear();
+        roomStatus_.clear();
+        repaint();
+        return true;
+      }
+      if (key == juce::KeyPress::returnKey) { setOnboardStep(1); return true; }
+    } else if (onboardStep_ == 1) {
+      if (key == juce::KeyPress::spaceKey) {
+        if (roomToneRunning_) {
+          stopRoomTone();
+          roomStatus_ = U8("已停止试音");
+          roomNotice_.clear();
+          repaint();
+        } else {
+          startRoomToneQueue(true);
+        }
+        return true;
+      }
+      if (kc == juce::KeyPress::leftKey) { setOnboardStep(0); return true; }
+      if (key == juce::KeyPress::returnKey || kc == juce::KeyPress::rightKey) { setOnboardStep(2); return true; }
+    } else {
+      if (kc == juce::KeyPress::leftKey) { setOnboardStep(1); return true; }
+      if (key == juce::KeyPress::returnKey) { finishOnboarding(); return true; }
+    }
+    return true;
+  }
   // 工程模式切换：PRD §7.9 Cmd+Shift+E（macOS）/ Ctrl+Shift+E（Windows 开发环境）
   const bool cmdShiftE = (key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown()) &&
                          key.getModifiers().isShiftDown() &&
@@ -425,7 +808,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
       return true;
     }
     if (key == juce::KeyPress::spaceKey) { engine_.togglePlay(); return true; }
-    if (key == juce::KeyPress::tabKey || key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M') {
+    if (key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M') {
       engPage_ = engPage_ == 0 ? 1 : 0;
       engToast_.clear();
       repaint();
@@ -490,6 +873,7 @@ void MainComponent::fileDragEnter(const juce::StringArray&, int, int) { dragOver
 void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; repaint(); }
 
 void MainComponent::goWelcome() {
+  focusIdx_ = -1;
   if (presentation_) exitPresentation();
   if (engineering_) exitEngineering();
   engine_.close();
@@ -511,6 +895,7 @@ void MainComponent::goWelcome() {
 }
 
 void MainComponent::loadFile(const juce::File& f) {
+  focusIdx_ = -1;
   errorText_ = {};
   std::string err;
   if (!engine_.openFile(f.getFullPathName().toStdString(), &err)) {
@@ -537,6 +922,7 @@ void MainComponent::loadFile(const juce::File& f) {
 }
 
 void MainComponent::loadDemo() {
+  focusIdx_ = -1;
   errorText_ = {};
   std::string err;
   if (!engine_.openDemo(&err)) {
@@ -633,6 +1019,7 @@ void MainComponent::rememberRecentFile(const juce::File& f, const PlayerSnapshot
 void MainComponent::saveSettings() const {
   auto* o = new juce::DynamicObject();
   o->setProperty("targetLayout", juce::String(engine_.targetLayoutPreset()));
+  o->setProperty("firstRunDone", firstRunDone_);
   const auto file = settingsStoreFile();
   const auto dir = file.getParentDirectory();
   if (!dir.exists()) dir.createDirectory();
@@ -649,6 +1036,7 @@ void MainComponent::loadSettings() {
   bool valid = false;
   for (int i = 0; i < kRoomPresetCount; ++i) if (preset == kRoomPresets[i]) valid = true;
   if (valid) engine_.setTargetLayout(preset.toStdString(), nullptr);
+  if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
 }
 
 juce::File MainComponent::settingsStoreFile() const {
@@ -694,6 +1082,7 @@ void MainComponent::updatePresentationOverlayMode() {
 // 无任何控件；3 s 无鼠标移动隐藏光标；ESC / F 退出；Space 播放暂停；←/→ ±5 s。
 void MainComponent::enterPresentation() {
   if (view_ != View::Player || presentation_) return;
+  focusIdx_ = -1;
   presentation_ = true;
   publishPresentationModel();
   lastMouseActivityMs_ = juce::Time::getMillisecondCounterHiRes();
@@ -709,6 +1098,7 @@ void MainComponent::enterPresentation() {
 
 void MainComponent::exitPresentation() {
   if (!presentation_) return;
+  focusIdx_ = -1;
   presentation_ = false;
   if (cursorHidden_) {
     cursorHidden_ = false;
@@ -796,6 +1186,7 @@ void MainComponent::openChooser() {
 void MainComponent::paint(juce::Graphics& g) {
   if (engineering_) {
     paintEngineering(g);
+    paintFocusRing(g);
     return;
   }
   if (presentation_) {
@@ -809,7 +1200,8 @@ void MainComponent::paint(juce::Graphics& g) {
   g.fillRect(getLocalBounds());
   if (view_ == View::Welcome) paintWelcome(g);
   else paintPlayer(g);
-  if (engineDlg_) paintEngineDialog(g);
+  if (onboardDlg_) paintOnboardDialog(g);
+  else if (engineDlg_) paintEngineDialog(g);
   else if (roomDlg_) paintRoomDialog(g);
   else if (playerToast_.isNotEmpty() &&
            juce::Time::getMillisecondCounter() < playerToastUntilMs_) {
@@ -827,6 +1219,7 @@ void MainComponent::paint(juce::Graphics& g) {
     g.setFont(sans(14.0f, 0.03f));
     g.drawText(playerToast_, r.withTrimmedLeft(38.0f).reduced(8.0f, 0.0f), juce::Justification::centredLeft, true);
   }
+  paintFocusRing(g);
 }
 
 // ---------------- A01 欢迎 / 空状态 ----------------
@@ -1218,6 +1611,28 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(textMuted);
     g.setFont(sans(11.0f));
     g.drawText(U8("声场扩散度"), juce::Rectangle<float>(x0 + 96.0f, y + ringR + 4.0f, 110.0f, 18.0f), juce::Justification::centredLeft, false);
+
+    // M8：可视化文字摘要（PRD §7.9：如「能量集中在左前方，扩散度 0.42」，同时供 VoiceOver 朗读）
+    {
+      const float cardX = rr.getX() + 16.0f;
+      const float cardW = rr.getWidth() - 32.0f;
+      const float cardY = y + ringR * 2.0f + 18.0f;
+      const float cardH = juce::jmin(118.0f, rr.getBottom() - 18.0f - cardY);
+      if (cardH >= 60.0f) {
+        const juce::Rectangle<float> cr(cardX, cardY, cardW, cardH);
+        g.setColour(hex(0x120F0C, 0.88f));
+        g.fillRoundedRectangle(cr, 12.0f);
+        g.setColour(hairline);
+        g.drawRoundedRectangle(cr.reduced(0.5f), 12.0f, 1.0f);
+        g.setColour(gold2);
+        g.setFont(sans(12.5f, 0.12f));
+        g.drawText(U8("声场一句话"), cr.reduced(14.0f, 10.0f).withHeight(20.0f), juce::Justification::centredLeft, false);
+        g.setColour(textPrimary);
+        g.setFont(sans(15.5f, 0.03f));
+        g.drawFittedText(spatialSummary_, cr.reduced(14.0f, 10.0f).withTrimmedTop(26.0f).toNearestInt(),
+                         juce::Justification::topLeft, 4, 0.95f);
+      }
+    }
   }
 
   // ---- 控制条 92 ----
@@ -1340,6 +1755,7 @@ void MainComponent::toggleEngineering() {
   if (engineering_) { exitEngineering(); return; }
   if (view_ != View::Player) return;
   if (presentation_) exitPresentation();
+  focusIdx_ = -1;
   engineering_ = true;
   engPage_ = 0;
   engToast_.clear();
@@ -1352,6 +1768,7 @@ void MainComponent::toggleEngineering() {
 
 void MainComponent::exitEngineering() {
   if (!engineering_) return;
+  focusIdx_ = -1;
   engineering_ = false;
   engToast_.clear();
   updatePresentationOverlayMode();
@@ -1362,6 +1779,7 @@ void MainComponent::exitEngineering() {
 
 void MainComponent::openEngineDialog() {
   if (view_ != View::Player || presentation_ || engineering_) return;
+  focusIdx_ = -1;
   engineChoice_ = engine_.enginePreference();
   engineDlg_ = true;
   // 体积渲染是原生 GL 子 HWND，会盖住父组件自绘的对话框 → 打开时隐藏，关闭时恢复
@@ -1371,6 +1789,7 @@ void MainComponent::openEngineDialog() {
 
 void MainComponent::closeEngineDialog() {
   if (!engineDlg_) return;
+  focusIdx_ = -1;
   engineDlg_ = false;
   if (viz_) {
     const bool showViz = view_ == View::Player && volumeViz_ && !presentation_ && !engineering_;
@@ -1531,6 +1950,7 @@ void MainComponent::paintEngineDialog(juce::Graphics& g) {
 
 void MainComponent::openRoomDialog() {
   if (view_ != View::Player || presentation_ || engineering_ || roomDlg_ || engineDlg_) return;
+  focusIdx_ = -1;
   const PlayerSnapshot before = engine_.snapshot();
   if (before.playing) engine_.pause();
   stopRoomTone();
@@ -1546,6 +1966,7 @@ void MainComponent::openRoomDialog() {
 
 void MainComponent::closeRoomDialog() {
   if (!roomDlg_) return;
+  focusIdx_ = -1;
   stopRoomTone();
   roomDlg_ = false;
   syncVizLayout();
@@ -1968,6 +2389,424 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
       g.drawText(U8("应用"), apply, juce::Justification::centred, false);
     }
   }
+}
+
+void MainComponent::openOnboarding() {
+  if (onboardDlg_) return;
+  focusIdx_ = -1;
+  stopRoomTone();
+  // 未打开任何文件时也探测一次默认输出设备，供「逐只试音」真实映射物理通道
+  engine_.probeOutputDeviceForSetup();
+  onboardDlg_ = true;
+  onboardStep_ = 0;
+  onboardChoice_ = onboardIndexForPreset(engine_.targetLayoutPreset());
+  roomChoice_ = roomPresetIndex(kOnboardPresets[onboardChoice_]);
+  roomNotice_.clear();
+  roomStatus_.clear();
+  refreshRoomSpeakerState();
+  juce::AccessibilityHandler::postAnnouncement(
+      U8("初次引导，第 1 步，共 3 步：声音从哪里出来？请选择使用场景，Tab 切换焦点，Enter 继续，Escape 跳过。"),
+      juce::AccessibilityHandler::AnnouncementPriority::medium);
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+  repaint();
+}
+
+void MainComponent::setOnboardStep(int step) {
+  const int target = std::clamp(step, 0, 2);
+  if (target == onboardStep_) return;
+  focusIdx_ = -1;
+  stopRoomTone();
+  roomNotice_.clear();
+  roomStatus_.clear();
+  onboardStep_ = target;
+  if (onboardStep_ == 1) {
+    roomChoice_ = roomPresetIndex(kOnboardPresets[std::clamp(onboardChoice_, 0, kOnboardCount - 1)]);
+    refreshRoomSpeakerState();
+  }
+  static const char* kStepAnnounce[3] = {
+      "初次引导，第 1 步，共 3 步：声音从哪里出来？请选择使用场景。",
+      "初次引导，第 2 步，共 3 步：逐只试音。按空格键开始或停止逐只试音，Tab 可聚焦单只声道，Enter 试听。",
+      "初次引导，第 3 步，共 3 步：设置完成。按回车开始聆听。"};
+  juce::AccessibilityHandler::postAnnouncement(U8(kStepAnnounce[onboardStep_]),
+                                               juce::AccessibilityHandler::AnnouncementPriority::medium);
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+  repaint();
+}
+
+void MainComponent::finishOnboarding() {
+  focusIdx_ = -1;
+  stopRoomTone();
+  const std::string preset = kOnboardPresets[std::clamp(onboardChoice_, 0, kOnboardCount - 1)];
+  std::string msg;
+  const bool ok = engine_.setTargetLayout(preset, &msg);
+  firstRunDone_ = true;
+  saveSettings();
+  onboardDlg_ = false;
+  showPlayerToast(ok ? juce::String::fromUTF8(msg.c_str())
+                     : juce::String(U8("目标布局设置失败；可稍后在「声音从哪里出来」中重试")));
+  juce::AccessibilityHandler::postAnnouncement(
+      ok ? U8("初次引导完成。") + juce::String::fromUTF8(msg.c_str()) : U8("目标布局设置失败，可稍后重试。"),
+      juce::AccessibilityHandler::AnnouncementPriority::medium);
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+  repaint();
+}
+
+void MainComponent::skipOnboarding() {
+  focusIdx_ = -1;
+  stopRoomTone();
+  firstRunDone_ = true;
+  saveSettings();
+  onboardDlg_ = false;
+  showPlayerToast(U8("已跳过初次引导，可随时在「声音从哪里出来」里设置"));
+  juce::AccessibilityHandler::postAnnouncement(U8("已跳过初次引导，可随时在声音从哪里出来中设置。"),
+                                               juce::AccessibilityHandler::AnnouncementPriority::medium);
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+  repaint();
+}
+
+void MainComponent::handleOnboardClick(juce::Point<int> p) {
+  if (onboardSkipRect_.contains(p)) { skipOnboarding(); return; }
+  if (onboardPrevRect_.contains(p)) {
+    if (onboardStep_ > 0) setOnboardStep(onboardStep_ - 1);
+    return;
+  }
+  if (onboardNextRect_.contains(p)) {
+    if (onboardStep_ < 2) setOnboardStep(onboardStep_ + 1);
+    else finishOnboarding();
+    return;
+  }
+  if (onboardStep_ == 0) {
+    for (int i = 0; i < kOnboardCount; ++i) {
+      if (!onboardOptRect_[static_cast<size_t>(i)].contains(p)) continue;
+      if (i != onboardChoice_) {
+        stopRoomTone();
+        onboardChoice_ = i;
+        roomChoice_ = roomPresetIndex(kOnboardPresets[i]);
+        roomNotice_.clear();
+        roomStatus_.clear();
+        repaint();
+      }
+      return;
+    }
+    return;
+  }
+  if (onboardStep_ == 1) {
+    const auto slots = roomSpeakerSlots(roomChoice_);
+    for (int i = 0; i < 12; ++i) {
+      if (!roomSpeakerRect_[i].contains(p)) continue;
+      if (i >= static_cast<int>(slots.size())) return;
+      const int slot = slots[static_cast<size_t>(i)];
+      std::string reason;
+      if (!engine_.canTestSpeakerSlot(slot, &reason)) {
+        stopRoomTone();
+        roomStatus_.clear();
+        roomNotice_ = juce::String::fromUTF8(reason.c_str());
+        repaint();
+        return;
+      }
+      stopRoomTone();
+      roomToneQueue_.assign(1, slot);
+      roomToneQueueIdx_ = 0;
+      roomToneRunning_ = true;
+      beginRoomToneSlot(slot);
+      return;
+    }
+    if (onboardToneStartRect_.contains(p)) {
+      if (roomToneRunning_) {
+        stopRoomTone();
+        roomStatus_ = U8("已停止试音");
+        roomNotice_.clear();
+        repaint();
+      } else {
+        startRoomToneQueue(true);
+      }
+      return;
+    }
+  }
+}
+
+void MainComponent::paintOnboardDialog(juce::Graphics& g) {
+  // 基准 1440×900 坐标系，居中 860×600 卡片（PRD §6.13 / §7.8 流程 3：三步首次引导）
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  const float sx = w / 1440.0f, sy = h / 900.0f;
+  const float fs = juce::jmin(sx, sy);
+  auto R = [=](float x, float y, float ww, float hh) { return juce::Rectangle<float>(x * sx, y * sy, ww * sx, hh * sy); };
+  g.setColour(hex(0x000000, 0.64f));
+  g.fillRect(getLocalBounds());
+  const float dx = (1440.0f - 860.0f) * 0.5f, dy = (900.0f - 600.0f) * 0.5f;
+  auto C = [=](float x, float y, float ww, float hh) { return R(dx + x, dy + y, ww, hh); };
+  fillPanel(g, C(0, 0, 860, 600), 18.0f * fs, 0.97f);
+
+  // 顶部步骤条 + 跳过引导（适老化：步骤、说明与按钮字号整体上调）
+  g.setColour(gold2);
+  g.setFont(sans(fs * 15.0f, 0.04f));
+  g.drawText(U8("初次引导 · 第 ") + juce::String(onboardStep_ + 1) + U8(" 步 / 共 3 步"),
+             C(48, 32, 360, 26), juce::Justification::centredLeft, false);
+  auto sk = C(704, 26, 104, 36);
+  onboardSkipRect_ = sk.toNearestInt();
+  g.setColour(textSecondary);
+  g.setFont(sans(fs * 16.0f, 0.02f));
+  g.drawText(U8("跳过引导"), sk, juce::Justification::centred, false);
+
+  static const char* kStepTitles[3] = {"声音从哪里出来？", "逐只试音：听清每只音箱的位置", "设置完成"};
+  static const char* kStepSubs[3] = {
+      "选一个最接近的使用场景，我们会帮你预设房间布局；之后可随时在「声音从哪里出来」里细调。",
+      "只播放 880 Hz 舒缓短音，音量适中；响一只、亮一只。",
+      "确认一下设置，就可以开始聆听空间音频了。"};
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 30.0f, 0.06f));
+  g.drawText(U8(kStepTitles[onboardStep_]), C(48, 58, 720, 44), juce::Justification::centredLeft, false);
+  g.setColour(textSecondary);
+  g.setFont(sans(fs * 16.5f, 0.02f));
+  g.drawText(U8(kStepSubs[onboardStep_]), C(48, 104, 764, 28), juce::Justification::centredLeft, true);
+
+  // 细分隔线 + 进度金线
+  g.setColour(hairline);
+  g.fillRect(C(48, 142, 764, 1));
+  g.setColour(hairline2);
+  g.fillRect(C(48, 147, 764, 2));
+  g.setColour(gold2);
+  g.fillRect(C(48, 147, 764.0f * static_cast<float>(onboardStep_ + 1) / 3.0f, 2));
+
+  auto drawPrimary = [&](juce::Rectangle<float> r, const juce::String& label) {
+    juce::ColourGradient gold(gold1, r.getX(), r.getY(), gold3, r.getX(), r.getBottom(), false);
+    gold.addColour(0.55, gold2);
+    g.setGradientFill(gold);
+    g.fillRoundedRectangle(r, 9.0f * fs);
+    g.setColour(hex(0x1A1208));
+    g.setFont(sans(fs * 16.5f, 0.04f));
+    g.drawText(label, r, juce::Justification::centred, false);
+  };
+  auto drawGhost = [&](juce::Rectangle<float> r, const juce::String& label) {
+    g.setColour(hex(0x120F0C, 0.7f));
+    g.fillRoundedRectangle(r, 9.0f * fs);
+    g.setColour(gold2.withAlpha(0.55f));
+    g.drawRoundedRectangle(r.reduced(0.5f), 9.0f * fs, 1.0f);
+    g.setColour(gold1);
+    g.setFont(sans(fs * 16.5f, 0.03f));
+    g.drawText(label, r, juce::Justification::centred, false);
+  };
+
+  const PlayerSnapshot s = engine_.snapshot();
+  if (onboardStep_ == 0) {
+    // ---- 三个「从哪出声音」场景卡 ----
+    for (int i = 0; i < kOnboardCount; ++i) {
+      const auto rr = C(48.0f + static_cast<float>(i) * 262.0f, 172.0f, 240.0f, 286.0f);
+      onboardOptRect_[static_cast<size_t>(i)] = rr.toNearestInt();
+      const bool sel = onboardChoice_ == i;
+      const float rad = 14.0f * fs;
+      if (sel) {
+        juce::ColourGradient grad(hex(0x241A12), rr.getX(), rr.getY(), hex(0x151110), rr.getX(), rr.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillRoundedRectangle(rr, rad);
+        juce::ColourGradient border(gold1.withAlpha(0.95f), rr.getX(), rr.getY(), gold3.withAlpha(0.75f),
+                                    rr.getX(), rr.getBottom(), false);
+        g.setGradientFill(border);
+        g.drawRoundedRectangle(rr.reduced(0.5f), rad, 1.6f);
+      } else {
+        g.setColour(hex(0x151110));
+        g.fillRoundedRectangle(rr, rad);
+        g.setColour(hairline);
+        g.drawRoundedRectangle(rr.reduced(0.5f), rad, 1.0f);
+      }
+      g.setColour(textPrimary);
+      g.setFont(serif(fs * 22.0f, 0.05f));
+      g.drawText(U8(kOnboardCards[i].title), juce::Rectangle<float>(rr.getX() + 20.0f * sx, rr.getY() + 20.0f * sy, rr.getWidth() - 40.0f * sx, 34.0f * sy),
+                 juce::Justification::centredLeft, false);
+      g.setColour(sel ? textGold : textMuted);
+      g.setFont(sans(fs * 15.5f, 0.02f));
+      g.drawText(U8(kOnboardCards[i].sub), juce::Rectangle<float>(rr.getX() + 20.0f * sx, rr.getY() + 58.0f * sy, rr.getWidth() - 40.0f * sx, 26.0f * sy),
+                 juce::Justification::centredLeft, false);
+
+      // 真实内置布局的方位/仰角声场示意
+      const float cx = rr.getCentreX();
+      const float cy = rr.getY() + 174.0f * sy;
+      const float ringW = rr.getWidth() * 0.66f, ringH = 82.0f * sy;
+      if (sel) {
+        g.setColour(gold2.withAlpha(0.10f));
+        g.fillEllipse(cx - ringW * 0.72f, cy - ringH * 0.72f, ringW * 1.44f, ringH * 1.44f);
+      }
+      g.setColour((sel ? gold2 : gold4).withAlpha(0.66f));
+      g.drawEllipse(cx - ringW * 0.55f, cy - ringH * 0.55f, ringW * 1.1f, ringH * 1.1f, 1.0f * fs);
+      const ic::LayoutTarget lay = ic::makeBuiltinLayout(kOnboardPresets[i]);
+      for (const auto& sp : lay.speakers) {
+        const double az = static_cast<double>(sp.azimuthDeg) * kPi / 180.0;
+        const double el = static_cast<double>(sp.elevationDeg) * kPi / 180.0;
+        const float px = cx + static_cast<float>(std::sin(az) * std::cos(el)) * ringW * 0.55f;
+        const float py = cy - static_cast<float>(std::sin(el)) * ringH * 0.62f - static_cast<float>(std::cos(az) * std::cos(el)) * ringH * 0.08f;
+        const float dotR = (sp.isLfe ? 2.4f : 3.4f) * fs;
+        g.setColour((sel ? gold1 : gold2).withAlpha(sp.isLfe ? 0.55f : 0.96f));
+        g.fillEllipse(px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f);
+      }
+      g.setColour(sel ? textGold : textMuted);
+      g.setFont(mono(fs * 15.0f, 0.01f));
+      g.drawText(juce::String(kOnboardPresets[i]) + U8(" · ") + juce::String(lay.channelCount()) + U8(" 只音箱"),
+                 juce::Rectangle<float>(rr.getX() + 20.0f * sx, rr.getBottom() - 46.0f * sy, rr.getWidth() - 40.0f * sx, 26.0f * sy),
+                 juce::Justification::centredLeft, false);
+
+      if (sel) {
+        const float cr = 13.0f * fs;
+        const float ccx = rr.getRight() - 28.0f * fs, ccy = rr.getY() + 28.0f * fs;
+        g.setColour(gold1);
+        g.fillEllipse(ccx - cr, ccy - cr, cr * 2.0f, cr * 2.0f);
+        g.setColour(hex(0x1A1208));
+        juce::Path check;
+        check.startNewSubPath(ccx - 5.5f * fs, ccy);
+        check.lineTo(ccx - 1.5f * fs, ccy + 4.5f * fs);
+        check.lineTo(ccx + 6.0f * fs, ccy - 5.0f * fs);
+        g.strokePath(check, juce::PathStrokeType(1.9f * fs, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+      }
+    }
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 15.0f, 0.02f));
+    g.drawText(U8("之后想改布局？播放页左下角「声音从哪里出来」里可以随时调整。"),
+               C(48, 474, 764, 26), juce::Justification::centredLeft, true);
+  } else if (onboardStep_ == 1) {
+    // ---- 逐只试音 ----
+    const int choice = std::clamp(onboardChoice_, 0, kOnboardCount - 1);
+    const char* preset = kOnboardPresets[choice];
+    const auto slots = roomSpeakerSlots(roomChoice_);
+    int routableCount = 0;
+    for (int slot : slots)
+      if (slot >= 0 && slot < 12 && roomSlotRoutable_[slot]) ++routableCount;
+
+    const auto dev = C(48, 160, 764, 74);
+    g.setColour(hex(0x120F0C, 0.92f));
+    g.fillRoundedRectangle(dev, 12.0f * fs);
+    g.setColour(hairline);
+    g.drawRoundedRectangle(dev.reduced(0.5f), 12.0f * fs, 1.0f);
+    const juce::String devName = s.deviceName.empty() ? U8("未知输出设备") : juce::String::fromUTF8(s.deviceName.c_str());
+    const int devCh = s.deviceChannels > 0 ? s.deviceChannels : 2;
+    g.setColour(textSecondary);
+    g.setFont(sans(fs * 16.5f, 0.03f));
+    g.drawText(U8("输出设备：") + devName, C(68, 170, 520, 26), juce::Justification::centredLeft, true);
+    g.setColour(routableCount > 0 ? textGold : textMuted);
+    g.setFont(mono(fs * 15.0f, 0.01f));
+    g.drawText(juce::String(devCh) + U8(" ch · 本布局可试 ") + juce::String(routableCount) + U8(" / ") +
+                   juce::String(static_cast<int>(slots.size())) + U8(" 只"),
+               C(490, 170, 302, 26), juce::Justification::centredRight, false);
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 14.5f, 0.02f));
+    const juce::String devLine = routableCount < static_cast<int>(slots.size())
+        ? U8("当前输出设备未覆盖的声道显示为灰色，不会出声（不是故障）；接入多声道声卡后会按真实通道逐只点亮。")
+        : U8("当前设备已覆盖所选布局的全部声道，可以逐只试音。");
+    g.drawText(devLine, C(68, 200, 724, 24), juce::Justification::centredLeft, true);
+
+    // 扬声器槽位（最多 12 个，6 列 × 2 行）
+    for (int i = 0; i < 12; ++i) roomSpeakerRect_[i] = {};
+    for (int i = 0; i < static_cast<int>(slots.size()) && i < 12; ++i) {
+      const int slot = slots[static_cast<size_t>(i)];
+      const auto rr = C(48.0f + static_cast<float>(i % 6) * 130.0f, 248.0f + static_cast<float>(i / 6) * 72.0f, 112.0f, 62.0f);
+      roomSpeakerRect_[i] = rr.toNearestInt();
+      const bool rout = slot >= 0 && slot < 12 && roomSlotRoutable_[slot];
+      const bool active = slot == roomToneActiveSlot_ && roomToneRunning_;
+      const float rad = 9.0f * fs;
+      if (active) {
+        juce::ColourGradient grad(gold2.withAlpha(0.46f), rr.getX(), rr.getY(), gold4.withAlpha(0.24f),
+                                  rr.getX(), rr.getBottom(), false);
+        g.setGradientFill(grad);
+        g.fillRoundedRectangle(rr, rad);
+        g.setColour(gold1);
+        g.drawRoundedRectangle(rr.reduced(0.5f), rad, 1.6f);
+      } else {
+        g.setColour(rout ? hex(0x100D0B) : hex(0x0E0B09));
+        g.fillRoundedRectangle(rr, rad);
+        g.setColour(rout ? hairline : hairline2.withAlpha(0.85f));
+        g.drawRoundedRectangle(rr.reduced(0.5f), rad, 1.0f);
+      }
+      g.setColour(active ? gold1 : (rout ? textPrimary : textMuted.withAlpha(0.55f)));
+      g.setFont(mono(fs * 17.0f, 0.01f));
+      g.drawText(slot >= 0 ? kChName[slot] : "", juce::Rectangle<float>(rr.getX(), rr.getY() + 5.0f * sy, rr.getWidth(), 28.0f * sy),
+                 juce::Justification::centred, false);
+      g.setColour(active ? textGold : (rout ? textSecondary : textMuted.withAlpha(0.5f)));
+      g.setFont(sans(fs * 13.5f, 0.01f));
+      g.drawText(active ? U8("正在发声") : (rout ? U8("可试音") : U8("设备未覆盖")),
+                 juce::Rectangle<float>(rr.getX(), rr.getY() + 32.0f * sy, rr.getWidth(), 22.0f * sy),
+                 juce::Justification::centred, false);
+    }
+
+    // 试音按钮 + 状态
+    const auto sb = C(48, 402, 188, 48);
+    onboardToneStartRect_ = sb.toNearestInt();
+    drawPrimary(sb, roomToneRunning_ ? U8("停止试音") : U8("开始逐只试音"));
+    juce::String st = roomStatus_;
+    if (roomToneRunning_ && roomToneActiveSlot_ >= 0) {
+      const int total = static_cast<int>(roomToneQueue_.size());
+      if (total > 1) {
+        st = U8("正在试音 ") + juce::String(kChName[roomToneActiveSlot_]) + U8("（") +
+             juce::String(static_cast<int>(roomToneQueueIdx_) + 1) + "/" + juce::String(total) + U8("）");
+      } else {
+        st = U8("正在试音 ") + juce::String(kChName[roomToneActiveSlot_]) + U8(" · 880 Hz");
+      }
+    } else if (st.isEmpty()) {
+      if (routableCount > 0) {
+        const int estSec = std::max(1, static_cast<int>(std::ceil(static_cast<double>(routableCount) * 1.2)));
+        st = U8("预计约 ") + juce::String(estSec) + U8(" 秒 · 当前设备可试 ") + juce::String(routableCount) + U8(" 只");
+      } else {
+        st = U8("当前设备未覆盖该布局的任何声道，无法试音（不会假装出声）");
+      }
+    }
+    g.setColour(roomToneRunning_ ? textGold : textSecondary);
+    g.setFont(sans(fs * 16.0f, 0.02f));
+    g.drawText(st, C(252, 402, 560, 48), juce::Justification::centredLeft, true);
+    g.setColour(roomNotice_.isNotEmpty() ? textGold : textMuted);
+    g.setFont(sans(fs * 14.5f, 0.02f));
+    g.drawText(roomNotice_.isNotEmpty() ? roomNotice_
+                                        : juce::String(U8("也可直接点任意可试音的声道单独试听；没声的声道会如实显示「设备未覆盖」。")),
+               C(48, 462, 764, 26), juce::Justification::centredLeft, true);
+  } else {
+    // ---- 完成页 ----
+    const int choice = std::clamp(onboardChoice_, 0, kOnboardCount - 1);
+    const char* preset = kOnboardPresets[choice];
+    const int cnt = ic::makeBuiltinLayout(preset).channelCount();
+    const auto card = C(48, 162, 764, 282);
+    g.setColour(hex(0x120F0C, 0.92f));
+    g.fillRoundedRectangle(card, 14.0f * fs);
+    g.setColour(hairline);
+    g.drawRoundedRectangle(card.reduced(0.5f), 14.0f * fs, 1.0f);
+    const juce::String devName = s.deviceName.empty() ? U8("未知输出设备") : juce::String::fromUTF8(s.deviceName.c_str());
+    struct Row { const char* label; juce::String value; };
+    const Row rows[4] = {
+        {"使用场景", U8(kOnboardCards[choice].title)},
+        {"目标布局", juce::String(preset) + U8(" · ") + juce::String(cnt) + U8(" 只音箱")},
+        {"播放方式", U8("自动选择（推荐）")},
+        {"输出设备", devName}};
+    for (int i = 0; i < 4; ++i) {
+      const float y = 188.0f + static_cast<float>(i) * 60.0f;
+      g.setColour(textSecondary);
+      g.setFont(sans(fs * 15.5f, 0.04f));
+      g.drawText(U8(rows[i].label), C(76, y, 110, 32), juce::Justification::centredLeft, false);
+      g.setColour(i == 1 ? textGold : textPrimary);
+      g.setFont(i == 1 ? mono(fs * 21.0f, 0.02f) : sans(fs * 20.0f, 0.03f));
+      g.drawText(rows[i].value, C(196, y, 584, 32), juce::Justification::centredLeft, true);
+      if (i < 3) {
+        g.setColour(hairline2);
+        g.fillRect(C(76, y + 46, 708, 1));
+      }
+    }
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 15.0f, 0.02f));
+    g.drawText(U8("播放页左下角「声音从哪里出来」可随时改布局、逐只试音；顶栏 ⚙ 可切换播放方式。"),
+               C(48, 462, 764, 26), juce::Justification::centredLeft, true);
+  }
+
+  // 底栏按钮
+  g.setColour(hairline2);
+  g.fillRect(C(48, 508, 764, 1));
+  if (onboardStep_ > 0) {
+    const auto pb = C(48, 532, 136, 46);
+    onboardPrevRect_ = pb.toNearestInt();
+    drawGhost(pb, U8("← 上一步"));
+  } else {
+    onboardPrevRect_ = {};
+  }
+  g.setColour(textMuted);
+  g.setFont(sans(fs * 15.0f, 0.02f));
+  g.drawText(U8("Enter 继续 · Esc 跳过"), C(196, 532, 420, 46), juce::Justification::centred, false);
+  const auto nb = C(632, 532, 180, 46);
+  onboardNextRect_ = nb.toNearestInt();
+  static const char* kNextLabels[3] = {"下一步：试音 →", "下一步：完成 →", "开始聆听"};
+  drawPrimary(nb, U8(kNextLabels[onboardStep_]));
 }
 
 void MainComponent::handleEngineeringClick(juce::Point<int> p) {
