@@ -77,6 +77,15 @@ private:
   void closeEngineDialog();
   void paintEngineDialog(juce::Graphics& g);
   void handleEngineDialogClick(juce::Point<int> p);
+  // A05 声音从哪里出来（设备与房间：目标布局 + 逐只试音 + 设备报告延迟）
+  void openRoomDialog();
+  void closeRoomDialog();
+  void paintRoomDialog(juce::Graphics& g);
+  void handleRoomDialogClick(juce::Point<int> p);
+  void refreshRoomSpeakerState();
+  void startRoomToneQueue(bool allSpeakers);
+  bool beginRoomToneSlot(int slot);
+  void stopRoomTone();
   void showPlayerToast(const juce::String& text);
   struct EngCheck {
     bool warn = false;
@@ -115,6 +124,19 @@ private:
   juce::Rectangle<int> dlgCardRect_[3], dlgApplyRect_, dlgCancelRect_;
   bool engineDlg_ = false;
   ic::EnginePreference engineChoice_ = ic::EnginePreference::Auto;
+  // A05 设备与房间对话框状态
+  bool roomDlg_ = false;
+  int roomChoice_ = 4; // 0=2.0 1=5.1 2=7.1 3=5.1.4 4=7.1.4；自定义（5）仅提示待开放
+  bool roomSlotRoutable_[12] = {};
+  bool roomToneRunning_ = false;
+  int roomToneActiveSlot_ = -1;
+  double roomToneUntilMs_ = 0.0;
+  std::vector<int> roomToneQueue_;
+  size_t roomToneQueueIdx_ = 0;
+  juce::String roomNotice_;
+  juce::String roomStatus_;
+  juce::Rectangle<int> roomBtnRect_, roomCardRect_[6], roomSpeakerRect_[12];
+  juce::Rectangle<int> roomStartRect_, roomRecalRect_, roomApplyRect_, roomCancelRect_;
   juce::String playerToast_;
   juce::uint32 playerToastUntilMs_ = 0;
   juce::Rectangle<int> engTabAnalysisRect_, engTabMapRect_, engMapCsvRect_, engMapBackRect_;

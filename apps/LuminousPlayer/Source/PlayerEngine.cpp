@@ -118,6 +118,7 @@ struct PlayerEngine::Impl {
   bool jocBitstreamChecked = false, jocBitstreamJoc = false, jocDec3Present = false, jocDec3Joc = false,
        jocCrossVerified = false;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
+  std::string targetPreset = "7.1.4"; // A05 目标房间布局（2.0/5.1/7.1/5.1.4/7.1.4）
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
   bool demo = false;
@@ -339,9 +340,16 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   auto probePtr = std::make_shared<CachedProbe>();
   probePtr->info = info;
 
+  std::string preset;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    preset = impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;
+  }
+  const ic::LayoutTarget targetLayout = ic::makeBuiltinLayout(preset);
+
   ic::OpenOptions opts;
   opts.path = utf8Path;
-  opts.target = ic::makeBuiltinLayout("7.1.4");
+  opts.target = targetLayout;
   opts.preferredSampleRate = at->sampleRate > 0 ? at->sampleRate : 48000;
   opts.engine = impl_->enginePref;
 
@@ -355,7 +363,7 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
       jocDiagLocal = oj->diagnostics();
       session->setDecoder(std::move(oj));
       jocMode = "openjoc";
-      jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC）· 7.1.4";
+      jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC）· " + preset;
       if (at->jocComplexityIndex > 0)
         jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
     } else {
@@ -411,12 +419,18 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
 bool PlayerEngine::openDemo(std::string* error) {
   close();
   impl_->resetViz();
+  std::string preset;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    preset = impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;
+  }
+  const ic::LayoutTarget demoLayout = ic::makeBuiltinLayout(preset);
   auto probePtr = std::make_shared<CachedProbe>();
   ic::MediaInfo& info = probePtr->info;
-  info.path = "luminous://mock-7.1.4";
+  info.path = "luminous://mock-" + preset;
   info.container = ic::Container::Mkv;
   info.formatName = "matroska,webm";
-  info.formatLongName = "Mock 7.1.4 signal";
+  info.formatLongName = "Mock " + preset + " signal";
   info.durationSec = 180.0;
   info.conf = ic::ProbeConfidence::Medium;
   ic::TrackInfo ti;
@@ -425,10 +439,10 @@ bool PlayerEngine::openDemo(std::string* error) {
   ti.type = ic::TrackType::Audio;
   ti.codec = ic::Codec::Pcm;
   ti.codecName = "pcm_f32le";
-  ti.profile = "Mock 12ch signal";
+  ti.profile = "Mock " + preset + " signal";
   ti.sampleRate = 48000;
-  ti.channels = 12;
-  ti.layoutName = "7.1.4";
+  ti.channels = demoLayout.channelCount();
+  ti.layoutName = preset;
   ti.durationSec = 180.0;
   ti.isDefault = true;
   info.tracks.push_back(ti);
@@ -436,14 +450,14 @@ bool PlayerEngine::openDemo(std::string* error) {
 
   ic::OpenOptions opts;
   opts.path = info.path;
-  opts.target = ic::makeBuiltinLayout("7.1.4");
+  opts.target = demoLayout;
   opts.preferredSampleRate = 48000;
   opts.engine = impl_->enginePref;
 
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
   // 演示音：每通道正弦 500+250·c Hz，峰值 0.06（避免刺耳）
-  session->setDecoder(std::make_unique<lp::MockSignalDecoder>(ic::makeBuiltinLayout("7.1.4"), 48000, 180.0, 0.06f));
+  session->setDecoder(std::make_unique<lp::MockSignalDecoder>(demoLayout, 48000, 180.0, 0.06f));
   impl_->resetMeterState();
   impl_->attachCallbacks(session.get());
   if (!session->open()) {
@@ -457,7 +471,7 @@ bool PlayerEngine::openDemo(std::string* error) {
   {
     std::lock_guard<std::mutex> g(impl_->m);
     impl_->demo = true;
-    impl_->trackName = "Luminous Demo · 7.1.4";
+    impl_->trackName = "Luminous Demo · " + preset;
     impl_->jocMode.clear();
     impl_->jocMessage.clear();
     impl_->jocDiag.reset();
@@ -526,6 +540,131 @@ ic::EnginePreference PlayerEngine::enginePreference() const {
   return impl_->enginePref;
 }
 
+std::string PlayerEngine::targetLayoutPreset() const {
+  if (!impl_) return "7.1.4";
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;
+}
+
+bool PlayerEngine::setTargetLayout(const std::string& preset, std::string* message) {
+  if (!impl_) return false;
+  const ic::LayoutTarget target = ic::makeBuiltinLayout(preset);
+  if (target.empty()) {
+    if (message) *message = "不支持的布局预设：" + preset;
+    return false;
+  }
+  std::string oldPreset;
+  bool hasSession = false, wasDemo = false;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    oldPreset = impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;
+    if (preset == oldPreset) {
+      if (message) *message = "目标布局已是 " + preset + "（" + std::to_string(target.channelCount()) + " 只音箱）";
+      return true;
+    }
+    hasSession = impl_->session != nullptr;
+    wasDemo = impl_->demo;
+  }
+  if (!hasSession) {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->targetPreset = preset;
+    if (message) *message = "目标布局已设为 " + preset + "（下次打开文件生效）";
+    return true;
+  }
+
+  // 记录当前位置；播放中先暂停，应用后保持暂停（A05 试音也要求输出停止）
+  const PlayerSnapshot before = snapshot();
+  const double oldPos = before.posSec;
+  const bool wasEnded = before.ended || before.stateText == "ENDED";
+  if (before.playing) pause();
+  std::string path;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    path = impl_->mediaPath;
+  }
+
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->targetPreset = preset;
+  }
+  std::string err;
+  const bool ok = wasDemo ? openDemo(&err) : openFile(path, &err);
+  if (!ok) {
+    {
+      std::lock_guard<std::mutex> g(impl_->m);
+      impl_->targetPreset = oldPreset;
+    }
+    std::string ignore;
+    if (wasDemo) openDemo(&ignore); else openFile(path, &ignore);
+    if (message) *message = "应用目标布局失败：" + err;
+    return false;
+  }
+
+  PlayerSnapshot after = snapshot();
+  if (!after.jocPreparing && !wasEnded && oldPos > 0.05 && after.durationSec > 0.1) {
+    seekFraction(std::min(1.0, oldPos / after.durationSec));
+  }
+  if (message) {
+    *message = "目标布局已设为 " + preset + "（" + std::to_string(target.channelCount()) + " 只音箱）";
+    if (after.jocPreparing) {
+      *message += "；JOC 正按新布局重新渲染";
+    } else if (after.renderLayout != preset && !after.renderLayout.empty()) {
+      std::string shown = after.renderLayout;
+      if (shown.rfind("ffmpeg:", 0) == 0) shown = shown.substr(7);
+      *message += "；当前文件实际渲染 " + shown + "（不做上混）";
+    }
+  }
+  return true;
+}
+
+bool PlayerEngine::canTestSpeakerSlot(int slot, std::string* reason) const {
+  if (!impl_ || slot < 0 || slot >= kSlots) {
+    if (reason) *reason = "无效的声道";
+    return false;
+  }
+  if (!impl_->juce || impl_->out != impl_->juce.get()) {
+    if (reason) *reason = "当前为模拟输出，无法向物理音箱发出测试音";
+    return false;
+  }
+  std::lock_guard<std::mutex> g(impl_->m);
+  if (!impl_->session) {
+    if (reason) *reason = "请先打开文件或演示";
+    return false;
+  }
+  const std::string name = kSlotNames[slot];
+  for (const auto& dn : impl_->deviceChNames)
+    if (dn == name) return true;
+  if (reason) {
+    *reason = "当前设备（" + impl_->deviceLayout + "，" + std::to_string(impl_->deviceChannels) +
+              "ch）未覆盖 " + name + " 声道";
+  }
+  return false;
+}
+
+bool PlayerEngine::startSpeakerTone(int slot, double durationSec, std::string* reason) {
+  if (!canTestSpeakerSlot(slot, reason)) return false;
+  int devIdx = -1;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    const std::string name = kSlotNames[slot];
+    for (size_t i = 0; i < impl_->deviceChNames.size(); ++i)
+      if (impl_->deviceChNames[i] == name) { devIdx = static_cast<int>(i); break; }
+  }
+  if (devIdx < 0) {
+    if (reason) *reason = "设备未覆盖该声道";
+    return false;
+  }
+  if (!impl_->juce->startTestTone(devIdx, 880.0, durationSec)) {
+    if (reason) *reason = "测试音启动失败：" + impl_->juce->lastError();
+    return false;
+  }
+  return true;
+}
+
+void PlayerEngine::stopSpeakerTone() {
+  if (impl_ && impl_->juce) impl_->juce->stopTestTone();
+}
+
 void PlayerEngine::seekFraction(double f) {
   if (!impl_->session) return;
   f = std::clamp(f, 0.0, 1.0);
@@ -536,6 +675,7 @@ void PlayerEngine::seekFraction(double f) {
 
 void PlayerEngine::close() {
   if (!impl_) return;
+  if (impl_->juce) impl_->juce->stopTestTone();
   if (impl_->session) {
     std::unique_ptr<ic::Session> old = std::move(impl_->session);
     old.reset(); // 停线程/关输出（先 join 分析线程，再释放可视化分析器；不持锁，避免与回调互锁）
@@ -626,6 +766,8 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.diffuseness = impl_->diff;
   s.renderLayout = impl_->renderLayout;
   s.renderChannels = impl_->renderChannels;
+  s.targetLayout = impl_->targetPreset.empty() ? std::string("7.1.4") : impl_->targetPreset;
+  s.targetChannels = ic::makeBuiltinLayout(s.targetLayout).channelCount();
   s.deviceLayout = impl_->deviceLayout;
   s.deviceChannels = impl_->deviceChannels;
   s.deviceSampleRate = impl_->deviceSampleRate;

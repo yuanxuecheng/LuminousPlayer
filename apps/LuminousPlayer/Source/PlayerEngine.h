@@ -29,6 +29,8 @@ struct PlayerSnapshot {
   std::array<float, 12> peakDb{};
   std::string renderLayout; // "7.1.4" / "ffmpeg:7.1" ...
   int renderChannels = 0;
+  std::string targetLayout; // A05 目标房间布局预设 "7.1.4" / "5.1.4" ...
+  int targetChannels = 0;
   std::string deviceLayout;
   int deviceChannels = 0;
   int deviceSampleRate = 0;
@@ -103,6 +105,15 @@ public:
   // A04 播放方式：切换引擎偏好（Auto / Immersive=A / System=B），位置与播放状态保持不变（逻辑切换）
   bool setEnginePreference(ic::EnginePreference pref);
   ic::EnginePreference enginePreference() const;
+
+  // A05 设备与房间：目标布局（应用时保留当前位置并暂停；JOC 会按新预设重新渲染）
+  std::string targetLayoutPreset() const;
+  bool setTargetLayout(const std::string& preset, std::string* message = nullptr);
+  // A05 逐只试音：slot 为 12 槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr；
+  // 按设备实际通道名直接映射到物理输出通道（与当前文件源布局无关）
+  bool canTestSpeakerSlot(int slot, std::string* reason = nullptr) const;
+  bool startSpeakerTone(int slot, double durationSec = 1.1, std::string* reason = nullptr);
+  void stopSpeakerTone();
 
   bool hasSession() const;
   PlayerSnapshot snapshot() const;

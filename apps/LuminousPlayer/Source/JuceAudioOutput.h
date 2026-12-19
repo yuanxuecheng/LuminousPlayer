@@ -29,6 +29,11 @@ public:
   std::string deviceName() const { return info_.name; }
   std::string lastError() const { return err_; }
 
+  // A05 逐只试音：在指定物理输出通道上播放短正弦测试音（独立于 Session 播放回调）
+  bool startTestTone(int deviceChannel, double freqHz = 880.0, double durationSec = 1.1);
+  void stopTestTone();
+  bool testToneActive() const { return toneActive_.load(std::memory_order_acquire); }
+
 private:
   void refreshInfo();
   void audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels,
@@ -43,9 +48,18 @@ private:
   ic::RenderCallback cb_;
   bool opened_ = false;
   bool running_ = false;
+  bool toneAttached_ = false;
   double currentRate_ = 0.0;
   int currentChannels_ = 0;
   std::string err_;
+  std::atomic<bool> toneActive_{false};
+  std::atomic<int> toneChannel_{0};
+  std::atomic<int> toneRemaining_{0};
+  std::atomic<int> toneTotal_{0};
+  std::atomic<double> tonePhase_{0.0};
+  std::atomic<double> toneFreq_{880.0};
+  std::atomic<double> toneRate_{48000.0};
+  std::atomic<float> toneGain_{0.08f};
 };
 
 } // namespace lp

@@ -4,7 +4,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 设计输入：`Docs/Luminous-Player-PRD.md`（v1.3）、`Docs/mastergo-design-pack/mastergo/`（v1.2 黑金设计包）。
 
-## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染）
+## 当前状态（M0 + M1 过渡探针 + M2 过渡解码/通道映射/输出 + M3 JOC 渲染 + A05 设备与房间）
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
@@ -28,6 +28,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 
 | A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（或 `M`/`Tab` 切换），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
 | A04「播放方式」对话框（PRD §7.5 / §7.8）：播放页顶栏 ⚙ 打开 720×560 三卡（自动 / 沉浸渲染 / 系统渲染，自动带「推荐」徽章）；点击「应用」调用 `PlayerEngine::setEnginePreference` → `ic::Session::switchEngine`（Auto 走决策矩阵，Immersive 强制 Engine A，System 强制 Engine B），不重建解码器、保持播放位置；顶部 Toast 提示切换结果与 `ic::reasonTextZh` 中文理由（2.8 s 自动消失），底部显示当前引擎/决策理由与「当前文件：容器 / 编码」；对话框打开时隐藏原生 GL 体积渲染子窗（避免遮挡自绘面板），关闭后恢复。Windows 开发版 Engine B 为逻辑切换（实际仍由 A 链路出声，界面如实标注） | ✅ 截图 `design/screenshots/a04_playback_mode.png`、`a04_switch_toast.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`ic::Session::decision()` |
+| A05「声音从哪里出来」设备与房间（PRD §7.5 / 画板 `A05_DeviceRoom.svg`）：A02 左栏底部固定入口按钮打开 980×700 黑金对话框，6 张布局卡（2.0/5.1/7.1/5.1.4/7.1.4/自定义（待开放，点击如实提示）），每卡用 `ic::makeBuiltinLayout` 真实方位/仰角投影绘制声场示意；「逐只试音」按 12 个真实通道名槽位逐只播放 880 Hz 正弦（1.1 s + 0.1 s 间隔，15 ms 淡入淡出，直接写入当前输出设备的物理通道；设备未覆盖声道变灰并给出真实未覆盖提示，不可点出声）；「延迟校准」如实展示驱动报告延迟（`latencyFrames/sampleRate`）并注明「未做声学回环」，「重新读取延迟」仅刷新驱动延迟；「应用」调用 `PlayerEngine::setTargetLayout`，暂停并重开当前文件/演示以新目标布局重建会话并恢复原播放位置（Mock 演示按所选布局真实生成通道；JOC 文件按新预设重新调用 OpenJOC 渲染并重建缓存；非 JOC 文件不做上混，Toast 如实提示实际渲染布局）。**实测**：`channelcheck-ddplus_480.mp4`（EAC3 5.1）切 5.1.4 后 Toast「目标布局已设为 5.1.4（10 只音箱）；当前文件实际渲染 5.1(side)（不做上混）」；Dolby 官方 7.1.4 测试音 TFL 30 s 片段切 5.1.4 后 OpenJOC 兼容渲染完成（缓存 WAV `ch7 TFL RMS -21.39 dB`，12→10 声道重排正确），实机播放时 `Ltf` 电平条真实起表、状态 `PLAYING` | ✅ 截图 `design/screenshots/a05_room_dialog.png`、`a05_speaker_tone.png`、`a05_select_514.png`、`a05_apply_toast.png`、`a05_joc_514_playing.png` | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`JuceAudioOutput.{h,cpp}`、`ic::makeBuiltinLayout` |
 | 可读性（中老年发烧友）：`Theme.h` 统一字号下限——正文/标签/数值最小 13 px、标题最小 14 px，并整体微放大 6%（`sans/serif/mono` 统一生效）；A02/A07/A08 实机截图复核无溢出 | ✅ 截图 `design/screenshots/a02_real_channelcheck.png` 等 | `Theme.h` |
 | 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、Dolby OTT Kit / Dolby Developer / Heimkino Atmos 测试页、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，含 Dolby 官方 E-AC-3 JOC 样片与 7.1.4 测试音：`dolby_official_livingroom_atmos_720p.{mp4,mkv}`、`dolby_official_voices_ddp_joc_audio.mp4`、`dolby_official_test_tones_7_1_4_atmos.mp4`、`dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4`、`dolby_official_amaze_atmos.mp4`、`dolby_developer_{shattered,universe_fury2}_atmos.mp4`；`test-media/README.md` 记录来源、探测结果、SHA-256、渲染结论与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证（JOC MP4 交叉一致、置信度 HIGH） | `test-media/README.md` |
 | 可视化房间环境贴合暖黑金 UI：`volume.frag` 的房间框线/FRONT 字/低音音箱/地板网格/LFE 光池/背景空气改为暖黑底 + 古铜金发丝线 + 极淡铜金径向微光与室内薄暖雾（`RenderCoreGl.h` 兜底底色同步）；声像球与扬声器分区分色保持原 Luminous 规则不动；非体素化，保留解析式盒边界薄雾 | ✅ 截图 `design/screenshots/a02_warm_room_channelcheck.png` | `libs/luminous-viz/render/shaders/volume.frag`、`render/src/RenderCoreGl.h` |
@@ -56,6 +57,7 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 #       工程模式（A07）：Cmd/Ctrl+Shift+E 或 ESC 退出，Space 播放/暂停；主界面不显示导出按钮
 #       隐藏调试快捷键（仅 A07）：Ctrl/Cmd+Alt+Shift+D 导出解析/解码/渲染诊断日志到 文档/LuminousPlayer/reports/luminous_diagnostics_<stamp>.json
 #       Esc 返回欢迎页（演示模式下 ESC 退出演示）；F 进入演示；点击进度条 seek；空格 / ▶ 暂停继续；
+#       A02 左栏底部「声音从哪里出来」打开 A05：布局卡选择目标布局（2.0/5.1/7.1/5.1.4/7.1.4），逐只试音（真实 880 Hz 测试音），延迟校准（读取驱动延迟，非声学回环）
 #       演示模式：←/→ ±5 s，Space 播放/暂停，V 切视图，3 s 无鼠标移动隐藏光标
 #       体积视图：拖动环绕 / 滚轮缩放 / 双击复位
 # 回归截图（GL 帧缓冲直接导出，避免 PrintWindow 截 OpenGL 子窗口为空白；演示模式下快照含文字叠加层）：
@@ -97,7 +99,7 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
   $env:LP_FFMPEG  = "E:\Software\ffmpeg20251224\bin\ffmpeg.exe"
   ```
   `LP_OPENJOC` 也可指向其所在目录，或把 `openjoc.exe` 加入 `PATH`；未找到时 GUI 对 JOC 文件自动退回 FFmpeg bed 声道床并在左栏显示黄色降级告警（明确说明不代表 Atmos 最终听感）。
-- 流程（`lp::OpenJocCliDecoder`）：ffmpeg `-map 0:<audio stream> -c:a copy -f eac3` 抽裸流 → 先以环境变量 `OPENJOC_POINT_PANNING=objects` 调 `openjoc render-joc <ec3> --layout 7.1.4 --output <wav> --no-progress --overwrite`，争取 `decoded objects at OAMD positions`；若上游返回 `object panning requires a decoded JOC/OAMD object binding...`，则同流改为默认 compatibility renderer 重试。若因首帧/异常 AU 的 OAMD 被拒（如官方 `ChID_voices` 样本 AU 0），先 `openjoc inspect --json` 定位异常 AU（≤8 个），按 E-AC-3 syncframe 切帧跳过后带 `--validation-profile observed-vendor-compat` 重试（优先对象声像，失败再兼容渲染）。每一步尝试与实际 `selected profile` / `semantic binding` / `speaker panning` / 输出声道顺序都解析并写入缓存侧车 `.meta` / `.log`。
+- 流程（`lp::OpenJocCliDecoder`）：ffmpeg `-map 0:<audio stream> -c:a copy -f eac3` 抽裸流 → 先以环境变量 `OPENJOC_POINT_PANNING=objects` 调 `openjoc render-joc <ec3> --layout <目标布局预设，默认 7.1.4> --output <wav> --no-progress --overwrite`（支持 2.0/5.1/7.1/5.1.4/7.1.4，由 A05 目标布局决定），争取 `decoded objects at OAMD positions`；若上游返回 `object panning requires a decoded JOC/OAMD object binding...`，则同流改为默认 compatibility renderer 重试。若因首帧/异常 AU 的 OAMD 被拒（如官方 `ChID_voices` 样本 AU 0），先 `openjoc inspect --json` 定位异常 AU（≤8 个），按 E-AC-3 syncframe 切帧跳过后带 `--validation-profile observed-vendor-compat` 重试（优先对象声像，失败再兼容渲染）。每一步尝试与实际 `selected profile` / `semantic binding` / `speaker panning` / 输出声道顺序都解析并写入缓存侧车 `.meta` / `.log`。
 - 状态如实标注：A02 左栏 JOC 状态卡按实际渲染模式区分「Atmos JOC · 对象渲染」（绿，`speaker panning: decoded objects at OAMD positions`）、「Atmos JOC · 兼容渲染」（金，说明对象绑定未准入、输出 7.1.4 12 声道、顶部声道有无信号取决于文件内容）、「Atmos JOC · 渲染完成」（未知模式）、准备中、失败、bed 降级；徽章显示「Atmos JOC · JOC 渲染准备中 / 对象渲染 / 兼容渲染」。
 - **实测结论（2026-12-19）**：
   - OpenJOC 0.22.1 默认即使对 `ETSI_STRICT` 合规流也使用 compatibility renderer，只有显式 `OPENJOC_POINT_PANNING=objects` 才尝试对象声像；对动态对象流（实测 livingroom / voices）仍因 OAMD binding 未准入而回落兼容渲染，输出为 7.1 床，顶部 4 声道静音；其余动态对象样片（amaze / shattered / Universe_Fury2）按同一策略尝试，若上游拒绝则降级 bed 并由界面如实显示。
@@ -106,7 +108,7 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
 - 通道重排：OpenJOC 输出 WAV `WAVE_FORMATEXTENSIBLE`、`dwChannelMask=0x2D63F`，WAV 通道位序为 `FL FR FC LFE BL BR SL SR TFL TFR TBL TBR`；解码器按掩码重排为项目 7.1.4 规范顺序（`L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr`），避免 Lb/Rb 与 Ls/Rs 颠倒在仪表/可视化里错位。
 - 异步准备：`ic::IDecoder` 新增 `isPreparing()/preparingStatus()/lastError()/cancel()`，`ic::Session` 新增 `decoderPreparing()/decoderPreparingStatus()/decoderError()`；`Session::play()` 在 decoder 准备期间启动等待线程（不阻塞 UI、不启动输出避免长时间静音欠载），准备完成后预卷 200 ms 再启动输出；打开文件后的自动播放在准备完成后自动开始；`shutdownThreads()` 会取消子进程并回收等待线程。
 - 诊断导出（几乎隐藏）：A07 工程模式按 `Ctrl/Cmd+Alt+Shift+D` 写 `文档/LuminousPlayer/reports/luminous_diagnostics_<YYYYMMDD_HHMMSS>.json`，`reportType=diagnostic-log`，含 `media`（探针/JOC 证据）、`joc`（后端/模式/summary/cachePath/fromCache/renderLog）、`playback`（设备/引擎/布局/延迟/欠载）、`metrics` 附录（响度、逐通道 RMS/Peak/TruePeak、相关矩阵、检查结果）；不再提供可见「导出报告 / CSV」指标按钮。
-- 范围说明：M3 为**过渡实现**（CLI + 整段 WAV 缓存），非进程内解码；OpenJOC CLI 不支持 MKV 输入（本实现统一先抽 EC-3 裸流，因此 MKV 容器里的 JOC 同样可渲染）；GUI 目标布局当前固定为 7.1.4（A05 设备与房间接入后再开放目标布局选择）。
+- 范围说明：M3 为**过渡实现**（CLI + 整段 WAV 缓存），非进程内解码；OpenJOC CLI 不支持 MKV 输入（本实现统一先抽 EC-3 裸流，因此 MKV 容器里的 JOC 同样可渲染）；GUI 目标布局由 A05「声音从哪里出来」选择（2.0/5.1/7.1/5.1.4/7.1.4，默认 7.1.4），JOC 文件按所选目标布局重新调用 OpenJOC 渲染；A05「自定义」摆位编辑暂未开放，延迟仅读取驱动报告值（未做声学回环）。
 - 实机验证截图：`design/screenshots/m3_joc_preparing.png`（首次渲染准备中）、`m3_joc_compat_tfl_excerpt.png`（TFL 30 s 片段播放中：顶部 `Ltf` 紫色电平条真实起表、12 路电平、状态卡标注「Atmos JOC · 兼容渲染」）、`m3_joc_openjoc_room.png`（GL 帧缓冲原始快照，暖黑金房间 + 7.1.4 顶部扬声器 + 对象声像）、`m3_joc_bed_fallback.png`（无 OpenJOC 时 bed 降级告警）、`a07_diag_shortcut.png`（A07 隐藏诊断导出成功 Toast + 顶部 `Ltf` 起表，无可见导出按钮）。
 
 ### decode（M2：解码 → 通道映射 → Mock 多通道输出 → WAV）
