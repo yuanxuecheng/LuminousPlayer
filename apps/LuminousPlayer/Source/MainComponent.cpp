@@ -117,6 +117,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   });
   startTimerHz(30);
   loadRecent();
+  loadSettings();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
     loadDemo();
@@ -294,8 +295,8 @@ void MainComponent::layoutFor(int w, int h) {
   center_ = {kSideW, bodyTop, w - 2 * kSideW, bodyH};
 
   logoRect_ = {24, 20, 180, 32};
-  // 顶栏右侧「视图」切换开关（体积渲染 ⇄ 经典金球）
-  vizToggleRect_ = {topBar_.getRight() - 236, 22, 132, 28};
+  // 顶栏右侧「视图」切换开关（Luminous 体积渲染 / 经典金球）
+  vizToggleRect_ = {topBar_.getRight() - 280, 22, 176, 28};
   // 中区可视化区域：底部留 40px 给提示文字（GL 子组件不盖住它）
   vizRect_ = center_.withTrimmedBottom(40);
   if (viz_) viz_->setBounds(vizRect_);
@@ -596,6 +597,33 @@ void MainComponent::rememberRecentFile(const juce::File& f, const PlayerSnapshot
   saveRecent();
 }
 
+void MainComponent::saveSettings() const {
+  auto* o = new juce::DynamicObject();
+  o->setProperty("targetLayout", juce::String(engine_.targetLayoutPreset()));
+  const auto file = settingsStoreFile();
+  const auto dir = file.getParentDirectory();
+  if (!dir.exists()) dir.createDirectory();
+  file.replaceWithText(juce::JSON::toString(juce::var(o), false));
+}
+
+void MainComponent::loadSettings() {
+  const auto file = settingsStoreFile();
+  if (!file.existsAsFile()) return;
+  const juce::var root = juce::JSON::parse(file);
+  auto* o = root.getDynamicObject();
+  if (!o) return;
+  const juce::String preset = o->getProperty("targetLayout").toString();
+  bool valid = false;
+  for (int i = 0; i < kRoomPresetCount; ++i) if (preset == kRoomPresets[i]) valid = true;
+  if (valid) engine_.setTargetLayout(preset.toStdString(), nullptr);
+}
+
+juce::File MainComponent::settingsStoreFile() const {
+  return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+      .getChildFile("LuminousPlayer")
+      .getChildFile("settings.json");
+}
+
 void MainComponent::syncVizLayout() {
   if (!viz_) return;
   const auto layout = engine_.vizLayout();
@@ -789,10 +817,11 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
     g.drawEllipse(cx - rr * 0.72f, cy - rr * 0.72f, rr * 1.44f, rr * 1.44f, 1.0f);
   }
 
-  // 顶部品牌
+  // 顶部品牌（左上角名称：Luminous Player，金色圆点为品牌标记）
   g.setColour(gold1);
-  g.setFont(mono(13.0f, 0.18f));
-  g.drawText(U8("◉ LUMINOUS"), juce::Rectangle<int>(24, 20, 220, 32), juce::Justification::centredLeft, false);
+  g.fillEllipse(24.0f, 33.5f, 5.0f, 5.0f);
+  g.setFont(sans(16.0f, 0.05f));
+  g.drawText("Luminous Player", juce::Rectangle<int>(36, 20, 260, 32), juce::Justification::centredLeft, false);
 
   // 主标题（宋体 42，字距 0.08）
   g.setColour(textPrimary);
@@ -898,8 +927,9 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(hairline);
     g.drawLine(0.0f, r.getBottom() - 0.5f, w, r.getBottom() - 0.5f, 1.0f);
     g.setColour(gold1);
-    g.setFont(mono(13.0f, 0.18f));
-    g.drawText(U8("◉ LUMINOUS"), logoRect_, juce::Justification::centredLeft, false);
+    g.fillEllipse(24.0f, 33.5f, 5.0f, 5.0f);
+    g.setFont(sans(16.0f, 0.05f));
+    g.drawText("Luminous Player", juce::Rectangle<int>(36, 20, 260, 32), juce::Justification::centredLeft, false);
     // 文件名（等宽 11，两侧细金线）
     const auto nameFont = mono(11.0f, 0.06f);
     g.setFont(nameFont);
@@ -919,7 +949,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.drawRoundedRectangle(vr.reduced(0.5f), 14.0f, 1.0f);
       g.setColour(volumeViz_ ? textGold : textSecondary);
       g.setFont(sans(11.0f, 0.04f));
-      g.drawText(volumeViz_ ? U8("视图 · 体积渲染") : U8("视图 · 经典金球"), vr,
+      g.drawText(volumeViz_ ? U8("视图：体积渲染 ⇄") : U8("视图：经典金球 ⇄"), vr,
                  juce::Justification::centred, false);
     }
     // 右侧图标
@@ -1603,6 +1633,7 @@ void MainComponent::handleRoomDialogClick(juce::Point<int> p) {
       repaint();
       return;
     }
+    saveSettings();
     closeRoomDialog();
     showPlayerToast(juce::String::fromUTF8(msg.c_str()));
     return;

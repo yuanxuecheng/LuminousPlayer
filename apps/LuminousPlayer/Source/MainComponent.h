@@ -113,6 +113,10 @@ private:
   void loadRecent();
   void saveRecent() const;
   void rememberRecentFile(const juce::File& f, const PlayerSnapshot& s);
+  // 设置持久化：目标房间布局（A05 应用后记住，下次启动沿用）
+  juce::File settingsStoreFile() const;
+  void loadSettings();
+  void saveSettings() const;
   void toggleVizMode();
   void syncVizLayout();
   void seekBy(double deltaSec);
