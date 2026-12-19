@@ -212,6 +212,23 @@ private:
   double markerTimeSec_ = 0.0;
   juce::TextEditor markerEditor_;
   juce::Rectangle<int> markerEditRect_, markerOkRect_, markerCancelRect_;
+  // M11 崩溃恢复（PRD §6.13）：播放中每 5 s 写 recovery.json，下次启动在欢迎页提供继续播放
+  juce::File recoveryStoreFile() const;
+  void loadRecovery();
+  void writeRecovery();
+  void clearRecoveryFile();
+  void resumeLastPlayback();
+  juce::String recoveryPath_, recoveryName_, recoveryProjectPath_;
+  double recoveryPosSec_ = 0.0, recoveryDurSec_ = 0.0;
+  juce::uint32 lastRecoveryWriteMs_ = 0;
+  juce::Rectangle<int> resumeRect_;
+  juce::String trackPath_;
+  // M10 开源许可页
+  bool licenseDlg_ = false;
+  juce::Rectangle<int> licenseLinkRect_, licenseCloseRect_;
+  void openLicenseDialog();
+  void closeLicenseDialog();
+  void paintLicenseDialog(juce::Graphics& g);
   juce::Rectangle<int> engTabAnalysisRect_, engTabMapRect_, engMapCsvRect_, engMapBackRect_;
   int engPage_ = 0; // 0 = A07 分析，1 = A08 通道映射
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧

@@ -96,6 +96,9 @@ a1e716e92022354ccaf36d709be13ffbad8838af88c3b613e3cf16f56a66014d  atmos/dolby_of
 ## 使用
 
 ```powershell
+# 全样片回归（全部真实文件 probe + 2 s decode，输出 build/testmedia/full_media_report.tsv）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\test_all_media.ps1
+
 # 探针
 build\windows\apps\lp-cli\Debug\lp-cli.exe probe "test-media\atmos\channelcheck-ddplus_480.mp4"
 

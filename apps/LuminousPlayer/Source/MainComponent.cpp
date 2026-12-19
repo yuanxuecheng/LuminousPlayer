@@ -148,6 +148,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   startTimerHz(30);
   loadRecent();
   loadSettings();
+  loadRecovery();
   if (!firstRunDone_ && !demo && openFilePath.isEmpty()) openOnboarding();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
@@ -214,6 +215,7 @@ std::unique_ptr<juce::AccessibilityHandler> MainComponent::createAccessibilityHa
 juce::String MainComponent::accessibleTitle() {
   if (onboardDlg_)
     return U8("Luminous Player 初次引导，第 ") + juce::String(onboardStep_ + 1) + U8(" 步，共 3 步");
+  if (licenseDlg_) return U8("Luminous Player 开源许可与第三方组件");
   if (engineDlg_) return U8("Luminous Player 播放方式");
   if (roomDlg_) return U8("Luminous Player 声音从哪里出来");
   if (engineering_) return U8("Luminous Player 工程分析");
@@ -261,6 +263,8 @@ juce::String MainComponent::accessibleDescription() {
       parts.add(U8("已选场景：") + U8(kOnboardCards[choice].title) + U8("，目标布局 ") + juce::String(preset) + U8("，") +
                 juce::String(ic::makeBuiltinLayout(preset).channelCount()) + U8(" 只音箱。按回车开始聆听。"));
     }
+  } else if (licenseDlg_) {
+    parts.add(U8("开源许可与第三方组件：JUCE 8（AGPLv3 或商业许可）、原 Luminous 可视化内核（AGPLv3）、OpenJOC 0.22.1（Apache 2.0）、FFmpeg/FFprobe（LGPL/GPL，外部调用）、思源黑体与思源宋体（OFL 1.1）、JetBrains Mono（OFL 1.1）。本软件为非 Dolby 认证的本地播放器。按 Escape 关闭。"));
   } else if (engineDlg_) {
     parts.add(U8("选择播放方式：自动选择（推荐）适合大多数情况，也可强制指定引擎 A 或引擎 B。Tab 切换，Enter 激活。"));
   } else if (roomDlg_) {
@@ -278,6 +282,8 @@ juce::String MainComponent::accessibleDescription() {
       recentText += U8("。");
     }
     parts.add(U8("把声音放进房间。") + recentText + U8("按 Tab 选择文件或最近播放，按回车激活。"));
+    if (recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty())
+      parts.add(U8("可继续上次播放：") + recoveryName_ + U8("，") + fmtTime(recoveryPosSec_) + U8("，按 R 继续。"));
   } else {
     parts.add(trackName_ + U8("，") + stateText_ + U8("，目标布局 ") + layoutText_ + U8("，") + engineLabel_ + U8("。"));
     parts.add(U8("声场摘要：") + spatialSummary_);
@@ -307,6 +313,11 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
   auto add = [&](juce::Rectangle<int> r, const juce::String& label, std::function<void()> fn) {
     if (!r.isEmpty()) v.push_back(FocusTarget{r, label, std::move(fn)});
   };
+  if (licenseDlg_) {
+    const auto cc = licenseCloseRect_;
+    add(cc, U8("关闭开源许可"), [this] { closeLicenseDialog(); });
+    return v;
+  }
   if (onboardDlg_) {
     if (onboardStep_ == 0) {
       for (int i = 0; i < kOnboardCount; ++i) {
@@ -384,6 +395,13 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     return v;
   }
   if (view_ == View::Welcome) {
+    if (recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty()) {
+      const auto rr = resumeRect_;
+      add(rr, U8("继续上次播放，") + fmtTime(recoveryPosSec_) + U8("，") + recoveryName_,
+          [this] { resumeLastPlayback(); });
+    }
+    const auto ll = licenseLinkRect_;
+    add(ll, U8("开源许可与第三方组件"), [this] { openLicenseDialog(); });
     const auto cb = chooseBtn_;
     add(cb, U8("选择文件"), [this] { openChooser(); });
     const int n = std::min<int>(static_cast<int>(recent_.size()), 3);
@@ -565,6 +583,19 @@ void MainComponent::timerCallback() {
     diffusion_ = 0.0f;
   }
   spatialSummary_ = buildSpatialSummary(s);
+  // M11 崩溃恢复（PRD §6.13）：播放中每 5 s 写一次 recovery.json（位置 + 媒体 + 可选工程路径）；自然播完清除
+  if (view_ == View::Player && s.hasSession && !s.demo) {
+    if (s.ended) {
+      if (recoveryStoreFile().existsAsFile() || recoveryPath_.isNotEmpty()) clearRecoveryFile();
+      lastRecoveryWriteMs_ = 0;
+    } else if (s.playing && s.durationSec > 2.0 && s.posSec > 1.0 && s.posSec < s.durationSec - 1.0) {
+      const juce::uint32 nowMs = juce::Time::getMillisecondCounter();
+      if (lastRecoveryWriteMs_ == 0 || nowMs - lastRecoveryWriteMs_ >= 5000) {
+        lastRecoveryWriteMs_ = nowMs;
+        writeRecovery();
+      }
+    }
+  }
   // VoiceOver：播放时每秒通知一次值变化（含一句话摘要与电平数值），避免 30 Hz 刷屏
   const double nowMsA11y = juce::Time::getMillisecondCounterHiRes();
   if (s.hasSession && nowMsA11y - lastA11yNotifyMs_ >= 1000.0) {
@@ -671,18 +702,35 @@ void MainComponent::layoutFor(int w, int h) {
   ctrlFullRect_ = {progressRect_.getRight() + 136, transport_.getY(), 30, kTransportH};
   // A05 入口：左栏底部固定按钮「声音从哪里出来」
   roomBtnRect_ = {leftBar_.getX() + 20, leftBar_.getBottom() - 58, 232, 40};
+  // M11 崩溃恢复：欢迎页右上角「继续上次播放」入口（仅存在有效 recovery.json 时显示）
+  resumeRect_ = {w - 480, 20, 452, 44};
+  licenseLinkRect_ = {w - 136, h - 48, 112, 24};
+  const int lcw = std::min(900, w - 60), lch = std::min(680, h - 60);
+  licenseCloseRect_ = {(w + lcw) / 2 - 172, (h + lch) / 2 - 70, 132, 42};
 }
 
 void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (presentation_) return; // 演示模式无控件（ESC / F 退出，Space 播放暂停）
   focusIdx_ = -1;            // 鼠标操作后收起键盘焦点环，下一次 Tab 重新从首个控件开始
   const auto p = e.getPosition();
+  if (licenseDlg_) {
+    const int cw = std::min(900, getWidth() - 60), ch = std::min(680, getHeight() - 60);
+    const int cx = (getWidth() - cw) / 2, cy = (getHeight() - ch) / 2;
+    if (licenseCloseRect_.expanded(6).contains(p) || !juce::Rectangle<int>(cx, cy, cw, ch).contains(p))
+      closeLicenseDialog();
+    return;
+  }
   if (onboardDlg_) { handleOnboardClick(p); return; }
   if (markerDlg_) { handleMarkerDialogClick(p); return; }
   if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
   if (view_ == View::Welcome) {
+    if (licenseLinkRect_.expanded(4).contains(p)) { openLicenseDialog(); return; }
+    if (recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty() && resumeRect_.expanded(4).contains(p)) {
+      resumeLastPlayback();
+      return;
+    }
     if (chooseBtn_.contains(p) || dropZone_.contains(p)) { openChooser(); return; }
     const int n = static_cast<int>(std::min<size_t>(recent_.size(), 3));
     for (int i = 0; i < n; ++i) {
@@ -741,6 +789,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     focusIdx_ = -1;
     repaint();
     return true;
+  }
+  if (licenseDlg_) {
+    if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey) {
+      closeLicenseDialog();
+      return true;
+    }
+    return false;
   }
   // M9 标记对话框（TextEditor 通常消费 Enter/Esc；此处兜底）
   if (markerDlg_) {
@@ -871,6 +926,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
       }
     }
   }
+  if (view_ == View::Welcome &&
+      recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty() &&
+      (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R' ||
+       key.getKeyCode() == 'r' || key.getKeyCode() == 'R')) {
+    resumeLastPlayback();
+    return true;
+  }
   if (key == juce::KeyPress::returnKey) {
     if (view_ == View::Welcome) {
       // 无文件时回车进入 Mock 演示（真实 Session/ISA 指标驱动）
@@ -926,6 +988,9 @@ void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; 
 
 void MainComponent::goWelcome() {
   focusIdx_ = -1;
+  // 若从播放页返回且仍在有效进度内，先落盘一次恢复点，欢迎页可继续上次播放
+  if (view_ == View::Player && playing_ && !demo_ && durSec_ > 2.0 && posSec_ > 1.0 && posSec_ < durSec_ - 1.0)
+    writeRecovery();
   if (markerDlg_) closeMarkerDialog();
   projectPath_.clear();
   hasProject_ = false;
@@ -969,8 +1034,10 @@ void MainComponent::loadFile(const juce::File& f) {
     return;
   }
   view_ = View::Player;
+  trackPath_ = f.getFullPathName();
   posSec_ = 0.0;
   hasLufs_ = false;
+  lastRecoveryWriteMs_ = 0;
   const PlayerSnapshot snap = engine_.snapshot();
   rememberRecentFile(f, snap);
   if (videoPreview_) {
@@ -1000,8 +1067,10 @@ void MainComponent::loadDemo() {
     return;
   }
   view_ = View::Player;
+  trackPath_.clear();
   posSec_ = 0.0;
   hasLufs_ = false;
+  lastRecoveryWriteMs_ = 0;
   if (videoPreview_) videoPreview_->stop();
   videoFrame_ = {};
   videoSeq_ = 0;
@@ -1381,6 +1450,103 @@ juce::File MainComponent::settingsStoreFile() const {
       .getChildFile("settings.json");
 }
 
+// ---------------- M11 崩溃恢复（recovery.json，同 settings.json 目录） ----------------
+juce::File MainComponent::recoveryStoreFile() const {
+  return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+      .getChildFile("LuminousPlayer")
+      .getChildFile("recovery.json");
+}
+
+void MainComponent::loadRecovery() {
+  recoveryPath_.clear();
+  recoveryName_.clear();
+  recoveryProjectPath_.clear();
+  recoveryPosSec_ = 0.0;
+  recoveryDurSec_ = 0.0;
+  const auto file = recoveryStoreFile();
+  if (!file.existsAsFile()) return;
+  const juce::var root = juce::JSON::parse(file);
+  auto* o = root.getDynamicObject();
+  if (!o) return;
+  const juce::String media = o->getProperty("mediaPath").toString();
+  const double pos = static_cast<double>(o->getProperty("posSec"));
+  const double dur = static_cast<double>(o->getProperty("durationSec"));
+  if (media.isEmpty() || !juce::File(media).existsAsFile()) return;
+  if (!(pos > 1.0)) return;
+  if (dur > 2.0 && pos >= dur - 1.0) return;
+  recoveryPath_ = media;
+  recoveryPosSec_ = pos;
+  recoveryDurSec_ = dur;
+  recoveryName_ = o->getProperty("trackName").toString();
+  if (recoveryName_.isEmpty()) recoveryName_ = juce::File(media).getFileNameWithoutExtension();
+  const juce::String pp = o->getProperty("projectPath").toString();
+  if (pp.isNotEmpty() && juce::File(pp).existsAsFile()) recoveryProjectPath_ = pp;
+}
+
+void MainComponent::writeRecovery() {
+  const PlayerSnapshot s = engine_.snapshot();
+  if (!s.hasSession || s.demo || s.durationSec <= 2.0) return;
+  if (s.posSec <= 1.0 || s.posSec >= s.durationSec - 1.0) return;
+  auto* o = new juce::DynamicObject();
+  o->setProperty("mediaPath", trackPath_);
+  o->setProperty("posSec", s.posSec);
+  o->setProperty("durationSec", s.durationSec);
+  o->setProperty("trackName", trackName_);
+  o->setProperty("projectPath", projectPath_);
+  o->setProperty("savedAt", juce::Time::getCurrentTime().toISO8601(true));
+  const auto file = recoveryStoreFile();
+  const auto dir = file.getParentDirectory();
+  if (!dir.exists()) dir.createDirectory();
+  file.replaceWithText(juce::JSON::toString(juce::var(o), false));
+  recoveryPath_ = trackPath_;
+  recoveryPosSec_ = s.posSec;
+  recoveryDurSec_ = s.durationSec;
+  recoveryName_ = trackName_.isNotEmpty() ? trackName_ : juce::File(trackPath_).getFileNameWithoutExtension();
+  recoveryProjectPath_ = projectPath_;
+}
+
+void MainComponent::clearRecoveryFile() {
+  const auto file = recoveryStoreFile();
+  if (file.existsAsFile()) file.deleteFile();
+  recoveryPath_.clear();
+  recoveryName_.clear();
+  recoveryProjectPath_.clear();
+  recoveryPosSec_ = 0.0;
+  recoveryDurSec_ = 0.0;
+}
+
+void MainComponent::resumeLastPlayback() {
+  if (recoveryPath_.isEmpty() || recoveryPosSec_ <= 0.0) return;
+  const juce::File media(recoveryPath_);
+  if (!media.existsAsFile()) {
+    clearRecoveryFile();
+    errorText_ = U8("上次播放的文件已不存在，已清除恢复记录");
+    layoutFor(getWidth(), getHeight());
+    repaint();
+    return;
+  }
+  const double targetPos = recoveryPosSec_;
+  const double savedDur = recoveryDurSec_;
+  bool loaded = false;
+  if (recoveryProjectPath_.isNotEmpty()) {
+    const juce::File pf(recoveryProjectPath_);
+    if (pf.existsAsFile()) loaded = loadProjectFile(pf);
+  }
+  if (!loaded) {
+    loadFile(media);
+    loaded = view_ == View::Player;
+  }
+  if (!loaded) { repaint(); return; }
+  const double dur = durSec_ > 0.1 ? durSec_ : savedDur;
+  if (dur > 0.1) {
+    const double ratio = juce::jlimit(0.0, 1.0, targetPos / dur);
+    engine_.seekFraction(static_cast<float>(ratio));
+    posSec_ = targetPos;
+  }
+  clearRecoveryFile();
+  showPlayerToast(U8("已从上次位置继续：") + fmtTime(targetPos));
+}
+
 void MainComponent::syncVizLayout() {
   if (!viz_) return;
   const auto layout = engine_.vizLayout();
@@ -1559,6 +1725,7 @@ void MainComponent::paint(juce::Graphics& g) {
     g.setFont(sans(14.0f, 0.03f));
     g.drawText(playerToast_, r.withTrimmedLeft(38.0f).reduced(8.0f, 0.0f), juce::Justification::centredLeft, true);
   }
+  if (licenseDlg_) paintLicenseDialog(g);
   paintFocusRing(g);
 }
 
@@ -1668,6 +1835,25 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
                juce::Justification::centredLeft, false);
   }
 
+  // M11 崩溃恢复：欢迎页右上角「继续上次播放」条（点击或按 R 续播）
+  if (recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty()) {
+    const auto r = resumeRect_.toFloat();
+    juce::ColourGradient rc(hex(0x1A1512, 0.96f), r.getX(), r.getY(), hex(0x100D0B, 0.96f), r.getX(), r.getBottom(), false);
+    g.setGradientFill(rc);
+    g.fillRoundedRectangle(r, 10.0f);
+    g.setColour(gold2.withAlpha(0.85f));
+    g.drawRoundedRectangle(r.reduced(0.5f), 10.0f, 1.0f);
+    g.setColour(gold1);
+    g.fillEllipse(r.getX() + 14.0f, r.getCentreY() - 3.0f, 6.0f, 6.0f);
+    g.setColour(textPrimary);
+    g.setFont(sans(14.0f, 0.02f));
+    const juce::String line = U8("继续上次播放  ") + fmtTime(recoveryPosSec_) + U8("  ·  ") + recoveryName_;
+    g.drawText(line, r.withTrimmedLeft(28.0f).withTrimmedRight(74.0f), juce::Justification::centredLeft, true);
+    g.setColour(gold1);
+    g.setFont(sans(13.0f, 0.04f));
+    g.drawText(U8("继续 →"), r.withTrimmedRight(14.0f), juce::Justification::centredRight, false);
+  }
+
   // 底部提示（错误放在最近卡下方，避免与最近卡重叠）
   if (errorText_.isNotEmpty() && errorText_.trim().isNotEmpty()) {
     g.setColour(danger);
@@ -1679,6 +1865,10 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
   g.setFont(sans(13.0f, 0.04f));
   g.drawText(U8("按回车进入 Mock 7.1.4 演示 · 设计规范 v1.2 黑金 · 1440×900"), juce::Rectangle<float>(0, h - 46.0f, w, 22.0f),
              juce::Justification::centred, false);
+  // M10 开源许可入口（右下角小链接）
+  g.setColour(gold3.withAlpha(0.9f));
+  g.setFont(sans(13.0f, 0.04f));
+  g.drawText(U8("开源许可"), licenseLinkRect_.toFloat(), juce::Justification::centredRight, false);
 }
 
 // ---------------- A02 播放中主界面 ----------------
@@ -2145,6 +2335,70 @@ void MainComponent::showPlayerToast(const juce::String& text) {
   playerToast_ = text;
   playerToastUntilMs_ = juce::Time::getMillisecondCounter() + 2800;
   repaint();
+}
+
+// ---------------- M10 开源许可页 ----------------
+void MainComponent::openLicenseDialog() {
+  licenseDlg_ = true;
+  focusIdx_ = -1;
+  layoutFor(getWidth(), getHeight());
+  repaint();
+}
+
+void MainComponent::closeLicenseDialog() {
+  licenseDlg_ = false;
+  focusIdx_ = -1;
+  repaint();
+}
+
+void MainComponent::paintLicenseDialog(juce::Graphics& g) {
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  g.setColour(hex(0x050403, 0.80f));
+  g.fillRect(0.0f, 0.0f, w, h);
+  const float cw = juce::jmin(900.0f, w - 60.0f), ch = juce::jmin(680.0f, h - 60.0f);
+  const juce::Rectangle<float> card((w - cw) * 0.5f, (h - ch) * 0.5f, cw, ch);
+  juce::ColourGradient cg(hex(0x1A1512, 0.98f), card.getX(), card.getY(), hex(0x0C0A08, 0.98f), card.getX(), card.getBottom(), false);
+  g.setGradientFill(cg);
+  g.fillRoundedRectangle(card, 16.0f);
+  g.setColour(gold3.withAlpha(0.85f));
+  g.drawRoundedRectangle(card.reduced(0.5f), 16.0f, 1.2f);
+  const float x = card.getX() + 40.0f, tw = card.getWidth() - 80.0f;
+  g.setColour(textPrimary);
+  g.setFont(serif(26.0f, 0.06f));
+  g.drawText(U8("开源许可与第三方组件"), juce::Rectangle<float>(x, card.getY() + 26.0f, tw, 38.0f), juce::Justification::centredLeft, false);
+  g.setColour(gold3.withAlpha(0.7f));
+  g.drawLine(x, card.getY() + 72.0f, card.getRight() - 40.0f, card.getY() + 72.0f, 1.0f);
+
+  struct Row { const char* name; const char* body; };
+  static const Row kRows[] = {
+      {"JUCE 8", "双许可：AGPLv3 或商业许可（juce.com/legal）；本应用基于 JUCE 8.0.4 构建。"},
+      {"Luminous 可视化内核", "来自原 Luminous 项目（commit f69eff1），AGPLv3；已迁入并改造为暖黑金房间/地板/空气。"},
+      {"OpenJOC 0.22.1", "Apache License 2.0；作为外部渲染器通过子进程调用，实际渲染模式写入界面与缓存日志。"},
+      {"FFmpeg / FFprobe", "GPLv3（本机构建，视构建配置亦可能为 LGPL）；通过外部可执行文件调用，不静态链接 FFmpeg。"},
+      {"思源黑体 / 思源宋体", "SIL Open Font License 1.1（Source Han Sans SC / Source Han Serif SC）。"},
+      {"JetBrains Mono", "SIL Open Font License 1.1，用于时间码与数值显示。"},
+  };
+  float y = card.getY() + 88.0f;
+  for (const auto& row : kRows) {
+    g.setColour(gold1);
+    g.setFont(sans(18.0f, 0.03f));
+    g.drawText(U8(row.name), juce::Rectangle<float>(x, y, tw, 24.0f), juce::Justification::centredLeft, false);
+    g.setColour(textSecondary);
+    g.setFont(sans(16.0f, 0.02f));
+    g.drawFittedText(U8(row.body), juce::Rectangle<int>(static_cast<int>(x), static_cast<int>(y + 25.0f), static_cast<int>(tw), 44), juce::Justification::topLeft, 2);
+    y += 76.0f;
+  }
+  g.setColour(textMuted);
+  g.setFont(sans(15.0f, 0.02f));
+  g.drawFittedText(U8("说明：本软件是独立本地空间音频播放器，非 Dolby 认证产品；Dolby Atmos / 杜比全景声为 Dolby Laboratories 商标。完整许可原文与第三方声明见仓库 THIRD_PARTY_NOTICES.md 及 licenses/ 目录。"),
+                   juce::Rectangle<int>(static_cast<int>(x), static_cast<int>(y + 2.0f), static_cast<int>(tw), 60), juce::Justification::topLeft, 3);
+  const auto br = licenseCloseRect_.toFloat();
+  juce::ColourGradient gold(gold1, br.getX(), br.getY(), gold3, br.getX(), br.getBottom(), false);
+  g.setGradientFill(gold);
+  g.fillRoundedRectangle(br, 8.0f);
+  g.setColour(hex(0x1A1208));
+  g.setFont(sans(16.0f, 0.05f));
+  g.drawText(U8("关闭"), br, juce::Justification::centred, false);
 }
 
 void MainComponent::handleEngineDialogClick(juce::Point<int> p) {
