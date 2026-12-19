@@ -8,6 +8,7 @@
 #include "VolumeParams.h"
 #include "VolumeRenderer.h"
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <string>
@@ -73,6 +74,7 @@ private:
 
   mutable juce::CriticalSection paramsLock_;
   luminous::render::VolumeParams baseParams_;  // 扬声器 / 曝光 / 喷射方式等静态字段
+  std::array<int, luminous::render::kMaxSpeakers> speakerIsaSlot_{}; // 扬声器 → ISA 12 槽位
   luminous::render::VisualGains gains_;        // 默认全 1.0（完全采用分析结果）
   juce::String layoutName_;
   OverlayPainter overlayPainter_;              // 受 paramsLock_ 保护

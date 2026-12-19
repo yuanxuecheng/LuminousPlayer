@@ -3,10 +3,14 @@ add_executable(lp_unit_tests
   test_core_probe.cpp
   test_eac3_bitstream.cpp
   test_m2.cpp
+  test_m5_viz.cpp
 )
 target_include_directories(lp_unit_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/immersive-core/tests
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../apps/LuminousPlayer/Source
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/luminous-viz/core/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/luminous-viz/render/src
 )
 target_link_libraries(lp_unit_tests PRIVATE
   lp::media-probe

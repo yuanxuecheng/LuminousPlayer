@@ -22,7 +22,7 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | JUCE 应用外壳（A01 欢迎 + A02 主界面，v1.2 黑金） | ✅ | `apps/LuminousPlayer` |
 | GUI 真实播放（M2 接入）：`PlayerEngine` + `JuceAudioOutput`（Windows WASAPI 真实设备；无设备回退 Mock）；A02 指标（LUFS/12 通道/扩散度/球体射线）全部来自真实 `MeterFrame` | ✅ | `apps/LuminousPlayer/Source/{PlayerEngine,JuceAudioOutput}.*` |
 | `lp-audio-selftest` 无界面音频输出自检（真实设备 → Session → ISA） | ✅ PASS | `apps/LuminousPlayer/Source/AudioSelfTest.cpp` |
-| 可视化（原 Luminous 成型方案）：默认视图即原 Luminous 的 `AudioAnalyzer` + `VolumeRenderer` 体积光线步进（GL 4.1 core，HDR RGBA16F）多球声像可视化，暖黑金房间接入 A02 中区，真实音频经 Session PCM 抽头驱动；顶栏「视图：体积渲染 ⇄」/「视图：经典金球·对照 ⇄」按钮或 `V` 键随时切换（默认启动为体积渲染；`--classic` 仅用于强制经典金球对照/诊断截图）。视图底部常驻口径提示「位置=声道方位 · 亮度=电平 · 颜色=频段」，经典金球明确标注为整体能量/扩散参照、不用于逐声道定位。界面左上角品牌名统一为 **Luminous Player**（A01/A02） | ✅ 实机合成截图 `design/screenshots/a02_luminous_multiball_demo.png`（默认体积渲染、Luminous 多球形态 + 暖黑金房间）、`a05_persisted_joc_514.png`（仅 Ltf 有信号时顶部左前出现单光团，对应 Ltf 电平条起表） | `libs/luminous-viz`、`apps/LuminousPlayer/Source/LuminousVizView.*` |
+| 可视化（原 Luminous 成型方案 + **M5 ISA 驱动**）：默认视图即原 Luminous 的 `AudioAnalyzer` + `VolumeRenderer` 体积光线步进（GL 4.1 core，HDR RGBA16F）多球声像可视化，暖黑金房间接入 A02 中区，真实音频经 Session PCM 抽头驱动；**M5 已接入**：`VizIsaMapper` 把同一份 `ic::MeterFrame` 映射到 `VolumeParams`——`posA`=声场能量重心 E 方向（单位球 ×1.35 m）、`energyA`=非 LFE 总能量 P 的 -60…0 dB→0…1、`diffusion`=D、逐扬声器射线/LFE 光池=12 槽位 RMS 电平、`correlation`=有信号通道对最小 r（shader 中 r>0.8 球体收缩、r<-0.5 边缘红色脉冲告警）；31 子带球簇仍由原 Luminous 子带分析驱动，不伪造 ISA 不提供的子带信息。暂停时不覆盖 ISA 值，由静音帧自然衰减。顶栏「视图：体积渲染 ⇄」/「视图：经典金球·对照 ⇄」按钮或 `V` 键随时切换（默认启动为体积渲染；`--classic` 仅用于强制经典金球对照/诊断截图）。视图底部常驻口径提示「位置=声道方位 · 亮度=电平 · 颜色=频段」，经典金球明确标注为整体能量/扩散参照、不用于逐声道定位。界面左上角品牌名统一为 **Luminous Player**（A01/A02） | ✅ 实机合成截图 `design/screenshots/a02_luminous_multiball_demo.png`（默认体积渲染、Luminous 多球形态 + 暖黑金房间）、`a05_persisted_joc_514.png`（仅 Ltf 有信号时顶部左前出现单光团，对应 Ltf 电平条起表）、`m5_isa_tfl_714.png`（真实 TFL 片段 JOC 7.1.4 播放中：ISA 能量重心把绿色声像十字移到左前上方，与紫色 Ltf 球簇/电平条一致） | `libs/luminous-viz`、`apps/LuminousPlayer/Source/LuminousVizView.*`、`VizIsaMapper.h` |
 | A03 演示全屏（PRD §6.9 / §7.5 / §7.8 / §7.9）：`F` 或点击顶栏整体区域进入（`--present` 启动即进入），隐藏全部控件仅保留可视化 + 左上巨型时间码/标题 + 右上布局/渲染标识 + 细节金线；3 s 无鼠标移动隐藏光标；ESC/F 退出，Space 播放暂停，←/→ ±5 s，V 切视图。体积渲染路径的文字由 `LuminousVizView` 用 GL 纹理叠加合成进帧（Windows 上 JUCE OpenGLContext 是独立原生子窗口，会遮挡普通 JUCE 兄弟组件） | ✅ 截图 `design/screenshots/a03_presentation_{classic,volume_gl}.png` | `MainComponent.{h,cpp}`、`LuminousVizView.{h,cpp}` |
 | A07 工程模式·分析（PRD §7.5 / §7.9）：`Cmd/Ctrl+Shift+E`（或 `--engineering` 启动参数，仅进入播放页时）切换；全窗自绘——12 通道电平条（-60..0 dBFS 映射，-6 dBFS 参考线）、12×12 通道相关矩阵（反相 r<-0.5 标红、对角线金色渐变）、响度与声场（Momentary/Short-term/Integrated LUFS、True Peak dBTP（ISA 4× 过采样）、LRA（短时响度 10–95 分位）、扩散度、能量重心方位/仰角）、检查结果（无信号通道 / 反相通道 / 峰值余量 / 欠载，全部由真实 `ic::MeterFrame` 推导）、内容信息与处理状态。**已移除可见「导出报告 / CSV」指标导出按钮**；仅保留几乎隐藏的调试快捷键 `Ctrl/Cmd+Alt+Shift+D`，导出 `文档/LuminousPlayer/reports/luminous_diagnostics_<stamp>.json`（`reportType=diagnostic-log`，含文件探针/解码/JOC 渲染日志/播放设备信息与当前帧指标附录，非主功能）。`PlayerEngine::latestSlotMeter()` 把渲染通道顺序的 MeterFrame 重排为 12 槽位（含相关矩阵上三角）。**M4 HOA 已接入**：`ic::MeterFrame` 尾部追加二阶 HOA 9 系数（ACN/N3D：W/Y/Z/X/XY/YZ/Z2/XZ/X2-Y2），`Session` 从分析器复制、`PlayerEngine` 槽位帧同步复制；A07「响度与声场」显示 9 系数及坐标说明（X 前 / Y 左 / Z 上），诊断导出 `metrics.spatial.hoa` 写入 `order=2, normalization=N3D, orderLabels, values`；`ic_selftest` 新增会话级 HOA 断言（L/R 对称时 W>0、X>0、Y≈0） | ✅ 截图 `design/screenshots/a07_diag_shortcut.png`、`a07_hoa_demo.png` | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`libs/immersive-core/include/ic/meter_frame.h`、`src/session.cpp` |
 
@@ -54,7 +54,7 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 #       最近播放持久化在 %APPDATA%\LuminousPlayer\recent.json（最多 3 条，只显示真实存在文件）
 #       目标房间布局持久化在 %APPDATA%\LuminousPlayer\settings.json（A05 应用后记住，下次启动沿用）
 #       `Luminous Player.exe <媒体文件>` = 直接打开并播放；`--demo` = 进入 A02（MockSignalDecoder 驱动真实指标）
-#       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染多球；顶栏「视图：体积渲染 ⇄」/「视图：经典金球 ⇄」或 V 键随时切换）
+#       `--classic` = 以经典金球视图启动（默认中区为原 Luminous 体积渲染多球；顶栏「视图：体积渲染 ⇄」/「视图：经典金球·对照 ⇄」或 V 键随时切换）
 #       `--present` = 启动后直接进入 A03 演示全屏（`--demo --present` 或 `<文件> --present`）
 #       `--engineering` = 启动后直接进入 A07 工程模式（需配合 `--demo` 或文件参数）
 #       工程模式（A07）：Cmd/Ctrl+Shift+E 或 ESC 退出，Space 播放/暂停；主界面不显示导出按钮
@@ -66,7 +66,7 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 # 回归截图（GL 帧缓冲直接导出，避免 PrintWindow 截 OpenGL 子窗口为空白；演示模式下快照含文字叠加层）：
 #       $env:LP_VIZ_SNAPSHOT="D:\...\out.png"; $env:LP_VIZ_SNAPSHOT_DELAY="2.0"; 启动 `--demo` 或文件
 # 实机截图：design/screenshots/a01_welcome.png、a01_recent_cards.png、a02_live_demo.png、a02_live_file.png、
-#           a02_luminous_multiball_demo.png（默认 Luminous 体积渲染多球合成图）、a02_luminous_volume_demo.png、a02_luminous_volume_file.png（旧 M0 骨架图 a02_playing.png 保留）
+#           a02_luminous_multiball_demo.png（默认 Luminous 体积渲染多球合成图）、m5_isa_tfl_714.png（M5 ISA 驱动真实 TFL 片段）、a02_luminous_volume_demo.png、a02_luminous_volume_file.png（旧 M0 骨架图 a02_playing.png 保留）
 # 无界面音频自检：
 #   lp_audio_selftest.exe --demo --seconds 1.5
 #   lp_audio_selftest.exe --file build/testmedia/tones_7_1.wav --seconds 5
@@ -140,7 +140,7 @@ libs/media/probe/          FfprobeCliProbe
 libs/platform/mock/        Mock 音频输出 / NullCapture / MockSignalDecoder（Windows/Linux 调试后端）
 libs/media/ffmpeg/          FfmpegCliDecoder（M2 过渡）+ OpenJocCliDecoder（M3 JOC 对象渲染过渡）
 libs/luminous-viz/         原 Luminous 的 core（AudioAnalyzer）+ render（VolumeRenderer/FeatureMapper/shaders），见 NOTICE.md
-libs/viz/                  （待 M5：LuminousModel 数据驱动映射）
+# M5：用同一份 ISA MeterFrame 驱动体积渲染的整体声场/逐通道视觉编码（`VizIsaMapper`）；31 子带球簇仍由 Luminous 子带分析提供
 apps/LuminousPlayer/       JUCE 应用：M2 真实播放（PlayerEngine/JuceAudioOutput）+ LuminousVizView + lp-audio-selftest
 apps/lp-cli/               lp-cli
 tests/unit/                lp_unit_tests

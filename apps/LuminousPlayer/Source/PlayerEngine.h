@@ -116,6 +116,7 @@ public:
   void stopSpeakerTone();
 
   bool hasSession() const;
+  bool isPlaying() const;
   PlayerSnapshot snapshot() const;
 
   // 供 --selftest-audio 自检读出

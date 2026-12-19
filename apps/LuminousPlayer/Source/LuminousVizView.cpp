@@ -2,6 +2,7 @@
 
 #include "GlBackend.h"
 #include "RenderCoreGl.h"
+#include "VizIsaMapper.h"
 
 #include <luminous/Geometry.h>
 
@@ -26,6 +27,19 @@ float envFloat(const char* name, float fallback) {
   const auto text = juce::SystemStats::getEnvironmentVariable(name, {});
   if (text.isEmpty()) return fallback;
   return text.getFloatValue();
+}
+
+// 与 fillSpeakersFromLayout 相同的遍历顺序：把每个扬声器槽位对到 12 槽位 ISA 通道。
+void fillSpeakerIsaSlots(const luminous::SpeakerLayout& layout,
+                         const luminous::render::VolumeParams& params,
+                         std::array<int, luminous::render::kMaxSpeakers>& slots) {
+  slots.fill(-1);
+  const auto& channels = layout.channels();
+  for (int i = 0; i < params.speakerCount && i < luminous::render::kMaxSpeakers; ++i) {
+    const int ch = params.speakerChannel[static_cast<std::size_t>(i)];
+    if (ch < 0 || ch >= static_cast<int>(channels.size())) continue;
+    slots[static_cast<std::size_t>(i)] = lp::isaSlotForVizChannel(channels[static_cast<std::size_t>(ch)].name);
+  }
 }
 
 // ---- A03 文字叠加层：GL 330 core 全屏三角形 + 预乘 alpha 文字纹理 ----
@@ -80,6 +94,7 @@ LuminousVizView::LuminousVizView(PlayerEngine& engine) : engine_(engine) {
     baseParams_.jetStyle = luminous::render::JetStyle::Particles;
     auto initialLayout = luminous::SpeakerLayout::fromPreset("7.1.4");
     luminous::render::fillSpeakersFromLayout(initialLayout, baseParams_);
+    fillSpeakerIsaSlots(initialLayout, baseParams_, speakerIsaSlot_);
     layoutName_ = juce::String(initialLayout.name());
   }
 
@@ -134,6 +149,7 @@ void LuminousVizView::setLayout(const luminous::SpeakerLayout& layout) {
   if (layout.empty()) return;
   const juce::ScopedLock l(paramsLock_);
   luminous::render::fillSpeakersFromLayout(layout, baseParams_);
+  fillSpeakerIsaSlots(layout, baseParams_, speakerIsaSlot_);
   layoutName_ = juce::String(layout.name());
 }
 
@@ -356,14 +372,23 @@ void LuminousVizView::renderOpenGL() {
   const int pixelHeight = juce::jmax(1, juce::roundToInt(getHeight() * scale));
 
   luminous::render::VolumeParams params;
+  std::array<int, luminous::render::kMaxSpeakers> speakerSlots{};
   {
     const juce::ScopedLock l(paramsLock_);
     params = baseParams_;
+    speakerSlots = speakerIsaSlot_;
   }
 
   // 每帧取最近一帧分析（无会话时为全零帧 → 房间与扬声器仍在，球簇自然淡出）
   const luminous::AudioVisualData frame = engine_.vizLatest();
   luminous::render::applyAudioFrame(frame, gains_, params, &smoother_, t);
+
+  // M5：整体声场（位置 E / 亮度 P / 扩散度 D / 逐通道射线 / 相关系数）由
+  // 同一份 ISA MeterFrame 驱动；暂停时不覆盖，交给上面的静音帧自然衰减。
+  if (engine_.isPlaying()) {
+    const ic::MeterFrame meter = engine_.latestSlotMeter();
+    lp::applyIsaViz(meter, speakerSlots, params);
+  }
 
   params.cameraYaw = cameraYaw_.load(std::memory_order_relaxed);
   params.cameraPitch = cameraPitch_.load(std::memory_order_relaxed);

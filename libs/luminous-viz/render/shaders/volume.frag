@@ -654,6 +654,9 @@ vec4 beadSample(int i, vec3 ro, vec3 rd, float t, float diffusion) {
     float sigma = max(0.009, bp.w * 1.15) *
                   mix(1.0, 1.32, clamp(diffusion, 0.0, 1.0)) *
                   (1.0 + 0.62 * focus);
+    // PRD §6.9：与 ISA 相关系数挂钩——高相关（r > 0.8）时球体收缩，
+    // 提示声场聚束 / 同相；反相由 main() 的红色脉冲告警。
+    sigma *= mix(1.0, 0.78, smoothstep(0.80, 0.98, clamp(uCorr, -1.0, 1.0)));
     float g = exp(-perp2 / (2.0 * sigma * sigma));
     if (g < 0.002) return vec4(0.0);
 
@@ -836,6 +839,15 @@ void main() {
     // 绿色才会盖住底下的暖色，而不是混成黄白。
     vec4 cross = imageCross(ro, fwd, right, up, vUv * uRes);
     col = col * (1.0 - cross.a) + cross.rgb;
+
+    // PRD §6.9：反相告警（ISA 最小通道相关系数 r < -0.5）——暖红脉冲，
+    // 越靠画面边缘越明显，不遮挡中心球簇与声像十字。
+    float anti = smoothstep(-0.5, -0.9, clamp(uCorr, -1.0, 1.0));
+    if (anti > 0.0) {
+        float flash = 0.55 + 0.45 * sin(uTime * 12.0);
+        float edge = smoothstep(0.25, 0.95, length(uv));
+        col += vec3(0.50, 0.045, 0.015) * anti * flash * (0.35 + 0.65 * edge);
+    }
 
     fragColor = vec4(col, 1.0);
 }

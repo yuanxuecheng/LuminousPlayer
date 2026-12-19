@@ -732,6 +732,16 @@ ic::MeterFrame PlayerEngine::latestSlotMeter() const {
 
 bool PlayerEngine::hasSession() const { return impl_ && impl_->session != nullptr; }
 
+bool PlayerEngine::isPlaying() const {
+  if (!impl_) return false;
+  ic::Session* se = nullptr;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    se = impl_->session.get();
+  }
+  return se && se->state() == ic::SessionState::Playing;
+}
+
 int PlayerEngine::deviceChannels() const {
   if (!impl_ || !impl_->out) return 0;
   const auto d = impl_->out->devices();
