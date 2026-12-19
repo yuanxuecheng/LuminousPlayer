@@ -1,5 +1,6 @@
 #pragma once
 #include "channel_map.h"
+#include "decision.h"
 #include "event.h"
 #include "export.h"
 #include "layout.h"
@@ -75,6 +76,8 @@ public:
   const ChannelMap& channelMap() const;
   SessionState state() const;
   EngineId activeEngine() const;
+  // 最近一次引擎决策（含 reasonKey/ruleId/warnings；A04 播放方式与状态栏使用）
+  const Decision& decision() const;
   const LayoutTarget& targetLayout() const;
   int64_t positionUs() const;
   int64_t durationUs() const;

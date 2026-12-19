@@ -3,6 +3,7 @@
 #include <luminous/SpeakerLayout.h>
 
 #include <ic/meter_frame.h>
+#include <ic/types.h>
 
 #include <array>
 #include <cstdint>
@@ -33,6 +34,8 @@ struct PlayerSnapshot {
   int deviceSampleRate = 0;
   int latencyFrames = 0;
   std::string engine;     // "A" / "B" / "-"
+  std::string engineReason; // 最近一次决策的中文理由（PRD §4.2）
+  ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   std::string deviceName; // 输出设备名
   std::string stateText;  // READY / PLAYING / PAUSED / ENDED / ERROR
   std::string error;      // 错误信息（空 = 无）
@@ -62,6 +65,10 @@ public:
   bool togglePlay();
   void seekFraction(double f);
   void close();
+
+  // A04 播放方式：切换引擎偏好（Auto / Immersive=A / System=B），位置与播放状态保持不变（逻辑切换）
+  bool setEnginePreference(ic::EnginePreference pref);
+  ic::EnginePreference enginePreference() const;
 
   bool hasSession() const;
   PlayerSnapshot snapshot() const;

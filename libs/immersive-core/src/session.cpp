@@ -787,6 +787,7 @@ const MediaInfo& Session::mediaInfo() const { return impl_->info; }
 const ChannelMap& Session::channelMap() const { return impl_->chmap; }
 SessionState Session::state() const { return impl_->state.load(); }
 EngineId Session::activeEngine() const { return impl_->activeEngine; }
+const Decision& Session::decision() const { return impl_->decision; }
 const LayoutTarget& Session::targetLayout() const { return impl_->target; }
 int64_t Session::positionUs() const { return impl_->positionUs(); }
 int64_t Session::durationUs() const { return impl_->durationUs; }

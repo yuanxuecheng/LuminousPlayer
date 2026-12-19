@@ -239,12 +239,14 @@ void MainComponent::layoutFor(int w, int h) {
   progressRect_ = {playBtn_.getRight() + 110, transport_.getY() + kTransportH / 2 - 3, w - playBtn_.getRight() - 110 - 240, 6};
   backRect_ = {0, 0, 220, kTopBarH};
   topFullRect_ = {topBar_.getRight() - 60, 0, 36, kTopBarH};
+  gearRect_ = {topBar_.getRight() - 106, 0, 40, kTopBarH}; // A04 播放方式入口（顶栏 ⚙）
   ctrlFullRect_ = {progressRect_.getRight() + 136, transport_.getY(), 30, kTransportH};
 }
 
 void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (presentation_) return; // 演示模式无控件（ESC / F 退出，Space 播放暂停）
   const auto p = e.getPosition();
+  if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
   if (view_ == View::Welcome) {
     if (chooseBtn_.contains(p) || dropZone_.contains(p)) openChooser();
@@ -259,6 +261,8 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
     goWelcome();
   } else if (vizToggleRect_.expanded(4).contains(p)) {
     toggleVizMode();
+  } else if (gearRect_.expanded(2).contains(p)) {
+    openEngineDialog();
   } else if (topFullRect_.expanded(4).contains(p) || ctrlFullRect_.expanded(4).contains(p)) {
     enterPresentation();
   }
@@ -277,6 +281,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
   const bool cmdShiftE = (key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown()) &&
                          key.getModifiers().isShiftDown() &&
                          (key.getTextCharacter() == 'e' || key.getTextCharacter() == 'E');
+  if (engineDlg_) {
+    if (key == juce::KeyPress::escapeKey) { closeEngineDialog(); return true; }
+    return false;
+  }
   if (engineering_) {
     if (cmdShiftE || key == juce::KeyPress::escapeKey) {
       if (key == juce::KeyPress::escapeKey && engPage_ == 1) { engPage_ = 0; repaint(); return true; }
@@ -552,6 +560,23 @@ void MainComponent::paint(juce::Graphics& g) {
   g.fillRect(getLocalBounds());
   if (view_ == View::Welcome) paintWelcome(g);
   else paintPlayer(g);
+  if (engineDlg_) paintEngineDialog(g);
+  else if (playerToast_.isNotEmpty() &&
+           juce::Time::getMillisecondCounter() < playerToastUntilMs_) {
+    // PRD 流程 2：Toast「已切换」——顶部居中玻璃提示，2.8 s 自动消失
+    const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+    const float tw = juce::jmin(480.0f, w - 40.0f), th = 52.0f;
+    juce::Rectangle<float> r((w - tw) * 0.5f, 84.0f, tw, th);
+    g.setColour(hex(0x120E0B, 0.94f));
+    g.fillRoundedRectangle(r, 12.0f);
+    g.setColour(gold3.withAlpha(0.75f));
+    g.drawRoundedRectangle(r.reduced(0.5f), 12.0f, 1.0f);
+    g.setColour(gold1);
+    g.fillEllipse(r.getX() + 18.0f, r.getCentreY() - 4.0f, 8.0f, 8.0f);
+    g.setColour(textPrimary);
+    g.setFont(sans(14.0f, 0.03f));
+    g.drawText(playerToast_, r.withTrimmedLeft(38.0f).reduced(8.0f, 0.0f), juce::Justification::centredLeft, true);
+  }
 }
 
 // ---------------- A01 欢迎 / 空状态 ----------------
@@ -958,6 +983,175 @@ void MainComponent::exitEngineering() {
   if (viz_) viz_->setVisible(view_ == View::Player && volumeViz_ && !presentation_);
   layoutFor(getWidth(), getHeight());
   repaint();
+}
+
+void MainComponent::openEngineDialog() {
+  if (view_ != View::Player || presentation_ || engineering_) return;
+  engineChoice_ = engine_.enginePreference();
+  engineDlg_ = true;
+  // 体积渲染是原生 GL 子 HWND，会盖住父组件自绘的对话框 → 打开时隐藏，关闭时恢复
+  if (viz_) viz_->setVisible(false);
+  repaint();
+}
+
+void MainComponent::closeEngineDialog() {
+  if (!engineDlg_) return;
+  engineDlg_ = false;
+  if (viz_) {
+    const bool showViz = view_ == View::Player && volumeViz_ && !presentation_ && !engineering_;
+    viz_->setVisible(showViz);
+    if (showViz) viz_->repaint(); // 立即恢复 GL 子窗口画面，避免关闭瞬间闪黑
+  }
+  repaint();
+}
+
+void MainComponent::showPlayerToast(const juce::String& text) {
+  playerToast_ = text;
+  playerToastUntilMs_ = juce::Time::getMillisecondCounter() + 2800;
+  repaint();
+}
+
+void MainComponent::handleEngineDialogClick(juce::Point<int> p) {
+  for (int i = 0; i < 3; ++i) {
+    if (dlgCardRect_[i].contains(p)) {
+      engineChoice_ = static_cast<ic::EnginePreference>(i); // 0 Auto / 1 Immersive / 2 System
+      repaint();
+      return;
+    }
+  }
+  if (dlgCancelRect_.contains(p)) { closeEngineDialog(); return; }
+  if (dlgApplyRect_.contains(p)) {
+    const bool ok = engine_.setEnginePreference(engineChoice_);
+    const PlayerSnapshot s = engine_.snapshot();
+    juce::String msg;
+    if (ok) {
+      msg = U8("已切换播放方式：Engine ") + juce::String(s.engine.empty() ? "-" : s.engine);
+      if (!s.engineReason.empty()) msg += U8(" · ") + juce::String::fromUTF8(s.engineReason.c_str());
+    } else {
+      msg = U8("切换失败：当前没有可切换的会话");
+    }
+    closeEngineDialog();
+    showPlayerToast(msg);
+    return;
+  }
+}
+
+void MainComponent::paintEngineDialog(juce::Graphics& g) {
+  // 基准 1440×900 坐标系，居中 720×560 对话框（PRD 画板 A04）
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  const float sx = w / 1440.0f, sy = h / 900.0f;
+  const float fs = juce::jmin(sx, sy);
+  auto R = [=](float x, float y, float ww, float hh) { return juce::Rectangle<float>(x * sx, y * sy, ww * sx, hh * sy); };
+
+  g.setColour(hex(0x000000, 0.55f));
+  g.fillRect(getLocalBounds());
+
+  const float dx = (1440.0f - 720.0f) * 0.5f, dy = (900.0f - 560.0f) * 0.5f;
+  auto C = [=](float x, float y, float ww, float hh) { return R(dx + x, dy + y, ww, hh); };
+  fillPanel(g, C(0, 0, 720, 560), 16.0f * fs, 0.95f);
+
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 22.0f, 0.10f));
+  g.drawText(U8("播放方式"), C(40, 34, 300, 34), juce::Justification::centredLeft, false);
+  g.setColour(textMuted);
+  g.setFont(sans(fs * 12.0f, 0.04f));
+  g.drawText(U8("不确定就选自动，之后可随时改"), C(40, 70, 500, 22), juce::Justification::centredLeft, false);
+  g.setColour(hairline);
+  g.fillRect(C(40, 100, 640, 1));
+
+  struct Item { const char* title; const char* desc; bool badge; };
+  const Item items[3] = {
+      {"自动", "让播放器自己判断，通常效果最好", true},
+      {"沉浸渲染", "逐只音箱精确还原，画面最准", false},
+      {"系统渲染", "交给系统播放，最省事，部分能力受限（Windows 开发版为逻辑切换）", false},
+  };
+  const float cardY[3] = {112.0f, 226.0f, 340.0f};
+  for (int i = 0; i < 3; ++i) {
+    const auto rr = C(40, cardY[i], 640, 100);
+    const bool sel = static_cast<int>(engineChoice_) == i;
+    if (sel) {
+      juce::ColourGradient grad(hex(0x241A12), rr.getX(), rr.getY(), hex(0x151110), rr.getX(), rr.getBottom(), false);
+      g.setGradientFill(grad);
+      g.fillRoundedRectangle(rr, 12.0f * fs);
+      juce::ColourGradient border(gold1.withAlpha(0.92f), rr.getX(), rr.getY(), gold3.withAlpha(0.72f),
+                                  rr.getX(), rr.getBottom(), false);
+      g.setGradientFill(border);
+      g.drawRoundedRectangle(rr.reduced(0.5f), 12.0f * fs, 1.5f);
+      g.setColour(gold1.withAlpha(0.16f));
+      g.fillRect(rr.getX() + 16.0f * sx, rr.getY() + 1.0f, rr.getWidth() - 32.0f * sx, 1.0f);
+    } else {
+      g.setColour(hex(0x151110));
+      g.fillRoundedRectangle(rr, 12.0f * fs);
+      g.setColour(hairline);
+      g.drawRoundedRectangle(rr.reduced(0.5f), 12.0f * fs, 1.0f);
+    }
+    const float rcx = dx + 70.0f, rcy = dy + cardY[i] + 50.0f;
+    g.setColour(sel ? gold2 : textMuted);
+    g.drawEllipse(rcx * sx - 9.0f * fs, rcy * sy - 9.0f * fs, 18.0f * fs, 18.0f * fs, 1.4f * fs);
+    if (sel) {
+      g.setColour(gold1);
+      g.fillEllipse(rcx * sx - 4.0f * fs, rcy * sy - 4.0f * fs, 8.0f * fs, 8.0f * fs);
+      g.setColour(gold2.withAlpha(0.25f));
+      g.drawEllipse(rcx * sx - 14.0f * fs, rcy * sy - 14.0f * fs, 28.0f * fs, 28.0f * fs, 0.8f * fs);
+    }
+    g.setColour(textPrimary);
+    g.setFont(serif(fs * 16.0f, 0.08f));
+    g.drawText(U8(items[i].title), C(96, cardY[i] + 16, 400, 26), juce::Justification::centredLeft, false);
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 12.0f, 0.02f));
+    g.drawText(U8(items[i].desc), C(96, cardY[i] + 44, 560, 22), juce::Justification::centredLeft, true);
+    if (items[i].badge) {
+      const auto br = C(96, cardY[i] + 70, 52, 20);
+      g.setColour(hex(0x2A1F14));
+      g.fillRoundedRectangle(br, br.getHeight() * 0.5f);
+      g.setColour(gold1);
+      g.setFont(sans(fs * 10.5f, 0.05f));
+      g.drawText(U8("推荐"), br, juce::Justification::centred, false);
+    }
+    dlgCardRect_[i] = rr.toNearestInt();
+  }
+
+  g.setColour(hairline2.withAlpha(0.45f));
+  g.fillRect(C(40, 466, 640, 1));
+
+  // 按钮：取消（幽灵）/ 应用（金色主按钮）
+  const auto cancel = C(40, 488, 120, 40);
+  g.setColour(gold2.withAlpha(0.5f));
+  g.drawRoundedRectangle(cancel.reduced(0.5f), 8.0f * fs, 1.0f);
+  g.setColour(gold1);
+  g.setFont(sans(fs * 12.0f, 0.06f));
+  g.drawText(U8("取消"), cancel, juce::Justification::centred, false);
+  dlgCancelRect_ = cancel.toNearestInt();
+
+  const auto apply = C(174, 488, 150, 40);
+  {
+    juce::ColourGradient goldGrad(gold1, apply.getX(), apply.getY(), gold3, apply.getX(), apply.getBottom(), false);
+    goldGrad.addColour(0.55, gold2);
+    g.setGradientFill(goldGrad);
+    g.fillRoundedRectangle(apply, 8.0f * fs);
+    g.setColour(hex(0x1A1208));
+    g.setFont(sans(fs * 12.0f, 0.07f));
+    g.drawText(U8("应用"), apply, juce::Justification::centred, false);
+  }
+  dlgApplyRect_ = apply.toNearestInt();
+
+  const PlayerSnapshot s = engine_.snapshot();
+  const char* choiceName = engineChoice_ == ic::EnginePreference::Auto
+                               ? "自动"
+                               : (engineChoice_ == ic::EnginePreference::Immersive ? "沉浸渲染" : "系统渲染");
+  juce::String foot = U8(choiceName) + U8("  ·  当前文件：") +
+                      (containerText_.isNotEmpty() ? containerText_ : juce::String("-")) + U8(" / ") +
+                      (codecText_.isNotEmpty() ? codecText_ : juce::String("-"));
+  g.setColour(textMuted);
+  g.setFont(mono(fs * 10.5f, 0.02f));
+  g.drawText(foot, C(330, 498, 350, 22), juce::Justification::centredRight, true);
+  if (s.engineReason.size() > 0) {
+    g.setColour(textMuted.withAlpha(0.8f));
+    g.setFont(sans(fs * 10.5f, 0.02f));
+    g.drawText(U8("当前：Engine ") + juce::String(s.engine) + U8(" · ") +
+                   juce::String::fromUTF8(s.engineReason.c_str()),
+               C(40, 536, 640, 18), juce::Justification::centredLeft, true);
+  }
 }
 
 void MainComponent::handleEngineeringClick(juce::Point<int> p) {

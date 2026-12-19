@@ -5,6 +5,7 @@
 using namespace lp::theme;
 
 #include "PlayerEngine.h"
+#include <ic/types.h>
 
 #include <array>
 #include <atomic>
@@ -71,6 +72,12 @@ private:
   void paintChannelMap(juce::Graphics& g);
   void handleEngineeringClick(juce::Point<int> p);
   void exportChannelMapCsv();
+  // A04 播放方式对话框
+  void openEngineDialog();
+  void closeEngineDialog();
+  void paintEngineDialog(juce::Graphics& g);
+  void handleEngineDialogClick(juce::Point<int> p);
+  void showPlayerToast(const juce::String& text);
   struct EngCheck {
     bool warn = false;
     juce::String text;
@@ -103,6 +110,12 @@ private:
   bool engineering_ = false;
   juce::String engToast_;
   juce::Rectangle<int> engBackRect_, engReportRect_, engCsvRect_;
+  juce::Rectangle<int> gearRect_;
+  juce::Rectangle<int> dlgCardRect_[3], dlgApplyRect_, dlgCancelRect_;
+  bool engineDlg_ = false;
+  ic::EnginePreference engineChoice_ = ic::EnginePreference::Auto;
+  juce::String playerToast_;
+  juce::uint32 playerToastUntilMs_ = 0;
   juce::Rectangle<int> engTabAnalysisRect_, engTabMapRect_, engMapCsvRect_, engMapBackRect_;
   int engPage_ = 0; // 0 = A07 分析，1 = A08 通道映射
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧

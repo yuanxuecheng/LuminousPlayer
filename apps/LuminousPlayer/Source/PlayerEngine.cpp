@@ -107,7 +107,8 @@ struct PlayerEngine::Impl {
   bool ended = false;
   std::string err;
   std::string hint;
-  std::string trackName, containerText, codecText, engineText, deviceName, renderLayout, deviceLayout, isaLayout;
+  std::string trackName, containerText, codecText, engineText, engineReason, deviceName, renderLayout, deviceLayout, isaLayout;
+  ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
   bool demo = false;
@@ -291,6 +292,7 @@ struct PlayerEngine::Impl {
                         std::to_string(at->sampleRate / 1000) + " kHz"
                    : std::string("-");
     engineText = ic::toString(s->activeEngine());
+    engineReason = ic::reasonTextZh(s->decision().reasonKey);
     allRouted = cm.allRenderChannelsRouted();
     if (!allRouted) {
       char buf[200];
@@ -332,6 +334,7 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   opts.path = utf8Path;
   opts.target = ic::makeBuiltinLayout("7.1.4");
   opts.preferredSampleRate = at->sampleRate > 0 ? at->sampleRate : 48000;
+  opts.engine = impl_->enginePref;
 
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
@@ -388,6 +391,7 @@ bool PlayerEngine::openDemo(std::string* error) {
   opts.path = info.path;
   opts.target = ic::makeBuiltinLayout("7.1.4");
   opts.preferredSampleRate = 48000;
+  opts.engine = impl_->enginePref;
 
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
@@ -431,6 +435,31 @@ bool PlayerEngine::togglePlay() {
   if (!impl_->session) return false;
   if (impl_->session->state() == ic::SessionState::Playing) return pause();
   return play();
+}
+
+bool PlayerEngine::setEnginePreference(ic::EnginePreference pref) {
+  if (!impl_) return false;
+  ic::Session* s = nullptr;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->enginePref = pref;
+    s = impl_->session.get();
+  }
+  if (!s) return true;
+  // 不在锁内调用 switchEngine：EngineSwitched 事件回调会再次进入本对象的锁
+  if (!s->switchEngine(pref)) return false;
+  const std::string eng = ic::toString(s->activeEngine());
+  const std::string why = ic::reasonTextZh(s->decision().reasonKey);
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->engineText = eng;
+  impl_->engineReason = why;
+  return true;
+}
+
+ic::EnginePreference PlayerEngine::enginePreference() const {
+  if (!impl_) return ic::EnginePreference::Auto;
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->enginePref;
 }
 
 void PlayerEngine::seekFraction(double f) {
@@ -520,6 +549,8 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.deviceChannels = impl_->deviceChannels;
   s.deviceSampleRate = impl_->deviceSampleRate;
   s.engine = impl_->engineText;
+  s.engineReason = impl_->engineReason;
+  s.enginePref = impl_->enginePref;
   s.deviceName = impl_->deviceName;
   s.ended = impl_->ended;
   s.error = impl_->err;
