@@ -895,8 +895,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
     if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { enterPresentation(); return true; }
     const auto mods = key.getModifiers();
+    const int mk = key.getKeyCode();
     if (!mods.isCommandDown() && !mods.isCtrlDown() && !mods.isAltDown() &&
-        (key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M')) {
+        (mk == 'm' || mk == 'M' || key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M')) {
       openMarkerDialog();
       return true;
     }
