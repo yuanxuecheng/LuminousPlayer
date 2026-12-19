@@ -84,8 +84,9 @@ private:
     juce::String ts;
   };
   std::vector<EngCheck> computeEngineeringChecks(const ic::MeterFrame& m, const PlayerSnapshot& s) const;
-  void exportEngineeringCsv();
-  void exportEngineeringReport();
+  // 隐藏诊断导出（A07 内 Ctrl/Cmd+Alt+Shift+D）：只导出解析/解码/渲染日志与探针/引擎信息；
+  // 不再提供面向用户的响度/指标报告按钮（PRD §16.5 报告导出归 owlocus）。
+  void exportDiagnosticReport();
   juce::File reportDirectory() const;
   void loadFile(const juce::File& f);
   void loadDemo();
@@ -109,7 +110,7 @@ private:
   // A07 工程模式：全窗分析面板（需隐藏 GL 子窗口，否则原生子 HWND 会盖住自绘内容）
   bool engineering_ = false;
   juce::String engToast_;
-  juce::Rectangle<int> engBackRect_, engReportRect_, engCsvRect_;
+  juce::Rectangle<int> engBackRect_;
   juce::Rectangle<int> gearRect_;
   juce::Rectangle<int> dlgCardRect_[3], dlgApplyRect_, dlgCancelRect_;
   bool engineDlg_ = false;
@@ -165,6 +166,9 @@ private:
   juce::String jocMessage_;
   juce::String jocPrepareStatus_;
   juce::String jocError_;
+  juce::String jocRenderMode_;
+  bool jocSanitized_ = false;
+  int jocSkippedAUs_ = 0;
   bool jocPreparing_ = false;
   bool demo_ = false;
 

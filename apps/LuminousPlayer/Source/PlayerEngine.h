@@ -42,12 +42,40 @@ struct PlayerSnapshot {
   std::string hint;       // 告警/提示（如设备声道不足导致部分通道未输出）
   uint64_t underrunFrames = 0;
   bool allRouted = true;
-  // M3 JOC：""（普通）/ "openjoc"（对象渲染）/ "bed-fallback"（仅 bed 声道床降级）
+  // M3 JOC：""（普通）/ "openjoc"（OpenJOC 渲染）/ "bed-fallback"（仅 bed 声道床降级）
   std::string jocMode;
   std::string jocMessage;
   bool jocPreparing = false;
   std::string jocPreparingStatus;
   std::string jocError;
+  // OpenJOC 实际声像模式：objects / compatibility / unknown；缓存、日志与解析信息供如实标注及隐藏诊断导出
+  std::string jocRenderMode;
+  std::string jocRenderSummary;
+  std::string jocRenderLog;
+  std::string jocCachePath;
+  std::string jocOpenjocExe;
+  std::string jocFfmpegExe;
+  bool jocFromCache = false;
+  bool jocSanitized = false;
+  int jocSkippedAccessUnits = 0;
+  // 隐藏诊断报告用：原始探针信息与 JOC 证据
+  std::string mediaPath;
+  std::string formatName;
+  std::string formatLongName;
+  std::string audioCodecName;
+  std::string audioProfile;
+  std::string audioCodecTag;
+  std::string sourceLayout;
+  int audioStreamIndex = -1;
+  int sourceSampleRate = 0;
+  int sourceChannels = 0;
+  bool hasJOC = false;
+  int jocComplexityIndex = -1;
+  bool jocBitstreamChecked = false;
+  bool jocBitstreamJoc = false;
+  bool jocDec3Present = false;
+  bool jocDec3Joc = false;
+  bool jocCrossVerified = false;
   // A08 通道映射：真实 ChannelMap（渲染布局 → 内部分析布局 → 设备布局）
   std::vector<std::string> renderChNames, isaChNames, deviceChNames;
   std::vector<int> renderToIsa, isaToDevice; // -1 = 未映射/静音

@@ -58,6 +58,112 @@ std::string trimTail(std::string s, size_t maxLen = 600) {
   return s;
 }
 
+std::string readTextFile(const fs::path& p, size_t maxBytes);
+
+struct PanningInfo {
+  std::string mode = "unknown"; // objects / compatibility / unknown
+  std::string profile;
+  std::string binding;
+  std::string panning;
+  std::string channelOrder;
+
+  std::string summary() const {
+    std::string s;
+    auto add = [&](const char* k, const std::string& v) {
+      if (v.empty()) return;
+      if (!s.empty()) s += " | ";
+      s += k;
+      s += "=";
+      s += v;
+    };
+    add("profile", profile);
+    add("binding", binding);
+    add("panning", panning);
+    add("channels", channelOrder);
+    return s;
+  }
+};
+
+PanningInfo parsePanningLog(const std::string& log) {
+  PanningInfo pi;
+  std::istringstream is(log);
+  std::string line;
+  while (std::getline(is, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t b = line.find_first_not_of(" \t");
+    if (b != std::string::npos && b > 0) line = line.substr(b);
+    auto afterColon = [&](const char* prefix) -> std::string {
+      const size_t n = std::strlen(prefix);
+      if (line.size() > n && line.compare(0, n, prefix) == 0) {
+        std::string v = line.substr(n);
+        const size_t v0 = v.find_first_not_of(" \t");
+        v = v0 == std::string::npos ? std::string() : v.substr(v0);
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+        return v;
+      }
+      return {};
+    };
+    if (auto v = afterColon("selected profile:"); !v.empty()) pi.profile = v;
+    else if (auto v = afterColon("semantic binding:"); !v.empty()) pi.binding = v;
+    else if (auto v = afterColon("speaker panning:"); !v.empty()) pi.panning = v;
+    else if (auto v = afterColon("output channel order:"); !v.empty()) pi.channelOrder = v;
+  }
+  const std::string p = lower(pi.panning);
+  if (p.find("compatibility renderer") != std::string::npos) pi.mode = "compatibility";
+  else if (p.find("decoded objects") != std::string::npos || p.find("oamd position") != std::string::npos)
+    pi.mode = "objects";
+  return pi;
+}
+
+void writeTextFile(const fs::path& p, const std::string& text) {
+  std::ofstream f(p, std::ios::binary | std::ios::trunc);
+  if (f) f.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+std::string readTextTrimmed(const fs::path& p, size_t maxBytes) {
+  std::string s = readTextFile(p, maxBytes);
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+  return s;
+}
+
+void writeCacheMeta(const fs::path& metaPath, const PanningInfo& pi, bool sanitized, int skippedAUs) {
+  std::string text;
+  text += "mode=" + pi.mode + "\n";
+  text += "profile=" + pi.profile + "\n";
+  text += "binding=" + pi.binding + "\n";
+  text += "panning=" + pi.panning + "\n";
+  text += "channels=" + pi.channelOrder + "\n";
+  text += std::string("sanitized=") + (sanitized ? "1" : "0") + "\n";
+  text += "skippedAUs=" + std::to_string(skippedAUs) + "\n";
+  writeTextFile(metaPath, text);
+}
+
+PanningInfo readCacheMeta(const fs::path& metaPath, bool& sanitized, int& skippedAUs) {
+  PanningInfo pi;
+  sanitized = false;
+  skippedAUs = 0;
+  std::istringstream is(readTextFile(metaPath, 64u << 10));
+  std::string line;
+  while (std::getline(is, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string k = line.substr(0, eq);
+    const std::string v = line.substr(eq + 1);
+    if (k == "mode") pi.mode = (v == "objects" || v == "compatibility") ? v : "unknown";
+    else if (k == "profile") pi.profile = v;
+    else if (k == "binding") pi.binding = v;
+    else if (k == "panning") pi.panning = v;
+    else if (k == "channels") pi.channelOrder = v;
+    else if (k == "sanitized") sanitized = (v == "1");
+    else if (k == "skippedAUs") {
+      try { skippedAUs = std::stoi(v); } catch (...) { skippedAUs = 0; }
+    }
+  }
+  if (pi.panning.empty() && pi.mode == "unknown") pi.mode = "unknown";
+  return pi;
+}
+
 std::string readTextFile(const fs::path& p, size_t maxBytes = 8u << 20) {
   std::ifstream f(p, std::ios::binary);
   if (!f) return {};
@@ -280,6 +386,7 @@ struct OpenJocCliDecoder::State {
 
   std::string openjocExe;
   std::string ffmpegExe;
+  std::shared_ptr<OpenJocDiagnostics> diag;
   std::string inputPath;
   std::string streamIndex;
   std::string preset;
@@ -425,6 +532,40 @@ ProcResult runProcess(const std::vector<std::string>& argv, const fs::path& outF
 
 std::vector<std::string> baseArgs(const std::string& exe) { return {exe}; }
 
+// 给子进程临时设置 OPENJOC_POINT_PANNING。
+// OpenJOC 0.22.1 的默认模式即使遇到合规码流也会选 compatibility renderer；
+// 必须显式传 objects 才会按 OAMD 对象坐标声像渲染（不支持的绑定会快速失败，可再降级重试）。
+ProcResult runProcessWithPanningEnv(const std::vector<std::string>& argv, const fs::path& outFile,
+                                    const fs::path& errFile, OpenJocCliDecoder::State* st, bool objectPanning) {
+  static std::mutex envMutex;
+  std::lock_guard<std::mutex> lk(envMutex);
+#ifdef _WIN32
+  const wchar_t* name = L"OPENJOC_POINT_PANNING";
+  const DWORD n = GetEnvironmentVariableW(name, nullptr, 0);
+  const bool had = n > 0;
+  std::wstring old;
+  if (had) {
+    old.resize(n);
+    const DWORD got = GetEnvironmentVariableW(name, old.data(), n);
+    old.resize(static_cast<size_t>(got));
+  }
+  SetEnvironmentVariableW(name, objectPanning ? L"objects" : nullptr);
+  ProcResult pr = runProcess(argv, outFile, errFile, st);
+  SetEnvironmentVariableW(name, had ? old.c_str() : nullptr);
+  return pr;
+#else
+  const char* old = std::getenv("OPENJOC_POINT_PANNING");
+  const bool had = old != nullptr;
+  const std::string oldVal = had ? old : "";
+  if (objectPanning) setenv("OPENJOC_POINT_PANNING", "objects", 1);
+  else unsetenv("OPENJOC_POINT_PANNING");
+  ProcResult pr = runProcess(argv, outFile, errFile, st);
+  if (had) setenv("OPENJOC_POINT_PANNING", oldVal.c_str(), 1);
+  else unsetenv("OPENJOC_POINT_PANNING");
+  return pr;
+#endif
+}
+
 bool inspectMalformedOamdAus(const OpenJocCliDecoder::State& st, const std::string& exe, const fs::path& ec3Path,
                              const fs::path& outPath, const fs::path& errPath, std::vector<int>& aus,
                              std::string& detail) {
@@ -480,12 +621,36 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
   fs::create_directories(cacheDir, ec);
   fs::create_directories(workDir, ec);
 
-  // 缓存键：输入路径 + 大小 + mtime + 布局 + OpenJOC 路径
-  std::string key = st->inputPath + "|" + std::to_string(static_cast<long long>(fs::file_size(pathFromUtf8(st->inputPath), ec))) +
+  // 缓存键：渲染逻辑版本 + 输入路径 + 大小 + mtime + 布局 + OpenJOC 路径/大小/mtime
+  // 版本号用于在渲染策略（强制对象声像 + 兼容降级）变化时自动失效旧缓存。
+  std::error_code fec;
+  const auto ojSize = fs::file_size(pathFromUtf8(st->openjocExe), fec);
+  fec.clear();
+  const auto ojMtime = fs::last_write_time(pathFromUtf8(st->openjocExe), fec).time_since_epoch().count();
+  std::string key = std::string("lp-oj-v3|") + st->inputPath + "|" +
+                    std::to_string(static_cast<long long>(fs::file_size(pathFromUtf8(st->inputPath), ec))) +
                     "|" + std::to_string(static_cast<long long>(fs::last_write_time(pathFromUtf8(st->inputPath), ec).time_since_epoch().count())) +
-                    "|" + st->preset + "|" + st->openjocExe;
+                    "|" + st->preset + "|" + st->openjocExe + "|" +
+                    std::to_string(static_cast<long long>(ojSize)) + "|" +
+                    std::to_string(static_cast<long long>(ojMtime));
   const std::string tag = fnv1aHex(key);
   const fs::path cacheWav = cacheDir / ("oj_" + tag + "_" + st->preset + ".wav");
+  fs::path cacheMeta = cacheWav;
+  cacheMeta += ".meta";
+  fs::path cacheLog = cacheWav;
+  cacheLog += ".log";
+  if (st->diag) {
+    std::lock_guard<std::mutex> dg(st->diag->m);
+    st->diag->openjocExe = st->openjocExe;
+    st->diag->ffmpegExe = st->ffmpegExe;
+    st->diag->cachePath = pathToUtf8(cacheWav);
+    st->diag->renderMode.clear();
+    st->diag->summary.clear();
+    st->diag->log.clear();
+    st->diag->fromCache = false;
+    st->diag->sanitized = false;
+    st->diag->skippedAccessUnits = 0;
+  }
   const std::string runId = tag + "_" + std::to_string(static_cast<unsigned long long>(
 #ifdef _WIN32
       GetCurrentProcessId()
@@ -511,7 +676,7 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
     std::lock_guard<std::mutex> g(st->m);
     st->phase = Phase::Failed;
     st->error = msg;
-    st->status = "对象渲染失败";
+    st->status = "OpenJOC 渲染失败";
     st->cv.notify_all();
   };
   auto openWavIntoState = [&](const fs::path& wavPath) -> bool {
@@ -546,10 +711,25 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
 
   // 1) 命中缓存直接使用
   if (fileExists(cacheWav)) {
+    bool cachedSanitized = false;
+    int cachedSkipped = 0;
+    const PanningInfo cachedPi = readCacheMeta(cacheMeta, cachedSanitized, cachedSkipped);
+    std::string cachedLog = readTextTrimmed(cacheLog, 32u << 10);
     std::lock_guard<std::mutex> g(st->m);
     if (openWavIntoState(cacheWav)) {
+      st->sanitized = cachedSanitized;
+      st->skippedAUs = cachedSkipped;
       st->phase = Phase::Ready;
-      st->status = "OpenJOC 对象渲染就绪（缓存）";
+      st->status = "OpenJOC 渲染就绪（缓存）";
+      if (st->diag) {
+        std::lock_guard<std::mutex> dg(st->diag->m);
+        st->diag->renderMode = cachedPi.mode;
+        st->diag->summary = cachedPi.summary();
+        st->diag->log = cachedLog.empty() ? std::string("（命中缓存；无渲染日志）\n") + cachedPi.summary() : cachedLog;
+        st->diag->fromCache = true;
+        st->diag->sanitized = cachedSanitized;
+        st->diag->skippedAccessUnits = cachedSkipped;
+      }
       st->cv.notify_all();
       return;
     }
@@ -589,29 +769,54 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
     }
   }
 
-  // 3) OpenJOC 渲染（直接尝试；若因异常 OAMD 帧被拒，定位并跳过该 AU 后以 observed-vendor-compat 重试）
-  auto renderWith = [&](const fs::path& inEc3, const fs::path& outWav, bool compat, std::string& log) {
+  // 3) OpenJOC 渲染：
+  //   先以 OPENJOC_POINT_PANNING=objects 请求真正的 OAMD 对象声像（OpenJOC 0.22.1 默认即使
+  //   合规码流也会选 compatibility renderer）；若绑定未准入（decode-failure: object panning
+  //   requires...）则自动降级为兼容渲染器；若因异常 OAMD 首帧被拒，跳过该 AU 后再试（先对象、再兼容）。
+  auto renderWith = [&](const fs::path& inEc3, const fs::path& outWav, bool compat, bool objectPanning,
+                        std::string& log) {
     std::vector<std::string> argv = {st->openjocExe, "render-joc", pathToUtf8(inEc3), "--layout", st->preset,
                                      "--output", pathToUtf8(outWav), "--no-progress", "--overwrite"};
     if (compat) {
       argv.push_back("--validation-profile");
       argv.push_back("observed-vendor-compat");
     }
-    ProcResult pr = runProcess(argv, outTxt, errTxt, st.get());
+    ProcResult pr = runProcessWithPanningEnv(argv, outTxt, errTxt, st.get(), objectPanning);
     log = pr.output;
     if (pr.cancelled || st->isCancelled()) return -2;
     return pr.exitCode;
+  };
+  auto isBindingReject = [](const std::string& lg) {
+    return lg.find("object panning requires") != std::string::npos ||
+           lg.find("decoder binding") != std::string::npos || lg.find("point panning") != std::string::npos;
+  };
+  auto isOamdReject = [](const std::string& lg) {
+    const std::string l = lower(lg);
+    return l.find("oamd") != std::string::npos || l.find("profile-rejection") != std::string::npos;
+  };
+  std::string attemptLog;
+  auto noteAttempt = [&](const char* label, int code, const std::string& lg) {
+    attemptLog += std::string("[") + label + "] exit=" + std::to_string(code) + "\n";
+    if (!lg.empty()) attemptLog += trimTail(lg, 2400) + "\n";
+  };
+  auto tryRender = [&](const fs::path& inEc3, bool compat, bool objectPanning, std::string& lg) {
+    fs::remove(tmpWav, ec);
+    const int code = renderWith(inEc3, tmpWav, compat, objectPanning, lg);
+    noteAttempt(objectPanning ? (compat ? "objects/observed-compat" : "objects/default")
+                              : (compat ? "compat/observed-compat" : "compat/default"),
+                code, lg);
+    return code;
   };
 
   {
     std::lock_guard<std::mutex> g(st->m);
     st->phase = Phase::Rendering;
-    st->status = "OpenJOC 正在渲染 " + st->preset + " 对象（首次约 30 秒，之后有缓存）…";
+    st->status = "OpenJOC 正在渲染 " + st->preset + "（首次约 30 秒，之后有缓存）…";
     st->cv.notify_all();
   }
   fs::remove(tmpWav, ec);
   std::string renderLog;
-  int rc = renderWith(ec3Path, tmpWav, false, renderLog);
+  int rc = tryRender(ec3Path, false, true, renderLog);
   if (rc == -2) {
     cleanup();
     std::lock_guard<std::mutex> g(st->m);
@@ -620,51 +825,87 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
     return;
   }
   bool usedCompat = false;
-  fs::path renderedWav = tmpWav;
-  if (rc != 0) {
-    std::string logLower = lower(renderLog);
-    if (logLower.find("oamd") != std::string::npos || logLower.find("profile-rejection") != std::string::npos) {
-      {
-        std::lock_guard<std::mutex> g(st->m);
-        st->phase = Phase::Inspecting;
-        st->status = "OpenJOC 检查到保留 OAMD 帧，尝试跳过异常访问单元…";
-        st->cv.notify_all();
-      }
-      std::vector<int> badAus;
-      std::string detail;
-      if (inspectMalformedOamdAus(*st, st->openjocExe, ec3Path, outTxt, errTxt, badAus, detail) &&
-          !badAus.empty() && badAus.size() <= 8) {
-        std::ifstream in(ec3Path, std::ios::binary);
-        std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        std::vector<Ec3Frame> frames;
-        std::string ferr;
-        if (splitEc3Frames(raw, frames, &ferr)) {
-          std::vector<uint8_t> patched;
-          patched.reserve(raw.size());
-          for (size_t i = 0; i < frames.size(); ++i) {
-            if (std::binary_search(badAus.begin(), badAus.end(), static_cast<int>(i))) continue;
-            patched.insert(patched.end(), raw.begin() + static_cast<std::ptrdiff_t>(frames[i].offset),
-                           raw.begin() + static_cast<std::ptrdiff_t>(frames[i].offset + frames[i].size));
-          }
-          {
-            std::ofstream out(sanPath, std::ios::binary);
-            out.write(reinterpret_cast<const char*>(patched.data()), static_cast<std::streamsize>(patched.size()));
-          }
-          fs::remove(tmpWav, ec);
-          {
-            std::lock_guard<std::mutex> g(st->m);
-            st->phase = Phase::Rendering;
-            st->status = "OpenJOC 重试对象渲染（跳过 " + std::to_string(badAus.size()) + " 个异常 OAMD 帧）…";
-            st->cv.notify_all();
-          }
-          std::string log2;
-          rc = renderWith(sanPath, tmpWav, true, log2);
-          renderLog = log2;
-          usedCompat = true;
-          st->sanitized = true;
-          st->skippedAUs = static_cast<int>(badAus.size());
+  bool sanitized = false;
+  int skipped = 0;
+
+  // 绑定未准入 → 直接以兼容渲染器重试同一未清洗流（例如 7.1.4 测试音：11 路重建行可直接投影到顶/前等声道）
+  if (rc != 0 && isBindingReject(renderLog)) {
+    std::string log2;
+    rc = tryRender(ec3Path, false, false, log2);
+    if (!log2.empty()) renderLog = log2;
+    if (rc == -2) {
+      cleanup();
+      std::lock_guard<std::mutex> g(st->m);
+      st->phase = Phase::Cancelled;
+      st->cv.notify_all();
+      return;
+    }
+  }
+
+  // 仍失败且涉及 OAMD/profile → 跳过异常访问单元，以 observed-vendor-compat 重试；先对象、再兼容
+  if (rc != 0 && isOamdReject(renderLog)) {
+    {
+      std::lock_guard<std::mutex> g(st->m);
+      st->phase = Phase::Inspecting;
+      st->status = "OpenJOC 检查到保留 OAMD 帧，尝试跳过异常访问单元…";
+      st->cv.notify_all();
+    }
+    std::vector<int> badAus;
+    std::string detail;
+    if (inspectMalformedOamdAus(*st, st->openjocExe, ec3Path, outTxt, errTxt, badAus, detail) && !badAus.empty() &&
+        badAus.size() <= 8) {
+      std::ifstream in(ec3Path, std::ios::binary);
+      std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      std::vector<Ec3Frame> frames;
+      std::string ferr;
+      if (splitEc3Frames(raw, frames, &ferr)) {
+        std::vector<uint8_t> patched;
+        patched.reserve(raw.size());
+        for (size_t i = 0; i < frames.size(); ++i) {
+          if (std::binary_search(badAus.begin(), badAus.end(), static_cast<int>(i))) continue;
+          patched.insert(patched.end(), raw.begin() + static_cast<std::ptrdiff_t>(frames[i].offset),
+                         raw.begin() + static_cast<std::ptrdiff_t>(frames[i].offset + frames[i].size));
         }
+        {
+          std::ofstream out(sanPath, std::ios::binary);
+          out.write(reinterpret_cast<const char*>(patched.data()), static_cast<std::streamsize>(patched.size()));
+        }
+        sanitized = true;
+        skipped = static_cast<int>(badAus.size());
+        {
+          std::lock_guard<std::mutex> g(st->m);
+          st->phase = Phase::Rendering;
+          st->status = "OpenJOC 重试渲染（跳过 " + std::to_string(badAus.size()) + " 个异常 OAMD 帧）…";
+          st->cv.notify_all();
+        }
+        std::string log2;
+        rc = tryRender(sanPath, true, true, log2);
+        renderLog = log2;
+        if (rc == -2) {
+          cleanup();
+          std::lock_guard<std::mutex> g(st->m);
+          st->phase = Phase::Cancelled;
+          st->cv.notify_all();
+          return;
+        }
+        if (rc != 0 && isBindingReject(log2)) {
+          std::string log3;
+          rc = tryRender(sanPath, true, false, log3);
+          renderLog = log3;
+          if (rc == -2) {
+            cleanup();
+            std::lock_guard<std::mutex> g(st->m);
+            st->phase = Phase::Cancelled;
+            st->cv.notify_all();
+            return;
+          }
+        }
+        usedCompat = true;
+      } else {
+        attemptLog += "[inspect] splitEc3Frames failed: " + ferr + "\n";
       }
+    } else {
+      attemptLog += "[inspect] " + detail + " badAus=" + std::to_string(badAus.size()) + "\n";
     }
   }
   if (rc == -2) {
@@ -675,21 +916,40 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
     return;
   }
   if (rc != 0 || !fileExists(tmpWav)) {
-    std::string msg = "OpenJOC 对象渲染失败";
+    std::string msg = "OpenJOC 渲染失败";
     const std::string tail = trimTail(renderLog, 400);
     if (!tail.empty()) msg += ": " + tail;
-    if (usedCompat) msg += "（已尝试跳过异常 OAMD 帧与兼容模式）";
+    if (usedCompat) msg += "（已尝试跳过异常 OAMD 帧，并尝试对象声像与兼容渲染器）";
+    if (st->diag) {
+      std::lock_guard<std::mutex> dg(st->diag->m);
+      st->diag->renderMode = "unknown";
+      st->diag->summary = "render failed";
+      st->diag->log = trimTail(attemptLog, 32u << 10);
+      st->diag->fromCache = false;
+      st->diag->sanitized = sanitized;
+      st->diag->skippedAccessUnits = skipped;
+    }
     finishFailed(msg);
     return;
   }
 
-  // 4) 同目录原子替换进缓存
+  const PanningInfo finalPi = parsePanningLog(renderLog);
+  std::string finalDiagLog = trimTail(attemptLog + "\n--- final render output ---\n" + renderLog, 32u << 10);
+  {
+    std::lock_guard<std::mutex> g(st->m);
+    st->sanitized = sanitized;
+    st->skippedAUs = skipped;
+  }
+
+  // 4) 同目录原子替换进缓存，并写侧车元数据/日志（缓存命中时仍能如实标注渲染模式）
   fs::remove(cacheWav, ec);
   fs::rename(tmpWav, cacheWav, ec);
   if (ec) {
     ec.clear();
     fs::copy_file(tmpWav, cacheWav, fs::copy_options::overwrite_existing, ec);
   }
+  writeCacheMeta(cacheMeta, finalPi, sanitized, skipped);
+  writeTextFile(cacheLog, finalDiagLog);
   cleanup();
   if (!fileExists(cacheWav)) {
     finishFailed("OpenJOC 渲染完成但缓存写入失败");
@@ -706,14 +966,22 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
     }
     if (!openWavIntoState(cacheWav)) {
       st->phase = Phase::Failed;
-      st->status = "对象渲染失败";
+      st->status = "OpenJOC 渲染失败";
       st->cv.notify_all();
       return;
     }
     st->phase = Phase::Ready;
-    st->status = st->sanitized
-                     ? ("OpenJOC 对象渲染就绪（跳过 " + std::to_string(st->skippedAUs) + " 个异常 OAMD 帧）")
-                     : "OpenJOC 对象渲染就绪";
+    st->status = sanitized ? ("OpenJOC 渲染就绪（跳过 " + std::to_string(skipped) + " 个异常 OAMD 帧）")
+                           : "OpenJOC 渲染就绪";
+    if (st->diag) {
+      std::lock_guard<std::mutex> dg(st->diag->m);
+      st->diag->renderMode = finalPi.mode;
+      st->diag->summary = finalPi.summary();
+      st->diag->log = finalDiagLog;
+      st->diag->fromCache = false;
+      st->diag->sanitized = sanitized;
+      st->diag->skippedAccessUnits = skipped;
+    }
     st->cv.notify_all();
   }
 }
@@ -721,9 +989,16 @@ void workerMain(std::shared_ptr<OpenJocCliDecoder::State> st) {
 } // namespace
 
 OpenJocCliDecoder::OpenJocCliDecoder(std::string openjocExe, std::string ffmpegExe) {
+  diag_ = std::make_shared<OpenJocDiagnostics>();
   st_ = std::make_shared<State>();
+  st_->diag = diag_;
   st_->openjocExe = openjocExe.empty() ? locateOpenJoc() : std::move(openjocExe);
   st_->ffmpegExe = ffmpegExe.empty() ? FfmpegCliDecoder::locateFfmpeg() : std::move(ffmpegExe);
+  {
+    std::lock_guard<std::mutex> dg(diag_->m);
+    diag_->openjocExe = st_->openjocExe;
+    diag_->ffmpegExe = st_->ffmpegExe;
+  }
 }
 
 OpenJocCliDecoder::~OpenJocCliDecoder() { cancel(); }
@@ -771,9 +1046,23 @@ bool OpenJocCliDecoder::available() const { return !st_->openjocExe.empty() && !
 
 bool OpenJocCliDecoder::open(const ic::MediaInfo& info, const ic::TrackInfo& track, const ic::LayoutTarget& target) {
   cancel();
+  if (!diag_) diag_ = std::make_shared<OpenJocDiagnostics>();
   st_ = std::make_shared<State>();
+  st_->diag = diag_;
   st_->openjocExe = locateOpenJoc();
   st_->ffmpegExe = FfmpegCliDecoder::locateFfmpeg();
+  {
+    std::lock_guard<std::mutex> dg(diag_->m);
+    diag_->openjocExe = st_->openjocExe;
+    diag_->ffmpegExe = st_->ffmpegExe;
+    diag_->renderMode.clear();
+    diag_->summary.clear();
+    diag_->log.clear();
+    diag_->cachePath.clear();
+    diag_->fromCache = false;
+    diag_->sanitized = false;
+    diag_->skippedAccessUnits = 0;
+  }
   if (st_->openjocExe.empty()) {
     st_->error = "OpenJOC executable not found (set LP_OPENJOC)";
     st_->phase = State::Phase::Failed;

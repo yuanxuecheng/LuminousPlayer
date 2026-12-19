@@ -142,9 +142,12 @@ void MainComponent::timerCallback() {
     jocPreparing_ = s.jocPreparing;
     jocPrepareStatus_ = juce::String::fromUTF8(s.jocPreparingStatus.c_str());
     jocError_ = juce::String::fromUTF8(s.jocError.c_str());
+    jocRenderMode_ = juce::String(s.jocRenderMode);
+    jocSanitized_ = s.jocSanitized;
+    jocSkippedAUs_ = s.jocSkippedAccessUnits;
     if (s.jocMode == "openjoc") {
       badgeText_ = jocError_.isNotEmpty() ? U8("Atmos JOC · 渲染失败")
-                 : (jocPreparing_ ? U8("Atmos JOC · 对象渲染准备中") : (U8("全景声 JOC · ") + viewLayoutName(s.renderLayout)));
+                 : (jocPreparing_ ? U8("Atmos JOC · JOC 渲染准备中") : (U8("全景声 JOC · ") + viewLayoutName(s.renderLayout)));
     }
     // 渲染布局变化（打开新文件 / 演示）→ 同步到体积渲染视图的扬声器布局
     const juce::String key = juce::String::fromUTF8(s.renderLayout.c_str());
@@ -295,6 +298,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     return false;
   }
   if (engineering_) {
+    // 隐藏调试快捷键：Ctrl/Cmd+Alt+Shift+D 导出解析/解码/渲染诊断日志（无可见按钮）
+    const auto mods = key.getModifiers();
+    const int kc = key.getKeyCode();
+    const int tc = key.getTextCharacter();
+    const bool diagKey = (mods.isCommandDown() || mods.isCtrlDown()) && mods.isAltDown() && mods.isShiftDown() &&
+                         (kc == 'd' || kc == 'D' || tc == 'd' || tc == 'D');
+    if (diagKey) { exportDiagnosticReport(); return true; }
     if (cmdShiftE || key == juce::KeyPress::escapeKey) {
       if (key == juce::KeyPress::escapeKey && engPage_ == 1) { engPage_ = 0; repaint(); return true; }
       exitEngineering();
@@ -769,14 +779,16 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(textGold);
     g.drawText(badge, pill, juce::Justification::centred, false);
 
-    // M3 JOC 状态卡：对象渲染（OpenJOC）/ bed 降级 / 正在后台渲染
+    // M3 JOC 状态卡：按 OpenJOC 实际声像模式如实区分 OAMD 对象渲染 / 兼容渲染 / bed 降级 / 准备中
     if (jocMode_.isNotEmpty()) {
       const bool fallback = (jocMode_ == "bed-fallback");
       const bool failed = (jocMode_ == "openjoc" && jocError_.isNotEmpty());
       const bool preparing = jocPreparing_;
+      const bool compat = (jocMode_ == "openjoc" && !failed && !preparing && jocRenderMode_ == "compatibility");
+      const bool objects = (jocMode_ == "openjoc" && !failed && !preparing && jocRenderMode_ == "objects");
       const auto accent = fallback ? juce::Colour(0xffE0B050u)
-                                   : (failed ? danger : (preparing ? gold2 : sage));
-      const float cardH = fallback ? 128.0f : 96.0f;
+                                   : (failed ? danger : (preparing ? gold2 : (objects ? sage : gold2)));
+      const float cardH = (fallback || failed || compat) ? 132.0f : 112.0f;
       const juce::Rectangle<float> card(lr.getX() + pad, y + 34.0f, 232.0f, cardH);
       g.setColour(accent.withAlpha(0.10f));
       g.fillRoundedRectangle(card, 10.0f);
@@ -787,24 +799,35 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       const juce::String title =
           fallback ? U8("JOC 对象流 · bed 降级")
                    : (failed ? U8("Atmos JOC · 渲染失败")
-                             : (preparing ? U8("Atmos JOC · 正在渲染…") : U8("Atmos JOC · 对象渲染")));
+                             : (preparing ? U8("Atmos JOC · 正在渲染…")
+                                          : (objects ? U8("Atmos JOC · 对象渲染")
+                                                     : (jocRenderMode_ == "compatibility" ? U8("Atmos JOC · 兼容渲染")
+                                                                                          : U8("Atmos JOC · 渲染完成")))));
       g.drawText(title, card.reduced(12.0f, 8.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
-      g.setColour(fallback ? juce::Colour(0xffE7D3A6u) : textSecondary);
+      g.setColour((fallback || compat) ? juce::Colour(0xffE7D3A6u) : textSecondary);
       g.setFont(sans(10.5f));
       juce::String body;
       if (fallback) {
         body = jocMessage_.isNotEmpty()
                    ? jocMessage_
-                   : U8("检测到 JOC 对象流，但对象渲染器不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感");
+                   : U8("检测到 JOC 对象流，但 OpenJOC 不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感");
       } else if (failed) {
         body = jocError_;
       } else if (preparing) {
-        body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : U8("OpenJOC 正在渲染 7.1.4 对象（首次约 30 秒，之后有缓存）…");
+        body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : U8("OpenJOC 正在渲染 7.1.4（首次约 30 秒，之后有缓存）…");
+      } else if (compat) {
+        body = U8("OpenJOC 兼容渲染器（对象绑定未准入）\n输出 7.1.4 12 声道；顶部声道有无信号取决于文件内容");
+        if (jocSanitized_ && jocSkippedAUs_ > 0)
+          body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
+      } else if (objects) {
+        body = jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 7.1.4 扬声器布局");
+        if (jocSanitized_ && jocSkippedAUs_ > 0)
+          body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
       } else {
-        body = jocMessage_ + U8("\n对象声像已渲染到 7.1.4 扬声器布局");
+        body = U8("OpenJOC 已输出 7.1.4 12 声道\n渲染模式未记录（旧缓存或摘要缺失）");
       }
       g.drawFittedText(body, card.reduced(12.0f, 6.0f).withTrimmedTop(24.0f).toNearestInt(),
-                       juce::Justification::topLeft, 4, 0.92f);
+                       juce::Justification::topLeft, 5, 0.92f);
     }
   }
 
@@ -1214,10 +1237,8 @@ void MainComponent::handleEngineeringClick(juce::Point<int> p) {
   if (engPage_ == 1) {
     if (engMapBackRect_.contains(p)) { engPage_ = 0; engToast_.clear(); repaint(); return; }
     if (engMapCsvRect_.contains(p)) { exportChannelMapCsv(); return; }
-    return;
   }
-  if (engCsvRect_.contains(p)) { exportEngineeringCsv(); return; }
-  if (engReportRect_.contains(p)) { exportEngineeringReport(); return; }
+  // A07 分析页不提供可见的报告导出按钮（PRD §16.5）；诊断日志导出为隐藏快捷键 Ctrl/Cmd+Alt+Shift+D
 }
 
 std::vector<MainComponent::EngCheck> MainComponent::computeEngineeringChecks(const ic::MeterFrame& m,
@@ -1737,27 +1758,7 @@ void MainComponent::paintEngineering(juce::Graphics& g) {
     g.setFont(sans(fs * 10.0f, 0.04f));
     g.drawText(feel, R(700, 742, 240, 20), juce::Justification::centredLeft, false);
 
-    // 按钮：导出报告（金色主按钮）/ CSV（幽灵按钮）——真实导出当前帧数据
-    const auto rep = R(700, 786, 140, 38);
-    {
-      juce::ColourGradient goldGrad(gold1, rep.getX(), rep.getY(), gold3, rep.getX(), rep.getBottom(), false);
-      goldGrad.addColour(0.55, gold2);
-      g.setGradientFill(goldGrad);
-      g.fillRoundedRectangle(rep, 8.0f * fs);
-      g.setColour(hex(0x1A1208));
-      g.setFont(sans(fs * 11.0f, 0.08f));
-      g.drawText(U8("导出报告"), rep, juce::Justification::centred, false);
-    }
-    const auto csv = R(852, 786, 76, 38);
-    {
-      g.setColour(gold2.withAlpha(0.55f));
-      g.drawRoundedRectangle(csv.reduced(0.5f), 8.0f * fs, 1.0f);
-      g.setColour(gold1);
-      g.setFont(sans(fs * 11.0f, 0.08f));
-      g.drawText("CSV", csv, juce::Justification::centred, false);
-    }
-    engReportRect_ = rep.toNearestInt();
-    engCsvRect_ = csv.toNearestInt();
+    // 诊断报告导出为隐藏调试功能（Ctrl/Cmd+Alt+Shift+D），不在此绘制面向用户的导出按钮（PRD §16.5）
     if (engToast_.isNotEmpty()) {
       g.setColour(gold2);
       g.setFont(mono(fs * 9.0f, 0.02f));
@@ -1854,55 +1855,13 @@ juce::File MainComponent::reportDirectory() const {
   return dir;
 }
 
-void MainComponent::exportEngineeringCsv() {
+void MainComponent::exportDiagnosticReport() {
   const PlayerSnapshot s = engine_.snapshot();
   const ic::MeterFrame m = engine_.latestSlotMeter();
   const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-  const auto file = reportDirectory().getChildFile("luminous_metrics_" + stamp + ".csv");
-  juce::String csv;
-  csv << "section,key,value\r\n";
-  csv << "meta,track," << csvQuoteFrame(trackName_) << "\r\n";
-  csv << "meta,container," << csvQuoteFrame(containerText_) << "\r\n";
-  csv << "meta,codec," << csvQuoteFrame(codecText_) << "\r\n";
-  csv << "meta,layout," << csvQuoteFrame(layoutText_) << "\r\n";
-  csv << "meta,engine," << juce::String(s.engine) << "\r\n";
-  csv << "meta,position_s," << juce::String(posSec_, 3) << "\r\n";
-  csv << "meta,duration_s," << juce::String(durSec_, 3) << "\r\n";
-  auto finiteOrEmpty = [](float v) { return (std::isfinite(v) && v > -200.0f) ? juce::String(v, 2) : juce::String(); };
-  csv << "loudness,lufsM," << finiteOrEmpty(m.lufsM) << "\r\n";
-  csv << "loudness,lufsS," << finiteOrEmpty(m.lufsS) << "\r\n";
-  csv << "loudness,lufsI," << finiteOrEmpty(m.lufsI) << "\r\n";
-  float maxTpCsv = -200.0f;
-  for (int i = 0; i < 12; ++i) maxTpCsv = juce::jmax(maxTpCsv, slotTruePeak(m, i));
-  csv << "loudness,truePeakDb," << finiteOrEmpty(maxTpCsv) << "\r\n";
-  csv << "loudness,lra," << ((s.hasSession && std::isfinite(m.lra)) ? juce::String(m.lra, 2) : juce::String()) << "\r\n";
-  csv << "spatial,diffuseness," << (s.hasSession ? juce::String(m.diffuseness, 3) : juce::String()) << "\r\n";
-  csv << "\r\nchannel,slot,name,rmsDb,peakDb,truePeakDb\r\n";
-  for (int i = 0; i < 12; ++i) {
-    csv << "channel," << i << "," << kChName[i] << "," << finiteOrEmpty(slotRms(m, i)) << ","
-        << finiteOrEmpty(slotPeak(m, i)) << "," << finiteOrEmpty(slotTruePeak(m, i)) << "\r\n";
-  }
-  csv << "\r\ncorr,i,j,nameI,nameJ,r\r\n";
-  for (int i = 0; i < 12; ++i) {
-    for (int j = i + 1; j < 12; ++j) {
-      csv << "corr," << i << "," << j << "," << kChName[i] << "," << kChName[j] << ","
-          << (s.hasSession ? juce::String(m.correlation(i, j), 4) : juce::String()) << "\r\n";
-    }
-  }
-  if (!file.replaceWithText(csv)) {
-    engToast_ = U8("CSV 导出失败：无法写入 ") + file.getFullPathName();
-  } else {
-    engToast_ = U8("已导出 CSV：") + file.getFileName();
-  }
-  repaint();
-}
+  const auto file = reportDirectory().getChildFile("luminous_diagnostics_" + stamp + ".json");
 
-void MainComponent::exportEngineeringReport() {
-  const PlayerSnapshot s = engine_.snapshot();
-  const ic::MeterFrame m = engine_.latestSlotMeter();
-  const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-  const auto file = reportDirectory().getChildFile("luminous_report_" + stamp + ".json");
-
+  auto str = [](const std::string& v) { return juce::String::fromUTF8(v.c_str()); };
   auto numOrNull = [](float v) -> juce::var {
     if (!std::isfinite(v) || v <= -200.0f) return juce::var();
     return juce::var(static_cast<double>(v));
@@ -1911,78 +1870,163 @@ void MainComponent::exportEngineeringReport() {
   juce::var root(new juce::DynamicObject());
   auto* o = root.getDynamicObject();
   o->setProperty("generator", "Luminous Player (Windows dev build)");
+  o->setProperty("reportType", "diagnostic-log");
   o->setProperty("exportedAt", juce::Time::getCurrentTime().toISO8601(true));
-  o->setProperty("track", trackName_);
-  o->setProperty("container", containerText_);
-  o->setProperty("codec", codecText_);
-  o->setProperty("layout", layoutText_);
-  o->setProperty("engine", juce::String(s.engine));
-  o->setProperty("hasSession", s.hasSession);
-  o->setProperty("positionSec", posSec_);
-  o->setProperty("durationSec", durSec_);
-  o->setProperty("underrunFrames", static_cast<juce::int64>(s.underrunFrames));
+  o->setProperty("trigger", "A07 hidden shortcut Ctrl/Cmd+Alt+Shift+D");
 
-  juce::var loud(new juce::DynamicObject());
-  loud.getDynamicObject()->setProperty("momentaryLufs", numOrNull(m.lufsM));
-  loud.getDynamicObject()->setProperty("shortTermLufs", numOrNull(m.lufsS));
-  loud.getDynamicObject()->setProperty("integratedLufs", numOrNull(m.lufsI));
-  float maxPeak = -200.0f;
-  for (int i = 0; i < 12; ++i) maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
-  loud.getDynamicObject()->setProperty("maxPeakDb", numOrNull(maxPeak));
-  float maxTp = -200.0f;
-  for (int i = 0; i < 12; ++i) maxTp = juce::jmax(maxTp, slotTruePeak(m, i));
-  loud.getDynamicObject()->setProperty("truePeakDb", numOrNull(maxTp));
-  loud.getDynamicObject()->setProperty("lraLu", std::isfinite(m.lra) ? juce::var(static_cast<double>(m.lra)) : juce::var());
-  o->setProperty("loudness", loud);
-
-  juce::var spatial(new juce::DynamicObject());
-  spatial.getDynamicObject()->setProperty("diffuseness", s.hasSession ? juce::var(static_cast<double>(m.diffuseness)) : juce::var());
-  auto* energyArr = new juce::Array<juce::var>();
-  for (int a = 0; a < 3; ++a) energyArr->add(static_cast<double>(m.energy[a]));
-  spatial.getDynamicObject()->setProperty("energy", juce::var(*energyArr));
-  const float ex = m.energy[0], ey = m.energy[1], ez = m.energy[2];
-  const float horiz = std::sqrt(ex * ex + ey * ey);
-  if (s.hasSession && (horiz > 1e-9f || std::fabs(ez) > 1e-9f)) {
-    spatial.getDynamicObject()->setProperty("azimuthDeg", std::atan2(ex, ey) * 180.0 / static_cast<double>(kPi));
-    spatial.getDynamicObject()->setProperty("elevationDeg",
-                                            std::atan2(ez, horiz) * 180.0 / static_cast<double>(kPi));
+  // ---- 文件解析/探针信息 ----
+  {
+    juce::var media(new juce::DynamicObject());
+    auto* md = media.getDynamicObject();
+    md->setProperty("track", str(s.trackName));
+    md->setProperty("path", str(s.mediaPath));
+    md->setProperty("container", str(s.containerText));
+    md->setProperty("formatName", str(s.formatName));
+    md->setProperty("formatLongName", str(s.formatLongName));
+    md->setProperty("codec", str(s.codecText));
+    md->setProperty("codecName", str(s.audioCodecName));
+    md->setProperty("profile", str(s.audioProfile));
+    md->setProperty("codecTag", str(s.audioCodecTag));
+    md->setProperty("layoutName", str(s.sourceLayout));
+    md->setProperty("audioStreamIndex", s.audioStreamIndex);
+    md->setProperty("sampleRate", s.sourceSampleRate);
+    md->setProperty("channels", s.sourceChannels);
+    md->setProperty("durationSec", s.durationSec);
+    md->setProperty("hasJOC", s.hasJOC);
+    md->setProperty("jocComplexityIndex", s.jocComplexityIndex);
+    juce::var jocEvidence(new juce::DynamicObject());
+    auto* je = jocEvidence.getDynamicObject();
+    je->setProperty("bitstreamChecked", s.jocBitstreamChecked);
+    je->setProperty("bitstreamJoc", s.jocBitstreamJoc);
+    je->setProperty("dec3Present", s.jocDec3Present);
+    je->setProperty("dec3Joc", s.jocDec3Joc);
+    je->setProperty("crossVerified", s.jocCrossVerified);
+    md->setProperty("jocEvidence", jocEvidence);
+    o->setProperty("media", media);
   }
-  o->setProperty("spatial", spatial);
 
-  juce::Array<juce::var> chArr;
-  for (int i = 0; i < 12; ++i) {
-    juce::var ch(new juce::DynamicObject());
-    ch.getDynamicObject()->setProperty("slot", i);
-    ch.getDynamicObject()->setProperty("name", juce::String(kChName[i]));
-    ch.getDynamicObject()->setProperty("rmsDb", numOrNull(slotRms(m, i)));
-    ch.getDynamicObject()->setProperty("peakDb", numOrNull(slotPeak(m, i)));
-    ch.getDynamicObject()->setProperty("truePeakDb", numOrNull(slotTruePeak(m, i)));
-    chArr.add(ch);
+  // ---- 解码器/JOC 渲染日志 ----
+  {
+    juce::var joc(new juce::DynamicObject());
+    auto* jd = joc.getDynamicObject();
+    juce::String backend = "none";
+    if (s.demo) backend = "mock-signal";
+    else if (s.jocMode == "openjoc") backend = "openjoc";
+    else if (s.jocMode == "bed-fallback") backend = "ffmpeg-bed-fallback";
+    else if (s.hasSession) backend = "ffmpeg";
+    jd->setProperty("mode", str(s.jocMode));
+    jd->setProperty("message", str(s.jocMessage));
+    jd->setProperty("backend", backend);
+    jd->setProperty("openjocExe", str(s.jocOpenjocExe));
+    jd->setProperty("ffmpegExe", str(s.jocFfmpegExe));
+    jd->setProperty("renderMode", str(s.jocRenderMode));
+    jd->setProperty("renderSummary", str(s.jocRenderSummary));
+    jd->setProperty("cachePath", str(s.jocCachePath));
+    jd->setProperty("fromCache", s.jocFromCache);
+    jd->setProperty("sanitized", s.jocSanitized);
+    jd->setProperty("skippedAccessUnits", s.jocSkippedAccessUnits);
+    jd->setProperty("error", str(s.jocError));
+    jd->setProperty("renderLog", str(s.jocRenderLog));
+    o->setProperty("joc", joc);
   }
-  o->setProperty("channels", juce::var(chArr));
 
-  juce::Array<juce::var> matArr;
-  for (int i = 0; i < 12; ++i) {
-    juce::Array<juce::var> rowArr;
-    for (int j = 0; j < 12; ++j) rowArr.add(s.hasSession ? static_cast<double>(m.correlation(i, j)) : 0.0);
-    matArr.add(juce::var(rowArr));
+  // ---- 播放/引擎/输出设备状态 ----
+  {
+    juce::var pb(new juce::DynamicObject());
+    auto* pd = pb.getDynamicObject();
+    const char* pref = s.enginePref == ic::EnginePreference::Auto
+                           ? "auto"
+                           : (s.enginePref == ic::EnginePreference::Immersive ? "immersive" : "system");
+    pd->setProperty("hasSession", s.hasSession);
+    pd->setProperty("demo", s.demo);
+    pd->setProperty("state", str(s.stateText));
+    pd->setProperty("engine", str(s.engine));
+    pd->setProperty("engineReason", str(s.engineReason));
+    pd->setProperty("enginePreference", pref);
+    pd->setProperty("renderLayout", str(s.renderLayout));
+    pd->setProperty("renderChannels", s.renderChannels);
+    pd->setProperty("deviceName", str(s.deviceName));
+    pd->setProperty("deviceLayout", str(s.deviceLayout));
+    pd->setProperty("deviceChannels", s.deviceChannels);
+    pd->setProperty("deviceSampleRate", s.deviceSampleRate);
+    pd->setProperty("latencyFrames", s.latencyFrames);
+    pd->setProperty("underrunFrames", static_cast<juce::int64>(s.underrunFrames));
+    pd->setProperty("allRouted", s.allRouted);
+    pd->setProperty("positionSec", posSec_);
+    pd->setProperty("durationSec", durSec_);
+    pd->setProperty("error", str(s.error));
+    pd->setProperty("hint", str(s.hint));
+    o->setProperty("playback", pb);
   }
-  o->setProperty("correlationMatrix", juce::var(matArr));
 
-  juce::Array<juce::var> checksArr;
-  for (const auto& c : computeEngineeringChecks(m, s)) {
-    juce::var cv(new juce::DynamicObject());
-    cv.getDynamicObject()->setProperty("level", c.warn ? "warn" : "ok");
-    cv.getDynamicObject()->setProperty("text", c.text);
-    cv.getDynamicObject()->setProperty("scope", c.ts);
-    checksArr.add(cv);
+  // ---- 当前帧指标（附录，不是本报告的主体）----
+  {
+    juce::var metrics(new juce::DynamicObject());
+    juce::var loud(new juce::DynamicObject());
+    loud.getDynamicObject()->setProperty("momentaryLufs", numOrNull(m.lufsM));
+    loud.getDynamicObject()->setProperty("shortTermLufs", numOrNull(m.lufsS));
+    loud.getDynamicObject()->setProperty("integratedLufs", numOrNull(m.lufsI));
+    float maxPeak = -200.0f, maxTp = -200.0f;
+    for (int i = 0; i < 12; ++i) {
+      maxPeak = juce::jmax(maxPeak, slotPeak(m, i));
+      maxTp = juce::jmax(maxTp, slotTruePeak(m, i));
+    }
+    loud.getDynamicObject()->setProperty("maxPeakDb", numOrNull(maxPeak));
+    loud.getDynamicObject()->setProperty("truePeakDb", numOrNull(maxTp));
+    loud.getDynamicObject()->setProperty("lraLu", std::isfinite(m.lra) ? juce::var(static_cast<double>(m.lra)) : juce::var());
+    metrics.getDynamicObject()->setProperty("loudness", loud);
+
+    juce::var spatial(new juce::DynamicObject());
+    spatial.getDynamicObject()->setProperty("diffuseness",
+                                            s.hasSession ? juce::var(static_cast<double>(m.diffuseness)) : juce::var());
+    juce::Array<juce::var> energyArr;
+    for (int a = 0; a < 3; ++a) energyArr.add(static_cast<double>(m.energy[a]));
+    spatial.getDynamicObject()->setProperty("energy", juce::var(energyArr));
+    const float ex = m.energy[0], ey = m.energy[1], ez = m.energy[2];
+    const float horiz = std::sqrt(ex * ex + ey * ey);
+    if (s.hasSession && (horiz > 1e-9f || std::fabs(ez) > 1e-9f)) {
+      spatial.getDynamicObject()->setProperty("azimuthDeg", std::atan2(ex, ey) * 180.0 / static_cast<double>(kPi));
+      spatial.getDynamicObject()->setProperty("elevationDeg",
+                                              std::atan2(ez, horiz) * 180.0 / static_cast<double>(kPi));
+    }
+    metrics.getDynamicObject()->setProperty("spatial", spatial);
+
+    juce::Array<juce::var> chArr;
+    for (int i = 0; i < 12; ++i) {
+      juce::var ch(new juce::DynamicObject());
+      ch.getDynamicObject()->setProperty("slot", i);
+      ch.getDynamicObject()->setProperty("name", juce::String(kChName[i]));
+      ch.getDynamicObject()->setProperty("rmsDb", numOrNull(slotRms(m, i)));
+      ch.getDynamicObject()->setProperty("peakDb", numOrNull(slotPeak(m, i)));
+      ch.getDynamicObject()->setProperty("truePeakDb", numOrNull(slotTruePeak(m, i)));
+      chArr.add(ch);
+    }
+    metrics.getDynamicObject()->setProperty("channels", juce::var(chArr));
+
+    juce::Array<juce::var> matArr;
+    for (int i = 0; i < 12; ++i) {
+      juce::Array<juce::var> rowArr;
+      for (int j = 0; j < 12; ++j) rowArr.add(s.hasSession ? static_cast<double>(m.correlation(i, j)) : 0.0);
+      matArr.add(juce::var(rowArr));
+    }
+    metrics.getDynamicObject()->setProperty("correlationMatrix", juce::var(matArr));
+
+    juce::Array<juce::var> checksArr;
+    for (const auto& c : computeEngineeringChecks(m, s)) {
+      juce::var cv(new juce::DynamicObject());
+      cv.getDynamicObject()->setProperty("level", c.warn ? "warn" : "ok");
+      cv.getDynamicObject()->setProperty("text", c.text);
+      cv.getDynamicObject()->setProperty("scope", c.ts);
+      checksArr.add(cv);
+    }
+    metrics.getDynamicObject()->setProperty("checks", juce::var(checksArr));
+    o->setProperty("metrics", metrics);
   }
-  o->setProperty("checks", juce::var(checksArr));
 
   if (!file.replaceWithText(juce::JSON::toString(root, false))) { // false = 多行缩进
-    engToast_ = U8("报告导出失败：无法写入 ") + file.getFullPathName();
+    engToast_ = U8("诊断报告导出失败：无法写入 ") + file.getFullPathName();
   } else {
-    engToast_ = U8("已导出报告：") + file.getFileName();
+    engToast_ = U8("已导出诊断报告：") + file.getFileName();
   }
   repaint();
 }

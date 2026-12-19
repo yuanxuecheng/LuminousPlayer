@@ -110,6 +110,13 @@ struct PlayerEngine::Impl {
   std::string hint;
   std::string trackName, containerText, codecText, engineText, engineReason, deviceName, renderLayout, deviceLayout, isaLayout;
   std::string jocMode, jocMessage;
+  std::shared_ptr<lp::OpenJocDiagnostics> jocDiag;
+  std::string mediaPath, formatName, formatLongName, audioCodecName, audioProfile, audioCodecTag, sourceLayout;
+  int audioStreamIndex = -1, sourceSampleRate = 0, sourceChannels = 0;
+  bool hasJOC = false;
+  int jocComplexityIndex = -1;
+  bool jocBitstreamChecked = false, jocBitstreamJoc = false, jocDec3Present = false, jocDec3Joc = false,
+       jocCrossVerified = false;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
@@ -341,18 +348,20 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
   std::string jocMode, jocMessage;
+  std::shared_ptr<lp::OpenJocDiagnostics> jocDiagLocal;
   if (at->hasJOC) {
     auto oj = std::make_unique<lp::OpenJocCliDecoder>();
     if (oj->available()) {
+      jocDiagLocal = oj->diagnostics();
       session->setDecoder(std::move(oj));
       jocMode = "openjoc";
-      jocMessage = "Dolby Atmos · JOC 对象渲染（OpenJOC）· 7.1.4";
+      jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC）· 7.1.4";
       if (at->jocComplexityIndex > 0)
         jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
     } else {
       session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
       jocMode = "bed-fallback";
-      jocMessage = "检测到 JOC 对象流，但对象渲染器不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感";
+      jocMessage = "检测到 JOC 对象流，但 OpenJOC 不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感";
     }
   } else {
     session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
@@ -376,6 +385,24 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
     impl_->trackName = baseName(utf8Path);
     impl_->jocMode = std::move(jocMode);
     impl_->jocMessage = std::move(jocMessage);
+    impl_->jocDiag = std::move(jocDiagLocal);
+    impl_->mediaPath = info.path;
+    impl_->formatName = info.formatName;
+    impl_->formatLongName = info.formatLongName;
+    impl_->audioCodecName = at->codecName;
+    impl_->audioProfile = at->profile;
+    impl_->audioCodecTag = at->codecTag;
+    impl_->sourceLayout = at->layoutName;
+    impl_->audioStreamIndex = at->streamIndex;
+    impl_->sourceSampleRate = at->sampleRate;
+    impl_->sourceChannels = at->channels;
+    impl_->hasJOC = at->hasJOC;
+    impl_->jocComplexityIndex = at->jocComplexityIndex;
+    impl_->jocBitstreamChecked = at->jocBitstreamChecked;
+    impl_->jocBitstreamJoc = at->jocBitstreamJoc;
+    impl_->jocDec3Present = at->jocDec3Present;
+    impl_->jocDec3Joc = at->jocDec3Joc;
+    impl_->jocCrossVerified = at->jocCrossVerified;
   }
   impl_->fillMeta(impl_->session.get(), info, at);
   return true;
@@ -433,6 +460,21 @@ bool PlayerEngine::openDemo(std::string* error) {
     impl_->trackName = "Luminous Demo · 7.1.4";
     impl_->jocMode.clear();
     impl_->jocMessage.clear();
+    impl_->jocDiag.reset();
+    impl_->mediaPath = info.path;
+    impl_->formatName = info.formatName;
+    impl_->formatLongName = info.formatLongName;
+    impl_->audioCodecName = ti.codecName;
+    impl_->audioProfile = ti.profile;
+    impl_->audioCodecTag.clear();
+    impl_->sourceLayout = ti.layoutName;
+    impl_->audioStreamIndex = ti.streamIndex;
+    impl_->sourceSampleRate = ti.sampleRate;
+    impl_->sourceChannels = ti.channels;
+    impl_->hasJOC = false;
+    impl_->jocComplexityIndex = -1;
+    impl_->jocBitstreamChecked = impl_->jocBitstreamJoc = false;
+    impl_->jocDec3Present = impl_->jocDec3Joc = impl_->jocCrossVerified = false;
   }
   impl_->fillMeta(impl_->session.get(), info, at);
   return true;
@@ -504,6 +546,23 @@ void PlayerEngine::close() {
   impl_->vizPrepared = false;
   impl_->vizRate = 0;
   impl_->vizName.clear();
+  impl_->jocDiag.reset();
+  impl_->jocMode.clear();
+  impl_->jocMessage.clear();
+  impl_->mediaPath.clear();
+  impl_->formatName.clear();
+  impl_->formatLongName.clear();
+  impl_->audioCodecName.clear();
+  impl_->audioProfile.clear();
+  impl_->audioCodecTag.clear();
+  impl_->sourceLayout.clear();
+  impl_->audioStreamIndex = -1;
+  impl_->sourceSampleRate = 0;
+  impl_->sourceChannels = 0;
+  impl_->hasJOC = false;
+  impl_->jocComplexityIndex = -1;
+  impl_->jocBitstreamChecked = impl_->jocBitstreamJoc = false;
+  impl_->jocDec3Present = impl_->jocDec3Joc = impl_->jocCrossVerified = false;
 }
 
 luminous::AudioVisualData PlayerEngine::vizLatest() const {
@@ -580,6 +639,35 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.allRouted = impl_->allRouted;
   s.jocMode = impl_->jocMode;
   s.jocMessage = impl_->jocMessage;
+  s.mediaPath = impl_->mediaPath;
+  s.formatName = impl_->formatName;
+  s.formatLongName = impl_->formatLongName;
+  s.audioCodecName = impl_->audioCodecName;
+  s.audioProfile = impl_->audioProfile;
+  s.audioCodecTag = impl_->audioCodecTag;
+  s.sourceLayout = impl_->sourceLayout;
+  s.audioStreamIndex = impl_->audioStreamIndex;
+  s.sourceSampleRate = impl_->sourceSampleRate;
+  s.sourceChannels = impl_->sourceChannels;
+  s.hasJOC = impl_->hasJOC;
+  s.jocComplexityIndex = impl_->jocComplexityIndex;
+  s.jocBitstreamChecked = impl_->jocBitstreamChecked;
+  s.jocBitstreamJoc = impl_->jocBitstreamJoc;
+  s.jocDec3Present = impl_->jocDec3Present;
+  s.jocDec3Joc = impl_->jocDec3Joc;
+  s.jocCrossVerified = impl_->jocCrossVerified;
+  if (impl_->jocDiag) {
+    std::lock_guard<std::mutex> dg(impl_->jocDiag->m);
+    s.jocRenderMode = impl_->jocDiag->renderMode;
+    s.jocRenderSummary = impl_->jocDiag->summary;
+    s.jocRenderLog = impl_->jocDiag->log;
+    s.jocCachePath = impl_->jocDiag->cachePath;
+    s.jocOpenjocExe = impl_->jocDiag->openjocExe;
+    s.jocFfmpegExe = impl_->jocDiag->ffmpegExe;
+    s.jocFromCache = impl_->jocDiag->fromCache;
+    s.jocSanitized = impl_->jocDiag->sanitized;
+    s.jocSkippedAccessUnits = impl_->jocDiag->skippedAccessUnits;
+  }
   s.renderChNames = impl_->renderChNames;
   s.isaLayout = impl_->isaLayout;
   s.isaChNames = impl_->isaChNames;

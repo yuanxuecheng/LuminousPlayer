@@ -12,6 +12,21 @@
 
 namespace lp {
 
+// OpenJOC 实际采用的声像模式与子进程日志（线程安全，供 UI 如实标注与隐藏诊断导出）。
+// renderMode: "objects"（OAMD 对象坐标声像）/ "compatibility"（兼容渲染器）/ "unknown"。
+struct OpenJocDiagnostics {
+  mutable std::mutex m;
+  std::string openjocExe;
+  std::string ffmpegExe;
+  std::string renderMode;
+  std::string summary;
+  std::string log;
+  std::string cachePath;
+  bool fromCache = false;
+  bool sanitized = false;
+  int skippedAccessUnits = 0;
+};
+
 // M3 JOC 对象渲染后端（OpenJOC CLI 子进程，过渡实现；对应 PRD §6.4.1 / M3）。
 // 流程：ffmpeg 抽取 E-AC-3 裸流 → openjoc render-joc --layout <target> → 缓存 WAV。
 // 说明：
@@ -45,6 +60,7 @@ public:
   bool available() const;
   bool wasSanitized() const;
   int skippedAccessUnits() const;
+  std::shared_ptr<OpenJocDiagnostics> diagnostics() const { return diag_; }
 
   static std::string locateOpenJoc();
 
@@ -52,6 +68,7 @@ public:
 
 private:
   std::shared_ptr<State> st_;
+  std::shared_ptr<OpenJocDiagnostics> diag_;
 };
 
 } // namespace lp
