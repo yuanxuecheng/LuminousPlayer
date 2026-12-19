@@ -509,7 +509,8 @@ vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
         if (!projectPx(c[EDGE_INDEX[i * 2]], ro, fwd, right, up, p0)) continue;
         if (!projectPx(c[EDGE_INDEX[i * 2 + 1]], ro, fwd, right, up, p1)) continue;
         float m = 1.0 - smoothstep(0.8, 1.8, segDistPx(px, p0, p1));
-        acc += vec3(0.10, 0.26, 0.40) * edgeGain * m;
+        // LuminousPlayer 暖黑金 UI：房间框线由冷青蓝改为暗铜金发丝线
+        acc += vec3(0.40, 0.27, 0.13) * edgeGain * m;
     }
 
     vec2 src;
@@ -549,13 +550,13 @@ vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
 
     // 前墙 FRONT：低亮度贴在墙上，不喧宾夺主。
     float label = frontLabel(px, ro, fwd, right, up);
-    acc += vec3(0.16, 0.34, 0.50) * 0.85 * label;
+    acc += vec3(0.50, 0.40, 0.26) * 0.85 * label;
 
     // 低音音箱：固定在左侧 1/3，亮度随 LFE 电平变化。
     vec3 subAnchor = vec3(-uRoom.x / 3.0, -uRoom.y, uRoom.z);
     vec2 subIcon = subwooferIcon(px, subAnchor, ro, fwd, right, up);
     float lfe = smoothstep(0.02, 0.85, clamp(uLfeEnergy, 0.0, 1.0));
-    vec3 subCol = mix(vec3(0.22, 0.28, 0.38), vec3(0.58, 0.76, 0.98), lfe);
+    vec3 subCol = mix(vec3(0.30, 0.25, 0.19), vec3(0.95, 0.78, 0.48), lfe);
     acc += subCol * (subIcon.x * 0.80 + subIcon.y * 0.90);
 
     return acc * T;
@@ -755,8 +756,9 @@ vec3 lfePool(vec3 ro, vec3 rd) {
     float intensity = pow(level, 1.40) * (0.50 + 0.50 * caustic) *
                       (0.78 + 0.30 * swell);
 
-    vec3 col = vec3(0.035, 0.12, 0.24) * intensity;
-    col += vec3(0.09, 0.28, 0.48) * intensity * caustic;
+    // 暖金低频光池（与播放器金铜色系一致）
+    vec3 col = vec3(0.16, 0.095, 0.035) * intensity;
+    col += vec3(0.42, 0.27, 0.11) * intensity * caustic;
     return col * pool * 0.72;
 }
 
@@ -771,7 +773,30 @@ vec3 floorGrid(vec3 ro, vec3 rd) {
     vec2 g = abs(fract(q) - 0.5);
     float line = smoothstep(0.02, 0.05, min(g.x, g.y));
     float fade = 1.0 - smoothstep(1.0, 2.6, length(p.xz));
-    return vec3(0.10, 0.30, 0.50) * line * 0.26 * fade;
+    // 地板网格：暖铜棕（原冷蓝），像黑金 UI 的细描边一样退到背景里
+    return vec3(0.20, 0.14, 0.075) * line * 0.24 * fade;
+}
+
+// 空气/背景：LuminousPlayer 暖黑底（#0A0806 量级）+ 极淡铜金径向微光 +
+// 房间内一层很薄的暖雾。只改环境氛围，不触碰声像球与分区分色。
+vec3 airGlow(vec3 ro, vec3 rd) {
+    vec3 col = vec3(0.0037, 0.0024, 0.0014);
+    float radial = exp(-2.4 * dot(rd.xy, rd.xy));
+    col += vec3(0.010, 0.0065, 0.0032) * radial;
+
+    // 解析盒求交，拿到射线在房间内的长度；薄暖雾让空气有体积感但不遮挡主体
+    vec3 inv = 1.0 / (rd + vec3(1e-5));
+    vec3 t0 = (-uRoom - ro) * inv;
+    vec3 t1 = ( uRoom - ro) * inv;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    float tf = min(min(tmax.x, tmax.y), tmax.z);
+    if (tf > tn) {
+        float len = tf - tn;
+        col += vec3(0.0060, 0.0040, 0.0021) * (1.0 - exp(-len * 0.16));
+    }
+    return col;
 }
 
 void main() {
@@ -792,7 +817,7 @@ void main() {
     vec3 col = vec3(0.0);
     float T = 1.0;
 
-    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + vec3(0.006, 0.008, 0.016);
+    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + airGlow(ro, rd);
 
     // 体积步进已整体移除：它此前只剩独立事件的一团橙色雾，在中央会被
     // 误读成「声像亮核」。房间、扬声器、球簇都是解析绘制，不再需要雾遮挡。

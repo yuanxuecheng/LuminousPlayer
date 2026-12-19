@@ -29,7 +29,8 @@ macOS 空间音频（沉浸式）播放器。Windows 上开发：C++20 内核 **
 | A08 工程模式·通道映射（PRD §7.3 / §7.5 / A08）：工程模式顶栏页签「分析 / 通道映射」（或 `M`/`Tab` 切换），居中 980×680 卡片展示真实的「渲染布局 → 内部分析 → 设备输出」三层 `ic::ChannelMap`：逐路显示渲染通道、ISA 槽位、设备 OUT 口与匹配状态（匹配 / 偏移 / 名称不符 / 未输出 / 静音），底部汇总未路由通道（如 Windows 测试设备仅 2 通道时如实提示 4 路未输出），支持导出通道映射 CSV | ✅ 截图 `design/screenshots/a08_channel_map_file.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}` |
 | A04「播放方式」对话框（PRD §7.5 / §7.8）：播放页顶栏 ⚙ 打开 720×560 三卡（自动 / 沉浸渲染 / 系统渲染，自动带「推荐」徽章）；点击「应用」调用 `PlayerEngine::setEnginePreference` → `ic::Session::switchEngine`（Auto 走决策矩阵，Immersive 强制 Engine A，System 强制 Engine B），不重建解码器、保持播放位置；顶部 Toast 提示切换结果与 `ic::reasonTextZh` 中文理由（2.8 s 自动消失），底部显示当前引擎/决策理由与「当前文件：容器 / 编码」；对话框打开时隐藏原生 GL 体积渲染子窗（避免遮挡自绘面板），关闭后恢复。Windows 开发版 Engine B 为逻辑切换（实际仍由 A 链路出声，界面如实标注） | ✅ 截图 `design/screenshots/a04_playback_mode.png`、`a04_switch_toast.png`（真实 `channelcheck-ddplus_480.mp4`） | `MainComponent.{h,cpp}`、`PlayerEngine.{h,cpp}`、`ic::Session::decision()` |
 | 可读性（中老年发烧友）：`Theme.h` 统一字号下限——正文/标签/数值最小 13 px、标题最小 14 px，并整体微放大 6%（`sans/serif/mono` 统一生效）；A02/A07/A08 实机截图复核无溢出 | ✅ 截图 `design/screenshots/a02_real_channelcheck.png` 等 | `Theme.h` |
-| 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，`test-media/README.md` 记录来源、探测结果、SHA-256 与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证 | `test-media/README.md` |
+| 真实测试样片：`test-media/`（`atmos/`、`surround/`、`general/`）存放从 FFmpeg samples、Dolby OTT Kit、test-videos、Jellyfin、samplelib 下载的真实 MP4/MKV/MKA，含 Dolby 官方 E-AC-3 JOC 样片（`dolby_official_livingroom_atmos_720p.{mp4,mkv}`、`dolby_official_voices_ddp_joc_audio.mp4`）；`test-media/README.md` 记录来源、探测结果、SHA-256 与授权说明；媒体本体不入库（`.gitignore`） | ✅ `lp-cli probe` 全部验证（JOC MP4 交叉一致、置信度 HIGH） | `test-media/README.md` |
+| 可视化房间环境贴合暖黑金 UI：`volume.frag` 的房间框线/FRONT 字/低音音箱/地板网格/LFE 光池/背景空气改为暖黑底 + 古铜金发丝线 + 极淡铜金径向微光与室内薄暖雾（`RenderCoreGl.h` 兜底底色同步）；声像球与扬声器分区分色保持原 Luminous 规则不动；非体素化，保留解析式盒边界薄雾 | ✅ 截图 `design/screenshots/a02_warm_room_channelcheck.png` | `libs/luminous-viz/render/shaders/volume.frag`、`render/src/RenderCoreGl.h` |
 
 ## 构建（Windows · VS 2026 / MSVC 14.51）
 
@@ -79,7 +80,7 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成 
 - 退出码：0 成功；2 探针失败/容器未知；3 无音轨；64 参数错误。
 - JOC 检测（PRD §6.1.1 三级交叉验证）：
   - **码流级**（优先）：`ffmpeg -c copy -f eac3` 抽取 ≤1 s E-AC-3 裸流，逐 syncframe 解析头部到 `addbsi`：`flag_ec3_extension_type_a=1` 且其后 `complexity_index_type_a ∈ 1..16`（ETSI TS 103 420 §8.3/§8.3.2.2：bed + ISF + 动态对象总数，规范上限 16）→ 确认 JOC；`addbsi` 只有 1 字节的 flag 不计数（`WARN_JOC_MALFORMED`）。
-  - **容器级**：MP4/MOV 的 `dec3` 盒（`ec-3` 采样条目下）与 MKV `A_EAC3` 的 CodecPrivate，同样按同一位布局读取 JOC 扩展。
+  - **容器级**：MP4/MOV 的 `dec3` 盒（`ec-3` 采样条目下）与 MKV `A_EAC3` 的 CodecPrivate；JOC 扩展为末尾 2 字节 `reserved(7) + flag_ec3_extension_type_a(1) + complexity_index_type_a(8)`（Dolby 官方样本 `ChID_voices_Atmos_6ch_640kbps_ddp_joc.mp4` 的 `dec3` 载荷 `14 00 20 0F 00 01 10` 已作为真实字节回归用例）。
   - **交叉判定**：码流+容器一致 → `conf=HIGH` 且 `jocCrossVerified=true`；冲突只信码流级并 `WARN_JOC_CONFLICT`；ffmpeg 不可用/无法抽流时退回标签/编码参数级，置信度 ≤ MEDIUM 并 `WARN_JOC_UNVERIFIED`；标签声称 Atmos 而码流无扩展 → `WARN_JOC_TAG_ONLY`。
   - 说明：PRD §6.1.1 原文“复杂度索引 > 16 判定对象承载”与 ETSI TS 103 420 §8.3.2.2 不符（索引 1..16 为合法对象总数，>16 属非规范值），实现按规范执行并把越界值记为 `WARN_JOC_MALFORMED`。
   - TrueHD+Atmos 仍只给 `MAYBE`，绝不给 `YES`（PRD §6.1.2）；TrueHD major sync / EMDF 深度解析待后续迭代。

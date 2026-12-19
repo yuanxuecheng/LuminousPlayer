@@ -398,15 +398,20 @@ bool parseEc3SpecificBox(const std::uint8_t* data, std::size_t size, Ec3Dec3Box&
     if (!br.ok()) return false;
     out.substreams.push_back(s);
   }
-  // 可选 JOC 扩展（TS 103 420 Annex C）：紧跟在独立子流条目之后
-  if (br.remaining() >= 1) {
+  // 可选 JOC 扩展（2 字节，Dolby 官方 DASH/CMAF 流实际布局）：
+  //   7 bit reserved（0） + 1 bit flag_ec3_extension_type_a + 8 bit complexity_index_type_a
+  // 注意：不是 1+8 直接紧排；官方样例《ChID_voices_Atmos_6ch_640kbps_ddp_joc.mp4》
+  // 的 dec3 载荷 7 字节为 14 00 20 0F 00 01 10，末尾 01 10 即 reserved7=0
+  // + flag=1 + complexity=16。按 1+8 读会把 flag 误读成 0。
+  if (br.remaining() >= 8) {
+    br.skip(7);
     out.extensionFlag = br.read(1) != 0;
     if (out.extensionFlag) {
       if (br.remaining() >= 8) {
         out.complexityIndex = static_cast<int>(br.read(8));
         out.hasComplexityIndex = true;
       } else {
-        out.flagWithoutIndex = true; // 1 bit 的 flag 不足以携带索引（字节被截断）
+        out.flagWithoutIndex = true; // 只有 flag 字节、缺复杂度索引
       }
     }
   }

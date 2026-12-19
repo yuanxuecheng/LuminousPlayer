@@ -45,9 +45,11 @@ constexpr Vec3 fromGlSpace(const GlVec3& p) {
 
 /// 应用主题常量（与沙盒 sandbox/index.html 保持一致，避免两处硬编码漂移）。
 struct Theme {
-    static constexpr float bgR = 0.0196f;  // #05070c
-    static constexpr float bgG = 0.0275f;
-    static constexpr float bgB = 0.0471f;
+    // 与 LuminousPlayer 暖黑金 UI（Theme.h 的 bgDeep #050403）对齐；
+    // 原 Luminous 沙盒的冷蓝底色不再用于播放器。
+    static constexpr float bgR = 0.0196f;  // #050403
+    static constexpr float bgG = 0.0157f;
+    static constexpr float bgB = 0.0118f;
 
     // 房间半尺寸（米），按核心空间轴命名：X 右 / Y 前 / Z 上。
     // 即 5.0(宽) × 5.0(深) × 3.0(高)。

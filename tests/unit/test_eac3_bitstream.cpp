@@ -274,12 +274,29 @@ TEST_CASE("M1 / EC3SpecificBox（dec3）：标准 5.1 无扩展 / TS 103 420 JOC
     w.write(0, 3);
     w.write(0, 4);
     w.write(0, 1);
+    w.write(0, 7);  // reserved（扩展首字节高 7 位）
     w.write(1, 1);  // flag_ec3_extension_type_a
     w.write(16, 8); // complexity_index_type_a
     w.padToBytes();
     CHECK_EQ(w.bytes.size(), static_cast<std::size_t>(7));
     Ec3Dec3Box box;
     REQUIRE(parseEc3SpecificBox(w.bytes.data(), w.bytes.size(), box));
+    CHECK(box.extensionFlag);
+    CHECK(box.hasComplexityIndex);
+    CHECK_EQ(box.complexityIndex, 16);
+    CHECK(box.joc);
+  }
+  {
+    // Dolby 官方样例《ChID_voices_Atmos_6ch_640kbps_ddp_joc.mp4》的真实 dec3 载荷（7 字节）
+    const std::uint8_t raw[] = {0x14, 0x00, 0x20, 0x0F, 0x00, 0x01, 0x10};
+    Ec3Dec3Box box;
+    REQUIRE(parseEc3SpecificBox(raw, sizeof(raw), box));
+    CHECK_EQ(box.dataRate, 640);
+    CHECK_EQ(box.numIndSub, 0);
+    REQUIRE(box.substreams.size() == 1);
+    CHECK_EQ(box.substreams[0].bsid, 16);
+    CHECK_EQ(box.substreams[0].acmod, 7);
+    CHECK_EQ(box.substreams[0].lfeon, 1);
     CHECK(box.extensionFlag);
     CHECK(box.hasComplexityIndex);
     CHECK_EQ(box.complexityIndex, 16);
@@ -300,6 +317,7 @@ TEST_CASE("M1 / EC3SpecificBox（dec3）：标准 5.1 无扩展 / TS 103 420 JOC
     w.write(0, 3);
     w.write(1, 4);    // num_dep_sub = 1
     w.write(0x100, 9); // chan_loc（9 bit，顶置）
+    w.write(0, 7);    // reserved
     w.write(1, 1);    // flag
     w.write(10, 8);   // complexity_index_type_a = 10
     w.padToBytes();

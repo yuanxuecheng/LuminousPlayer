@@ -77,6 +77,8 @@ struct Ec3Dec3Box {
   int dataRate = 0;
   int numIndSub = 0;
   std::vector<Ec3Dec3Substream> substreams; // 数量 = numIndSub + 1
+  // EC3SpecificBox 末尾可选 2 字节 JOC 扩展：
+  //   7 bit reserved(0) + 1 bit flag_ec3_extension_type_a + 8 bit complexity_index_type_a
   bool extensionFlag = false;      // flag_ec3_extension_type_a
   bool hasComplexityIndex = false; // 标志位之后确有 8 bit 索引
   int complexityIndex = -1;
