@@ -40,6 +40,7 @@ struct PlayerSnapshot {
   std::string engineReason; // 最近一次决策的中文理由（PRD §4.2）
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   std::string deviceName; // 输出设备名
+  std::string deviceUid;  // 输出设备标识（M9 工程文件 device.uid）
   std::string stateText;  // READY / PLAYING / PAUSED / ENDED / ERROR
   std::string error;      // 错误信息（空 = 无）
   std::string hint;       // 告警/提示（如设备声道不足导致部分通道未输出）

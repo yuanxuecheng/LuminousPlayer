@@ -109,7 +109,7 @@ struct PlayerEngine::Impl {
   bool ended = false;
   std::string err;
   std::string hint;
-  std::string trackName, containerText, codecText, engineText, engineReason, deviceName, renderLayout, deviceLayout, isaLayout;
+  std::string trackName, containerText, codecText, engineText, engineReason, deviceName, deviceUid, renderLayout, deviceLayout, isaLayout;
   std::string jocMode, jocMessage;
   std::shared_ptr<lp::OpenJocDiagnostics> jocDiag;
   std::string mediaPath, formatName, formatLongName, audioCodecName, audioProfile, audioCodecTag, sourceLayout;
@@ -299,6 +299,7 @@ struct PlayerEngine::Impl {
       const auto devs = out->devices();
       if (!devs.empty()) {
         deviceName = devs[0].name;
+        deviceUid = devs[0].uid;
         if (deviceSampleRate <= 0) deviceSampleRate = static_cast<int>(devs[0].nominalSampleRate + 0.5);
       }
     }
@@ -653,6 +654,7 @@ void PlayerEngine::probeOutputDeviceForSetup() {
   impl_->deviceLayout = devLayout.name;
   impl_->deviceChannels = devLayout.channelCount();
   impl_->deviceName = d.name;
+  impl_->deviceUid = d.uid;
   impl_->deviceSampleRate = d.nominalSampleRate > 0.0 ? static_cast<int>(d.nominalSampleRate + 0.5) : 48000;
 }
 
@@ -827,6 +829,7 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.engineReason = impl_->engineReason;
   s.enginePref = impl_->enginePref;
   s.deviceName = impl_->deviceName;
+  s.deviceUid = impl_->deviceUid;
   s.ended = impl_->ended;
   s.error = impl_->err;
   s.hint = impl_->hint;

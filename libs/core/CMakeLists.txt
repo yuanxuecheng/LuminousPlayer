@@ -1,6 +1,7 @@
 add_library(lp-core STATIC
   src/json.cpp
   src/log.cpp
+  src/project_file.cpp
   src/wav_writer.cpp
 )
 add_library(lp::core ALIAS lp-core)

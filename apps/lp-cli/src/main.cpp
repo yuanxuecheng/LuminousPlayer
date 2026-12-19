@@ -3,6 +3,7 @@
 #include "lp/ffprobe_probe.h"
 #include "lp/json.h"
 #include "lp/mock_audio_output.h"
+#include "lp/project_file.h"
 #include "lp/wav_writer.h"
 
 #include "ic/event.h"
@@ -41,6 +42,8 @@ void printUsage() {
       "        --device-ch <N>    Mock 设备通道数（默认 12）\n"
       "        --seconds <N>      最多播放 N 秒（默认播到文件结尾）\n"
       "        --json             以 JSON 输出摘要\n"
+      "  lp-cli project-hash <media-file>    计算媒体 XXH64（工程文件 media.hash 用）\n"
+      "  lp-cli project-check <file.lumenproj> [--json]  校验工程文件与媒体 hash 是否一致\n"
       "  lp-cli version                       版本信息\n"
       "\n"
       "Environment:\n"
@@ -419,6 +422,70 @@ int main(int argc, char** argv) {
 }
 #endif
 
+int cmdProjectHash(const std::vector<std::string>& args) {
+  std::string path;
+  for (const auto& a : args) {
+    if (!a.empty() && a[0] != '-') { path = a; break; }
+  }
+  if (path.empty()) {
+    std::fprintf(stderr, "lp-cli project-hash: 需要媒体文件路径\n");
+    return 64;
+  }
+  uint64_t h = 0;
+  std::string err;
+  if (!lp::xxh64File(path, h, &err)) {
+    std::fprintf(stderr, "lp-cli project-hash: %s\n", err.c_str());
+    return 2;
+  }
+  const std::string hex = lp::formatXxh64(h);
+  std::printf("%s  %s\n", hex.c_str(), path.c_str());
+  return 0;
+}
+
+int cmdProjectCheck(const std::vector<std::string>& args) {
+  bool jsonOut = false;
+  std::string path;
+  for (const auto& a : args) {
+    if (a == "--json") jsonOut = true;
+    else if (!a.empty() && a[0] != '-') path = a;
+  }
+  if (path.empty()) {
+    std::fprintf(stderr, "lp-cli project-check: 需要 .lumenproj 路径\n");
+    return 64;
+  }
+  lp::Project p;
+  std::string err;
+  if (!lp::loadProjectFile(path, p, &err)) {
+    std::fprintf(stderr, "lp-cli project-check: %s\n", err.c_str());
+    return 2;
+  }
+  std::string actual;
+  const lp::ProjectMediaState st = lp::checkProjectMedia(p, &actual);
+  const char* stateText = st == lp::ProjectMediaState::Match     ? "match"
+                          : st == lp::ProjectMediaState::Changed ? "changed"
+                          : st == lp::ProjectMediaState::Missing ? "missing"
+                                                                 : "no-hash";
+  if (jsonOut) {
+    lp::Json root = lp::Json::makeObject();
+    root["schema"] = lp::Json::makeString(p.schema);
+    root["name"] = lp::Json::makeString(p.name);
+    root["mediaPath"] = lp::Json::makeString(p.mediaPath);
+    root["mediaHash"] = lp::Json::makeString(p.mediaHash);
+    root["actualHash"] = lp::Json::makeString(actual);
+    root["mediaState"] = lp::Json::makeString(stateText);
+    root["markers"] = lp::Json::makeNumber(static_cast<double>(p.markers.size()));
+    std::printf("%s\n", root.dump(2).c_str());
+  } else {
+    std::printf("schema=%s\nname=%s\nmedia=%s\nhash=%s\nactual=%s\nstate=%s\nmarkers=%zu\n", p.schema.c_str(),
+                p.name.c_str(), p.mediaPath.c_str(), p.mediaHash.c_str(), actual.c_str(), stateText,
+                p.markers.size());
+    if (st == lp::ProjectMediaState::Changed) {
+      std::printf("警告：文件已变更，映射可能失效\n");
+    }
+  }
+  return 0;
+}
+
 int runCli(const std::vector<std::string>& args) {
   if (args.empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
     printUsage();
@@ -432,6 +499,8 @@ int runCli(const std::vector<std::string>& args) {
   }
   if (cmd == "probe") return cmdProbe(rest);
   if (cmd == "decode") return cmdDecode(rest);
+  if (cmd == "project-hash") return cmdProjectHash(rest);
+  if (cmd == "project-check") return cmdProjectCheck(rest);
   std::fprintf(stderr, "lp-cli: unknown command '%s'\n", cmd.c_str());
   printUsage();
   return 64;

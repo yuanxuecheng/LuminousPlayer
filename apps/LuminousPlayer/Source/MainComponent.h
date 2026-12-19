@@ -5,6 +5,7 @@
 using namespace lp::theme;
 
 #include "PlayerEngine.h"
+#include "lp/project_file.h"
 #include <ic/types.h>
 
 #include <array>
@@ -123,6 +124,15 @@ private:
   // 不再提供面向用户的响度/指标报告按钮（PRD §16.5 报告导出归 owlocus）。
   void exportDiagnosticReport();
   juce::File reportDirectory() const;
+  // M9 工程文件（PRD §6.11 .lumenproj）：打开/保存/另存 + 媒体 XXH64 校验 + 标记（Marker）
+  bool loadProjectFile(const juce::File& projectFile);
+  void saveProject(bool saveAs);
+  bool saveProjectToFile(const juce::File& projectFile);
+  void openMarkerDialog();
+  void closeMarkerDialog();
+  void confirmMarkerDialog();
+  void paintMarkerDialog(juce::Graphics& g);
+  void handleMarkerDialogClick(juce::Point<int> p);
   void loadFile(const juce::File& f);
   void loadDemo();
   void openChooser();
@@ -192,6 +202,16 @@ private:
   juce::Rectangle<int> roomStartRect_, roomRecalRect_, roomApplyRect_, roomCancelRect_;
   juce::String playerToast_;
   juce::uint32 playerToastUntilMs_ = 0;
+  // M9 工程状态：projectPath_ 空 = 未保存为工程；project_ 保存工程模板（名称/相机/分析/校准等）
+  juce::String projectPath_;
+  lp::Project project_;
+  bool hasProject_ = false;
+  std::vector<lp::ProjectMarker> projectMarkers_;
+  juce::String projectWarning_; // 媒体 hash 不一致等持久提示（状态条金色显示）
+  bool markerDlg_ = false;
+  double markerTimeSec_ = 0.0;
+  juce::TextEditor markerEditor_;
+  juce::Rectangle<int> markerEditRect_, markerOkRect_, markerCancelRect_;
   juce::Rectangle<int> engTabAnalysisRect_, engTabMapRect_, engMapCsvRect_, engMapBackRect_;
   int engPage_ = 0; // 0 = A07 分析，1 = A08 通道映射
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧

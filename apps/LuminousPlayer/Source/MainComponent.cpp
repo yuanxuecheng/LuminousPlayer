@@ -122,6 +122,20 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   addChildComponent(*viz_);
   viz_->setVisible(false);
   videoPreview_ = std::make_unique<VideoPreview>();
+  // M9 标记备注输入框（仅标记对话框打开时显示；用真实 TextEditor 以支持中文输入法）
+  markerEditor_.setMultiLine(false);
+  markerEditor_.setReturnKeyStartsNewLine(false);
+  markerEditor_.setFont(sans(16.0f, 0.02f));
+  markerEditor_.setColour(juce::TextEditor::backgroundColourId, hex(0x151110));
+  markerEditor_.setColour(juce::TextEditor::textColourId, textPrimary);
+  markerEditor_.setColour(juce::TextEditor::outlineColourId, gold3.withAlpha(0.55f));
+  markerEditor_.setColour(juce::TextEditor::focusedOutlineColourId, gold1);
+  markerEditor_.setColour(juce::TextEditor::highlightColourId, gold2.withAlpha(0.28f));
+  markerEditor_.setColour(juce::CaretComponent::caretColourId, gold1);
+  markerEditor_.setTextToShowWhenEmpty(U8("输入标记备注（可留空使用默认备注）"), textMuted);
+  markerEditor_.onReturnKey = [this] { confirmMarkerDialog(); };
+  markerEditor_.onEscapeKey = [this] { closeMarkerDialog(); };
+  addChildComponent(markerEditor_);
   // A03 覆盖层（经典视图路径）：透明子组件浮在自绘球体之上
   overlay_ = std::make_unique<PresentationOverlay>(*this);
   addChildComponent(*overlay_);
@@ -139,7 +153,9 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
     loadDemo();
   } else if (openFilePath.isNotEmpty() && juce::File(openFilePath).existsAsFile()) {
-    loadFile(juce::File(openFilePath));
+    const juce::File f(openFilePath);
+    if (f.getFileExtension().equalsIgnoreCase(".lumenproj")) loadProjectFile(f);
+    else loadFile(f);
   }
   if (presentation && view_ == View::Player) {
     // 窗口尚未显示/全屏，等消息循环开始后再进入演示模式
@@ -662,6 +678,7 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
   focusIdx_ = -1;            // 鼠标操作后收起键盘焦点环，下一次 Tab 重新从首个控件开始
   const auto p = e.getPosition();
   if (onboardDlg_) { handleOnboardClick(p); return; }
+  if (markerDlg_) { handleMarkerDialogClick(p); return; }
   if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
@@ -724,6 +741,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     focusIdx_ = -1;
     repaint();
     return true;
+  }
+  // M9 标记对话框（TextEditor 通常消费 Enter/Esc；此处兜底）
+  if (markerDlg_) {
+    if (key == juce::KeyPress::escapeKey) { closeMarkerDialog(); return true; }
+    if (key == juce::KeyPress::returnKey) { confirmMarkerDialog(); return true; }
+    return false;
   }
   // M8 首次引导：Esc 跳过；Enter 继续/完成；←/→ 在场景卡间选择或上一步/下一步；Space 开始/停止试音
   if (onboardDlg_) {
@@ -831,6 +854,23 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
     return false;
   }
+  // M9 工程文件快捷键：Ctrl/Cmd+S 保存工程，Ctrl/Cmd+Shift+S 另存为，Ctrl/Cmd+O 打开音频或工程
+  {
+    const auto mods = key.getModifiers();
+    const bool cmdOrCtrl = mods.isCommandDown() || mods.isCtrlDown();
+    const int kc = key.getKeyCode();
+    const int tc = key.getTextCharacter();
+    if (cmdOrCtrl && !mods.isAltDown()) {
+      if (kc == 's' || kc == 'S' || tc == 's' || tc == 'S') {
+        saveProject(mods.isShiftDown());
+        return true;
+      }
+      if (kc == 'o' || kc == 'O' || tc == 'o' || tc == 'O') {
+        openChooser();
+        return true;
+      }
+    }
+  }
   if (key == juce::KeyPress::returnKey) {
     if (view_ == View::Welcome) {
       // 无文件时回车进入 Mock 演示（真实 Session/ISA 指标驱动）
@@ -854,6 +894,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     if (key.getKeyCode() == juce::KeyPress::rightKey) { seekBy(5.0); return true; }
     if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
     if (key.getTextCharacter() == 'f' || key.getTextCharacter() == 'F') { enterPresentation(); return true; }
+    const auto mods = key.getModifiers();
+    if (!mods.isCommandDown() && !mods.isCtrlDown() && !mods.isAltDown() &&
+        (key.getTextCharacter() == 'm' || key.getTextCharacter() == 'M')) {
+      openMarkerDialog();
+      return true;
+    }
   }
   return false;
 }
@@ -861,19 +907,30 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
 bool MainComponent::isInterestedInFileDrag(const juce::StringArray& files) {
   for (const auto& f : files) {
     const auto ext = juce::File(f).getFileExtension().toLowerCase();
-    if (ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".wav" || ext == ".m4a" || ext == ".mka") return true;
+    if (ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".wav" || ext == ".m4a" || ext == ".mka" ||
+        ext == ".lumenproj")
+      return true;
   }
   return false;
 }
 void MainComponent::filesDropped(const juce::StringArray& files, int, int) {
   dragOver_ = false;
-  if (!files.isEmpty()) loadFile(juce::File(files[0]));
+  if (files.isEmpty()) return;
+  const juce::File f(files[0]);
+  if (f.getFileExtension().equalsIgnoreCase(".lumenproj")) loadProjectFile(f);
+  else loadFile(f);
 }
 void MainComponent::fileDragEnter(const juce::StringArray&, int, int) { dragOver_ = true; repaint(); }
 void MainComponent::fileDragExit(const juce::StringArray&) { dragOver_ = false; repaint(); }
 
 void MainComponent::goWelcome() {
   focusIdx_ = -1;
+  if (markerDlg_) closeMarkerDialog();
+  projectPath_.clear();
+  hasProject_ = false;
+  project_ = lp::Project{};
+  projectMarkers_.clear();
+  projectWarning_.clear();
   if (presentation_) exitPresentation();
   if (engineering_) exitEngineering();
   engine_.close();
@@ -897,6 +954,12 @@ void MainComponent::goWelcome() {
 void MainComponent::loadFile(const juce::File& f) {
   focusIdx_ = -1;
   errorText_ = {};
+  // 直接打开媒体文件：退出此前工程上下文（由 loadProjectFile 在加载后恢复工程字段）
+  projectPath_.clear();
+  hasProject_ = false;
+  project_ = lp::Project{};
+  projectMarkers_.clear();
+  projectWarning_.clear();
   std::string err;
   if (!engine_.openFile(f.getFullPathName().toStdString(), &err)) {
     errorText_ = U8("无法打开：") + juce::String::fromUTF8(err.c_str());
@@ -924,6 +987,11 @@ void MainComponent::loadFile(const juce::File& f) {
 void MainComponent::loadDemo() {
   focusIdx_ = -1;
   errorText_ = {};
+  projectPath_.clear();
+  hasProject_ = false;
+  project_ = lp::Project{};
+  projectMarkers_.clear();
+  projectWarning_.clear();
   std::string err;
   if (!engine_.openDemo(&err)) {
     errorText_ = U8("演示启动失败：") + juce::String::fromUTF8(err.c_str());
@@ -940,6 +1008,273 @@ void MainComponent::loadDemo() {
   if (viz_) viz_->setVisible(volumeViz_);
   engine_.play();
   repaint();
+}
+
+// ---------------- M9 工程文件（.lumenproj）与标记 ----------------
+bool MainComponent::loadProjectFile(const juce::File& projectFile) {
+  focusIdx_ = -1;
+  errorText_.clear();
+  std::string err;
+  lp::Project p;
+  if (!lp::loadProjectFile(projectFile.getFullPathName().toStdString(), p, &err)) {
+    errorText_ = U8("无法打开工程：") + juce::String::fromUTF8(err.c_str());
+    view_ = View::Welcome;
+    layoutFor(getWidth(), getHeight());
+    repaint();
+    return false;
+  }
+  juce::String mp = juce::String::fromUTF8(p.mediaPath.c_str());
+  juce::File media(mp);
+  if (mp.isNotEmpty() && !juce::File::isAbsolutePath(mp))
+    media = projectFile.getParentDirectory().getChildFile(mp);
+  if (!media.existsAsFile()) {
+    errorText_ = U8("无法打开工程：引用的媒体文件不存在（") + media.getFullPathName() + U8("）");
+    view_ = View::Welcome;
+    layoutFor(getWidth(), getHeight());
+    repaint();
+    return false;
+  }
+  p.mediaPath = media.getFullPathName().toStdString();
+  std::string actualHash;
+  const lp::ProjectMediaState mediaState = lp::checkProjectMedia(p, &actualHash);
+
+  // 工程保存的引擎偏好与目标布局在打开媒体前生效（loadFile 会按目标布局重建会话）
+  ic::EnginePreference pref = ic::EnginePreference::Auto;
+  if (p.engineMode == "immersive") pref = ic::EnginePreference::Immersive;
+  else if (p.engineMode == "system") pref = ic::EnginePreference::System;
+  engine_.setEnginePreference(pref);
+  juce::String layoutWarning;
+  if (!p.targetLayoutPreset.empty()) {
+    if (ic::makeBuiltinLayout(p.targetLayoutPreset).channelCount() > 0) {
+      engine_.setTargetLayout(p.targetLayoutPreset);
+      roomChoice_ = roomPresetIndex(p.targetLayoutPreset);
+    } else {
+      layoutWarning = U8("工程布局预设无效（") + juce::String::fromUTF8(p.targetLayoutPreset.c_str()) + U8("），已沿用当前布局");
+    }
+  }
+  loadFile(media);
+  const bool opened = view_ == View::Player && errorText_.trim().isEmpty();
+  if (!opened) return false;
+
+  // loadFile 会清空工程上下文；工程字段在媒体成功打开后恢复
+  project_ = p;
+  hasProject_ = true;
+  projectPath_ = projectFile.getFullPathName();
+  projectMarkers_ = p.markers;
+  projectWarning_.clear();
+  if (mediaState == lp::ProjectMediaState::Changed)
+    projectWarning_ = U8("工程提示：文件已变更，映射可能失效（hash 不一致）");
+  else if (mediaState == lp::ProjectMediaState::Missing)
+    projectWarning_ = U8("工程提示：媒体文件缺失");
+  if (layoutWarning.isNotEmpty())
+    projectWarning_ = projectWarning_.isEmpty() ? layoutWarning : projectWarning_ + U8("；") + layoutWarning;
+
+  saveSettings();
+  const int nMarkers = static_cast<int>(projectMarkers_.size());
+  playerToast_ = U8("已打开工程：") + projectFile.getFileName();
+  if (nMarkers > 0) playerToast_ += U8(" · ") + juce::String(nMarkers) + U8(" 个标记");
+  if (mediaState == lp::ProjectMediaState::Changed) playerToast_ += U8(" · 文件已变更");
+  playerToastUntilMs_ = juce::Time::getMillisecondCounter() + 4200;
+  repaint();
+  return true;
+}
+
+void MainComponent::saveProject(bool saveAs) {
+  const PlayerSnapshot s = engine_.snapshot();
+  if (!s.hasSession || s.demo || s.mediaPath.empty()) {
+    showPlayerToast(U8("请先打开一个媒体文件（演示模式没有媒体文件，不能保存工程）"));
+    return;
+  }
+  if (!saveAs && projectPath_.isNotEmpty()) {
+    saveProjectToFile(juce::File(projectPath_));
+    return;
+  }
+  juce::File initial;
+  if (projectPath_.isNotEmpty()) {
+    initial = juce::File(projectPath_);
+  } else {
+    const juce::File media(juce::String::fromUTF8(s.mediaPath.c_str()));
+    juce::String stem = media.getFileNameWithoutExtension();
+    if (stem.isEmpty()) stem = "Luminous Project";
+    initial = media.getParentDirectory().getChildFile(stem + ".lumenproj");
+  }
+  juce::Component::SafePointer<MainComponent> safe(this);
+  chooser_ = std::make_unique<juce::FileChooser>(U8("保存工程（.lumenproj）"), initial, "*.lumenproj");
+  chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                        [safe](const juce::FileChooser& fc) {
+                          if (!safe) return;
+                          juce::File f = fc.getResult();
+                          if (f.getFullPathName().isEmpty()) return;
+                          if (!f.getFileExtension().equalsIgnoreCase(".lumenproj")) f = f.withFileExtension(".lumenproj");
+                          safe->saveProjectToFile(f);
+                        });
+}
+
+bool MainComponent::saveProjectToFile(const juce::File& projectFile) {
+  const PlayerSnapshot s = engine_.snapshot();
+  if (!s.hasSession || s.demo || s.mediaPath.empty()) {
+    showPlayerToast(U8("请先打开一个媒体文件（演示模式没有媒体文件，不能保存工程）"));
+    return false;
+  }
+  lp::Project p = hasProject_ ? project_ : lp::Project{};
+  p.schema = lp::kProjectSchema;
+  const juce::File media(juce::String::fromUTF8(s.mediaPath.c_str()));
+  if (p.name.empty()) p.name = media.getFileNameWithoutExtension().toStdString();
+  p.mediaPath = s.mediaPath;
+  uint64_t hash = 0;
+  std::string hashErr;
+  if (lp::xxh64File(p.mediaPath, hash, &hashErr)) p.mediaHash = lp::formatXxh64(hash);
+  else p.mediaHash.clear();
+  p.mediaDurationSec = s.durationSec > 0.1 ? s.durationSec : durSec_;
+  p.engineMode = s.enginePref == ic::EnginePreference::Immersive
+                     ? "immersive"
+                     : (s.enginePref == ic::EnginePreference::System ? "system" : "auto");
+  p.engineResolved = s.engine == "-" ? std::string() : s.engine;
+  p.targetLayoutPreset = !s.targetLayout.empty() ? s.targetLayout : engine_.targetLayoutPreset();
+  p.speakers.clear();
+  if (const ic::LayoutTarget lay = ic::makeBuiltinLayout(p.targetLayoutPreset); !lay.empty()) {
+    for (const auto& sp : lay.speakers)
+      p.speakers.push_back({sp.name, static_cast<double>(sp.azimuthDeg), static_cast<double>(sp.elevationDeg)});
+  }
+  p.deviceUid = s.deviceUid;
+  p.deviceName = s.deviceName;
+  p.deviceChannels = s.deviceChannels;
+  p.deviceSampleRate = s.deviceSampleRate;
+  // channelMap：render = 渲染通道 → ISA 索引；isa = ISA 通道 → 设备通道索引；device = 设备通道序号
+  p.mapRender = s.renderToIsa;
+  p.mapIsa = s.isaToDevice;
+  p.mapDevice.clear();
+  for (int i = 0; i < s.deviceChannels; ++i) p.mapDevice.push_back(i);
+  p.markers = projectMarkers_;
+  std::sort(p.markers.begin(), p.markers.end(),
+            [](const lp::ProjectMarker& a, const lp::ProjectMarker& b) { return a.t < b.t; });
+  p.engineBLatencyMs = s.latencyFrames * 1000.0 / (s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000);
+
+  std::string err;
+  if (!lp::saveProjectFile(projectFile.getFullPathName().toStdString(), p, &err)) {
+    showPlayerToast(U8("保存工程失败：") + juce::String::fromUTF8(err.c_str()));
+    return false;
+  }
+  project_ = p;
+  hasProject_ = true;
+  projectPath_ = projectFile.getFullPathName();
+  projectWarning_.clear();
+  const int n = static_cast<int>(p.markers.size());
+  playerToast_ = U8("已保存工程：") + projectFile.getFileName();
+  if (n > 0) playerToast_ += U8(" · ") + juce::String(n) + U8(" 个标记");
+  playerToastUntilMs_ = juce::Time::getMillisecondCounter() + 3200;
+  repaint();
+  return true;
+}
+
+void MainComponent::openMarkerDialog() {
+  if (view_ != View::Player || presentation_ || engineering_ || markerDlg_ || roomDlg_ || engineDlg_ || onboardDlg_)
+    return;
+  focusIdx_ = -1;
+  markerTimeSec_ = posSec_;
+  markerDlg_ = true;
+  // GL 体积渲染是原生子 HWND，会盖住自绘对话框与输入框 → 打开时隐藏，关闭时恢复
+  if (viz_) viz_->setVisible(false);
+  const float sx = static_cast<float>(getWidth()) / 1440.0f;
+  const float sy = static_cast<float>(getHeight()) / 900.0f;
+  markerEditRect_ = juce::Rectangle<float>(480.0f * sx, 408.0f * sy, 480.0f * sx, 44.0f * sy).toNearestInt();
+  markerEditor_.setBounds(markerEditRect_);
+  markerEditor_.setText(U8("标记 ") + fmtTime(markerTimeSec_), false);
+  markerEditor_.selectAll();
+  markerEditor_.setVisible(true);
+  markerEditor_.grabKeyboardFocus();
+  repaint();
+}
+
+void MainComponent::closeMarkerDialog() {
+  if (!markerDlg_) return;
+  markerDlg_ = false;
+  markerEditor_.setVisible(false);
+  if (viz_) {
+    const bool showViz = view_ == View::Player && volumeViz_ && !presentation_ && !engineering_;
+    viz_->setVisible(showViz);
+    if (showViz) viz_->repaint();
+  }
+  grabKeyboardFocus();
+  repaint();
+}
+
+void MainComponent::confirmMarkerDialog() {
+  if (!markerDlg_) return;
+  juce::String note = markerEditor_.getText().trim();
+  if (note.isEmpty()) note = U8("标记 ") + fmtTime(markerTimeSec_);
+  projectMarkers_.push_back({markerTimeSec_, note.toStdString()});
+  std::sort(projectMarkers_.begin(), projectMarkers_.end(),
+            [](const lp::ProjectMarker& a, const lp::ProjectMarker& b) { return a.t < b.t; });
+  const double t = markerTimeSec_;
+  closeMarkerDialog();
+  bool saved = false;
+  if (projectPath_.isNotEmpty()) saved = saveProjectToFile(juce::File(projectPath_));
+  if (saved) {
+    playerToast_ = U8("已添加标记并保存工程：") + fmtTime(t);
+    playerToastUntilMs_ = juce::Time::getMillisecondCounter() + 3200;
+    repaint();
+  } else if (projectPath_.isEmpty()) {
+    showPlayerToast(U8("已添加标记 ") + fmtTime(t) + U8(" · 按 Ctrl/Cmd+S 保存工程"));
+  }
+}
+
+void MainComponent::handleMarkerDialogClick(juce::Point<int> p) {
+  if (markerOkRect_.contains(p)) { confirmMarkerDialog(); return; }
+  if (markerCancelRect_.contains(p)) { closeMarkerDialog(); return; }
+}
+
+void MainComponent::paintMarkerDialog(juce::Graphics& g) {
+  // 基准 1440×900 坐标系，居中 560×300 对话框（与 A04/A05 同一套暖黑金对话框样式）
+  const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+  const float sx = w / 1440.0f, sy = h / 900.0f;
+  const float fs = juce::jmin(sx, sy);
+  auto R = [=](float x, float y, float ww, float hh) { return juce::Rectangle<float>(x * sx, y * sy, ww * sx, hh * sy); };
+  g.setColour(hex(0x000000, 0.55f));
+  g.fillRect(getLocalBounds());
+  const float dx = (1440.0f - 560.0f) * 0.5f, dy = (900.0f - 300.0f) * 0.5f;
+  auto C = [=](float x, float y, float ww, float hh) { return R(dx + x, dy + y, ww, hh); };
+  fillPanel(g, C(0, 0, 560, 300), 16.0f * fs, 0.96f);
+
+  g.setColour(textPrimary);
+  g.setFont(serif(fs * 24.0f, 0.08f));
+  g.drawText(U8("添加标记"), C(40, 30, 300, 36), juce::Justification::centredLeft, false);
+  g.setColour(gold2);
+  g.setFont(mono(fs * 15.0f, 0.04f));
+  g.drawText(fmtTime(markerTimeSec_), C(360, 32, 160, 32), juce::Justification::centredRight, false);
+  g.setColour(textMuted);
+  g.setFont(sans(fs * 13.5f, 0.02f));
+  g.drawText(U8("给这一刻写个备注，例如：左前上方对象漂移异常。标记随工程文件保存。"), C(40, 76, 480, 24),
+             juce::Justification::centredLeft, false);
+  g.setColour(hairline);
+  g.fillRect(C(40, 104, 480, 1));
+
+  markerEditRect_ = C(40, 108, 480, 44).toNearestInt();
+  if (markerEditor_.getBounds() != markerEditRect_) markerEditor_.setBounds(markerEditRect_);
+
+  g.setColour(textMuted);
+  g.setFont(sans(fs * 12.0f, 0.02f));
+  g.drawText(U8("Enter 保存 · Esc 取消 · 输入框支持中文输入法"), C(40, 160, 480, 22), juce::Justification::centredLeft, false);
+
+  const juce::Rectangle<float> cancel = C(272, 222, 96, 38);
+  const juce::Rectangle<float> ok = C(380, 222, 140, 38);
+  g.setColour(hex(0x151110));
+  g.fillRoundedRectangle(cancel, 8.0f * fs);
+  g.setColour(hairline);
+  g.drawRoundedRectangle(cancel.reduced(0.5f), 8.0f * fs, 1.0f);
+  g.setColour(textSecondary);
+  g.setFont(sans(fs * 15.0f, 0.04f));
+  g.drawText(U8("取消"), cancel, juce::Justification::centred, false);
+
+  juce::ColourGradient okFill(gold2.withAlpha(0.92f), ok.getX(), ok.getY(), hex(0xB8862E), ok.getX(), ok.getBottom(), false);
+  g.setGradientFill(okFill);
+  g.fillRoundedRectangle(ok, 8.0f * fs);
+  g.setColour(hex(0x120E0B));
+  g.setFont(sans(fs * 15.0f, 0.04f));
+  g.drawText(U8("保存标记"), ok, juce::Justification::centred, false);
+
+  markerCancelRect_ = cancel.toNearestInt();
+  markerOkRect_ = ok.toNearestInt();
 }
 
 juce::File MainComponent::recentStoreFile() const {
@@ -1175,11 +1510,14 @@ void MainComponent::paintPresentationOverlayTo(juce::Graphics& g, float w, float
 }
 
 void MainComponent::openChooser() {
-  chooser_ = std::make_unique<juce::FileChooser>(U8("选择音频文件"), juce::File{}, "*.mp4;*.mov;*.mkv;*.wav;*.m4a;*.mka");
+  chooser_ = std::make_unique<juce::FileChooser>(U8("选择音频文件或工程文件（.lumenproj）"), juce::File{},
+                                                 "*.mp4;*.mov;*.mkv;*.wav;*.m4a;*.mka;*.lumenproj");
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                         [this](const juce::FileChooser& fc) {
                           const auto f = fc.getResult();
-                          if (f.existsAsFile()) loadFile(f);
+                          if (!f.existsAsFile()) return;
+                          if (f.getFileExtension().equalsIgnoreCase(".lumenproj")) loadProjectFile(f);
+                          else loadFile(f);
                         });
 }
 
@@ -1201,6 +1539,7 @@ void MainComponent::paint(juce::Graphics& g) {
   if (view_ == View::Welcome) paintWelcome(g);
   else paintPlayer(g);
   if (onboardDlg_) paintOnboardDialog(g);
+  else if (markerDlg_) paintMarkerDialog(g);
   else if (engineDlg_) paintEngineDialog(g);
   else if (roomDlg_) paintRoomDialog(g);
   else if (playerToast_.isNotEmpty() &&
@@ -1709,12 +2048,14 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(hairline2);
     g.drawLine(0.0f, sr.getY() + 0.5f, w, sr.getY() + 0.5f, 1.0f);
     const bool hasErr = errorText_.isNotEmpty() && errorText_.trim().isNotEmpty();
-    const bool hasHint = !hasErr && hintText_.isNotEmpty();
-    g.setColour(hasErr ? danger : (hasHint ? gold2 : sage));
+    const bool hasProjWarn = !hasErr && projectWarning_.isNotEmpty();
+    const bool hasHint = !hasErr && !hasProjWarn && hintText_.isNotEmpty();
+    g.setColour(hasErr ? danger : ((hasProjWarn || hasHint) ? gold2 : sage));
     g.fillEllipse(sr.getX() + 24.0f, sr.getCentreY() - 3.0f, 6.0f, 6.0f);
-    g.setColour(hasErr ? danger : (hasHint ? textGold : textSecondary));
+    g.setColour(hasErr ? danger : ((hasProjWarn || hasHint) ? textGold : textSecondary));
     g.setFont(sans(11.0f, 0.02f));
-    g.drawText(hasErr ? errorText_ : (hasHint ? hintText_ : statusLeft_), juce::Rectangle<float>(38.0f, sr.getY(), w * 0.62f, sr.getHeight()),
+    g.drawText(hasErr ? errorText_ : (hasProjWarn ? projectWarning_ : (hasHint ? hintText_ : statusLeft_)),
+               juce::Rectangle<float>(38.0f, sr.getY(), w * 0.62f, sr.getHeight()),
                juce::Justification::centredLeft, true);
     g.setColour(textMuted);
     g.setFont(mono(10.0f, 0.02f));
@@ -3571,6 +3912,26 @@ void MainComponent::exportDiagnosticReport() {
     pd->setProperty("error", str(s.error));
     pd->setProperty("hint", str(s.hint));
     o->setProperty("playback", pb);
+  }
+
+  // ---- M9 工程文件与标记 ----
+  {
+    juce::var proj(new juce::DynamicObject());
+    auto* pj = proj.getDynamicObject();
+    pj->setProperty("hasProject", hasProject_);
+    pj->setProperty("projectPath", projectPath_);
+    pj->setProperty("name", juce::String::fromUTF8(project_.name.c_str()));
+    pj->setProperty("mediaHash", juce::String::fromUTF8(project_.mediaHash.c_str()));
+    pj->setProperty("warning", projectWarning_);
+    juce::Array<juce::var> markersArr;
+    for (const auto& mk : projectMarkers_) {
+      juce::var mv(new juce::DynamicObject());
+      mv.getDynamicObject()->setProperty("t", mk.t);
+      mv.getDynamicObject()->setProperty("note", juce::String::fromUTF8(mk.note.c_str()));
+      markersArr.add(mv);
+    }
+    pj->setProperty("markers", juce::var(markersArr));
+    o->setProperty("project", proj);
   }
 
   // ---- 当前帧指标（附录，不是本报告的主体）----
