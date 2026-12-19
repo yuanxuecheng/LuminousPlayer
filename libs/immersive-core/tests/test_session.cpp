@@ -209,6 +209,10 @@ TEST_CASE("session / 播放：解码线程 → 环形缓冲 → 假输出泵 →
   CHECK(s->state() == SessionState::Playing);
   CHECK(out.started());
 
+  // M6 音频主时钟：刚起播时解码线程已预卷 200 ms，但输出尚未消费任何帧，
+  // 播放位置必须为 0（不允许显示预卷/解码领先量）。
+  CHECK_EQ(s->positionUs(), int64_t(0));
+
   float peakL = 0.0f, peakR = 0.0f, peakOther = 0.0f;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
   int ticks = 0;

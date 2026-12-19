@@ -158,6 +158,8 @@ struct Session::Impl {
   // ---- 状态 ----
   std::atomic<SessionState> state{SessionState::Idle};
   std::atomic<int64_t> framesDecoded{0};
+  std::atomic<int64_t> framesPlayed{0}; // 已从环形缓冲送入输出回调的媒体采样帧（M6 音频主时钟）
+  std::atomic<int> outputLatencyFrames{0}; // 最近一次打开输出时驱动报告的延迟帧数
   std::atomic<uint64_t> underruns{0};
   int64_t durationUs = 0;
   int sampleRate = 48000;
@@ -218,8 +220,15 @@ struct Session::Impl {
   }
 
   int64_t positionUs() const {
-    const double us = static_cast<double>(framesDecoded.load(std::memory_order_relaxed)) * 1e6 /
-                      static_cast<double>(sampleRate);
+    // M6 ClockMaster（音频主时钟）：以输出端实际取走的采样为准，而非解码/预卷进度。
+    // 解码线程会领先预卷 200 ms 并填满环形缓冲，若用 framesDecoded 会让 UI/可视化
+    // 比分发声提前数百毫秒；这里改用输出回调消费的帧数，播放中减去驱动报告延迟。
+    int64_t played = framesPlayed.load(std::memory_order_relaxed);
+    if (state.load(std::memory_order_relaxed) == SessionState::Playing && outputStarted.load(std::memory_order_relaxed)) {
+      played -= static_cast<int64_t>(outputLatencyFrames.load(std::memory_order_relaxed));
+    }
+    if (played < 0) played = 0;
+    const double us = static_cast<double>(played) * 1e6 / static_cast<double>(sampleRate);
     return static_cast<int64_t>(us);
   }
 
@@ -247,6 +256,7 @@ struct Session::Impl {
         planar[d][done] = (r >= 0 && r < srcCh) ? tmp[r] : 0.0f;
       }
       ++done;
+      self->framesPlayed.fetch_add(1, std::memory_order_relaxed);
     }
   }
 
@@ -528,6 +538,7 @@ struct Session::Impl {
     if (!openOutputIfNeeded()) return false;
     OutputConfig cfg = output->config();
     if (cfg.channels <= 0) cfg.channels = outChannels;
+    outputLatencyFrames.store(output->latencyFrames(), std::memory_order_relaxed);
     const bool ok = output->start([this](float* const* p, int ch, int n) { rtRender(this, p, ch, n); });
     if (ok) outputStarted.store(true);
     return ok;
@@ -580,6 +591,7 @@ bool Session::open() {
   s.eof.store(false);
   s.endEmitted.store(false);
   s.framesDecoded.store(0);
+  s.framesPlayed.store(0);
   s.underruns.store(0);
 
   if (s.opts.path.empty()) {
@@ -686,6 +698,7 @@ bool Session::play() {
   if (st == SessionState::Ended) {
     // 从头重播
     s.framesDecoded.store(0);
+    s.framesPlayed.store(0);
     s.ring.clear();
     s.eof.store(false);
     s.endEmitted.store(false);
@@ -787,6 +800,7 @@ bool Session::seek(int64_t ptsUs) {
   if (s.decoder) s.decoder->seek(ptsUs);
   if (s.analyzer) s.analyzer->reset();
   s.framesDecoded.store(static_cast<int64_t>(static_cast<double>(ptsUs) * s.sampleRate / 1e6));
+  s.framesPlayed.store(s.framesDecoded.load(std::memory_order_relaxed));
   s.setState(SessionState::Paused);
   s.emit(EventType::Seeked, ptsUs);
   if (wasPlaying) {
