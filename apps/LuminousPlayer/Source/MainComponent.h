@@ -123,6 +123,10 @@ private:
   // 隐藏诊断导出（A07 内 Ctrl/Cmd+Alt+Shift+D）：只导出解析/解码/渲染日志与探针/引擎信息；
   // 不再提供面向用户的响度/指标报告按钮（PRD §16.5 报告导出归 owlocus）。
   void exportDiagnosticReport();
+  // M14 诊断：本地按天滚动日志（保留 7 天，不上传）与一键诊断 zip（隐藏调试快捷键）
+  juce::File logsDirectory() const;
+  void appendLog(const juce::String& module, const juce::String& event);
+  juce::File exportDiagnosticZip();
   juce::File reportDirectory() const;
   // M9 工程文件（PRD §6.11 .lumenproj）：打开/保存/另存 + 媒体 XXH64 校验 + 标记（Marker）
   bool loadProjectFile(const juce::File& projectFile);

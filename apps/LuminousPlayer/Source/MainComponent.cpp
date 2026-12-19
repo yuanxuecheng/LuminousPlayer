@@ -149,6 +149,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   loadRecent();
   loadSettings();
   loadRecovery();
+  appendLog(U8("应用"), U8("启动 Luminous Player 0.2.0"));
   if (!firstRunDone_ && !demo && openFilePath.isEmpty()) openOnboarding();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
@@ -893,6 +894,11 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     const bool diagKey = (mods.isCommandDown() || mods.isCtrlDown()) && mods.isAltDown() && mods.isShiftDown() &&
                          (kc == 'd' || kc == 'D' || tc == 'd' || tc == 'D');
     if (diagKey) { exportDiagnosticReport(); return true; }
+    const bool zipKey = (mods.isCommandDown() || mods.isCtrlDown()) && mods.isAltDown() && mods.isShiftDown() &&
+                        (kc == 'z' || kc == 'Z' || tc == 'z' || tc == 'Z');
+    if (zipKey) { exportDiagnosticZip(); return true; }
+    // 隐藏诊断页内同样接受单键 Z（几乎隐藏、无可见按钮；方便自动化与无障碍设备触发）
+    if (kc == 'z' || kc == 'Z' || tc == 'z' || tc == 'Z') { exportDiagnosticZip(); return true; }
     if (cmdShiftE || key == juce::KeyPress::escapeKey) {
       if (key == juce::KeyPress::escapeKey && engPage_ == 1) { engPage_ = 0; repaint(); return true; }
       exitEngineering();
@@ -1042,10 +1048,12 @@ void MainComponent::loadFile(const juce::File& f) {
   std::string err;
   if (!engine_.openFile(f.getFullPathName().toStdString(), &err)) {
     errorText_ = U8("无法打开：") + juce::String::fromUTF8(err.c_str());
+    appendLog(U8("媒体"), U8("打开失败：") + f.getFileName() + U8(" · ") + juce::String::fromUTF8(err.c_str()));
     view_ = View::Welcome;
     repaint();
     return;
   }
+  appendLog(U8("媒体"), U8("打开：") + f.getFileName());
   view_ = View::Player;
   trackPath_ = f.getFullPathName();
   posSec_ = 0.0;
@@ -1565,6 +1573,7 @@ void MainComponent::resumeLastPlayback() {
     posSec_ = targetPos;
   }
   clearRecoveryFile();
+  appendLog(U8("恢复"), U8("从上次位置继续：") + fmtTime(targetPos));
   showPlayerToast(U8("已从上次位置继续：") + fmtTime(targetPos));
 }
 
@@ -2437,6 +2446,7 @@ void MainComponent::handleEngineDialogClick(juce::Point<int> p) {
     juce::String msg;
     if (ok) {
       saveSettings();
+      appendLog(U8("引擎"), U8("播放方式切换：") + juce::String(s.engine.empty() ? "-" : s.engine));
       msg = U8("已切换播放方式：Engine ") + juce::String(s.engine.empty() ? "-" : s.engine);
       if (!s.engineReason.empty()) msg += U8(" · ") + juce::String::fromUTF8(s.engineReason.c_str());
     } else {
@@ -4328,8 +4338,100 @@ void MainComponent::exportDiagnosticReport() {
     engToast_ = U8("诊断报告导出失败：无法写入 ") + file.getFullPathName();
   } else {
     engToast_ = U8("已导出诊断报告：") + file.getFileName();
+    appendLog(U8("诊断"), U8("导出诊断 JSON：") + file.getFileName());
   }
   repaint();
+}
+
+// ---------------- M14 诊断：本地滚动日志 / 一键打包 zip ----------------
+juce::File MainComponent::logsDirectory() const {
+#if JUCE_MAC
+  auto dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Library/Logs/LuminousPlayer");
+#else
+  auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                 .getChildFile("LuminousPlayer").getChildFile("logs");
+#endif
+  dir.createDirectory();
+  return dir;
+}
+
+void MainComponent::appendLog(const juce::String& module, const juce::String& event) {
+  // PRD §6.14：本地按天滚动，保留 7 天，默认 info；严禁记录文件内容、严禁联网上传
+  const auto dir = logsDirectory();
+  const auto now = juce::Time::getCurrentTime();
+  // 清理超过 7 天的旧日志
+  for (const auto& f : dir.findChildFiles(juce::File::findFiles, false, "luminous_*.log")) {
+    if (now.toMilliseconds() - f.getLastModificationTime().toMilliseconds() > 7LL * 24 * 3600 * 1000)
+      f.deleteFile();
+  }
+  const auto file = dir.getChildFile("luminous_" + now.formatted("%Y-%m-%d") + ".log");
+  const juce::String line = "[" + now.formatted("%Y-%m-%d %H:%M:%S") + "] " + module + "|ui|" +
+                            (durSec_ > 0.0 ? fmtTime(posSec_) : juce::String("-")) + "|" + event + "\n";
+  file.appendText(line);
+}
+
+juce::File MainComponent::exportDiagnosticZip() {
+  // 先导出最新 JSON 诊断（含探针/解码/渲染日志）
+  exportDiagnosticReport();
+  const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+  const auto zipFile = reportDirectory().getChildFile("luminous_diag_bundle_" + stamp + ".zip");
+  const auto s = engine_.snapshot();
+  const auto snapFile = reportDirectory().getChildFile("luminous_snapshot_" + stamp + ".txt");
+
+  juce::String snap;
+  snap << "Luminous Player diagnostic snapshot\n";
+  snap << "generatedAt: " << juce::Time::getCurrentTime().toISO8601(true) << "\n";
+  snap << "os: " << juce::SystemStats::getOperatingSystemName() << "\n";
+  snap << "deviceName: " << juce::String::fromUTF8(s.deviceName.c_str()) << "\n";
+  snap << "deviceUid: " << juce::String::fromUTF8(s.deviceUid.c_str()) << "\n";
+  snap << "deviceChannels: " << s.deviceChannels << " sampleRate: " << s.deviceSampleRate << "\n";
+  snap << "renderLayout: " << juce::String::fromUTF8(s.renderLayout.c_str()) << " renderChannels: " << s.renderChannels << "\n";
+  snap << "targetLayout: " << juce::String::fromUTF8(s.targetLayout.c_str()) << " targetChannels: " << s.targetChannels << "\n";
+  const auto ep = engine_.enginePreference();
+  snap << "engine: " << juce::String(s.engine) << " enginePref: "
+       << (ep == ic::EnginePreference::Immersive ? "immersive" : (ep == ic::EnginePreference::System ? "system" : "auto")) << "\n";
+  snap << "targetLayoutPreset: " << juce::String(engine_.targetLayoutPreset()) << "\n";
+  snap << "state: " << juce::String(s.stateText) << " error: " << juce::String::fromUTF8(s.error.c_str()) << "\n";
+  snap << "jocMode: " << juce::String(s.jocMode) << " renderMode: " << juce::String(s.jocRenderMode) << "\n";
+  snap << "jocSummary: " << juce::String::fromUTF8(s.jocRenderSummary.c_str()) << "\n";
+  snap << "underrunFrames: " << static_cast<juce::int64>(s.underrunFrames) << "\n";
+  snapFile.replaceWithText(snap);
+
+  juce::ZipFile::Builder zip;
+  int count = 0;
+  for (const auto& f : logsDirectory().findChildFiles(juce::File::findFiles, false, "luminous_*.log")) {
+    zip.addFile(f, 6, "logs/" + f.getFileName());
+    ++count;
+  }
+  // 附上最近一次诊断 JSON（本次 exportDiagnosticReport 已写入 reports 目录，取最新修改的一个）
+  auto reports = reportDirectory().findChildFiles(juce::File::findFiles, false, "luminous_diagnostics_*.json");
+  reports.sort();
+  if (!reports.isEmpty()) {
+    auto latest = reports[0];
+    for (const auto& r : reports)
+      if (r.getLastModificationTime() > latest.getLastModificationTime()) latest = r;
+    zip.addFile(latest, 6, "diagnostics/" + latest.getFileName());
+    ++count;
+  }
+  zip.addFile(snapFile, 6, "snapshot/" + snapFile.getFileName());
+  ++count;
+
+  juce::FileOutputStream out(zipFile);
+  if (!out.openedOk()) {
+    engToast_ = U8("诊断打包失败：无法写入 ") + zipFile.getFullPathName();
+    repaint();
+    return {};
+  }
+  const bool ok = zip.writeToStream(out, nullptr);
+  out.flush();
+  if (ok) {
+    engToast_ = U8("已打包诊断：") + zipFile.getFileName() + U8("（") + juce::String(count) + U8(" 项）");
+    appendLog(U8("诊断"), U8("导出诊断 zip：") + zipFile.getFileName());
+  } else {
+    engToast_ = U8("诊断打包失败：") + zipFile.getFileName();
+  }
+  repaint();
+  return ok ? zipFile : juce::File{};
 }
 
 void MainComponent::paintSphere(juce::Graphics& g, juce::Rectangle<float> area) {
