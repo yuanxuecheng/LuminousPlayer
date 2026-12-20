@@ -122,6 +122,7 @@ struct PlayerEngine::Impl {
        jocCrossVerified = false;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
   std::string targetPreset = "7.1.4"; // A05 目标房间布局（2.0/5.1/7.1/5.1.4/7.1.4）
+  double pendingSeekSec = -1.0;       // JOC 异步准备期间的待执行跳转（准备完成后由 snapshot 落地）
   double durationSec = 0.0;
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
   bool demo = false;
@@ -131,7 +132,7 @@ struct PlayerEngine::Impl {
 
   Impl() {
     juce = std::make_unique<lp::JuceAudioOutput>();
-    if (!juce->devices().empty()) {
+    if (juce->hasOutputDevice()) {
       out = juce.get();
     } else {
       lp::MockAudioOutput::Options mo;
@@ -296,11 +297,17 @@ struct PlayerEngine::Impl {
     if (out) {
       const ic::OutputConfig oc = out->config();
       if (oc.sampleRate > 0) deviceSampleRate = oc.sampleRate;
-      const auto devs = out->devices();
-      if (!devs.empty()) {
-        deviceName = devs[0].name;
-        deviceUid = devs[0].uid;
-        if (deviceSampleRate <= 0) deviceSampleRate = static_cast<int>(devs[0].nominalSampleRate + 0.5);
+      ic::AudioDeviceInfo cur;
+      if (out == juce.get()) {
+        cur = juce->currentDeviceInfo();
+      } else {
+        const auto devs = out->devices();
+        if (!devs.empty()) cur = devs.front();
+      }
+      if (!cur.name.empty()) {
+        deviceName = cur.name;
+        deviceUid = cur.uid;
+        if (deviceSampleRate <= 0) deviceSampleRate = static_cast<int>(cur.nominalSampleRate + 0.5);
       }
     }
     if (deviceSampleRate <= 0) deviceSampleRate = 48000;
@@ -397,6 +404,7 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   impl_->session = std::move(session);
   {
     std::lock_guard<std::mutex> g(impl_->m);
+    impl_->pendingSeekSec = -1.0;
     impl_->demo = false;
     impl_->trackName = baseName(utf8Path);
     impl_->jocMode = std::move(jocMode);
@@ -485,6 +493,7 @@ bool PlayerEngine::openDemo(std::string* error) {
   impl_->session = std::move(session);
   {
     std::lock_guard<std::mutex> g(impl_->m);
+    impl_->pendingSeekSec = -1.0;
     impl_->demo = true;
     impl_->trackName = "Luminous Demo · " + preset;
     impl_->jocMode.clear();
@@ -616,7 +625,8 @@ bool PlayerEngine::setTargetLayout(const std::string& preset, std::string* messa
   }
 
   PlayerSnapshot after = snapshot();
-  if (!after.jocPreparing && !wasEnded && oldPos > 0.05 && after.durationSec > 0.1) {
+  if (after.durationSec > 0.1 && !wasEnded && oldPos > 0.05) {
+    // JOC 异步准备时 seekFraction 会先记为 pendingSeekSec，等就绪后自动落地，位置不丢
     seekFraction(std::min(1.0, oldPos / after.durationSec));
   }
   if (message) {
@@ -635,9 +645,13 @@ bool PlayerEngine::setTargetLayout(const std::string& preset, std::string* messa
 void PlayerEngine::probeOutputDeviceForSetup() {
   if (!impl_ || !impl_->juce || impl_->out != impl_->juce.get()) return;
   if (impl_->session) return; // 播放会话已给出权威设备映射，不覆盖
-  const auto devs = impl_->juce->devices();
+  const auto devs = impl_->juce->outputDevices(false);
   if (devs.empty()) return;
-  const ic::AudioDeviceInfo& d = devs.front();
+  const ic::AudioDeviceInfo* chosen = nullptr;
+  for (const auto& d : devs)
+    if (d.isDefault) { chosen = &d; break; }
+  if (!chosen) chosen = &devs.front();
+  const ic::AudioDeviceInfo& d = *chosen;
   int ch = d.maxOutputChannels > 0 ? d.maxOutputChannels : 2;
   // 与 Session::open 相同的设备布局选取口径：按通道数取最接近的内置布局，再截断到设备通道数
   ic::LayoutTarget devLayout = ic::makeBuiltinLayout("2.0");
@@ -656,6 +670,91 @@ void PlayerEngine::probeOutputDeviceForSetup() {
   impl_->deviceName = d.name;
   impl_->deviceUid = d.uid;
   impl_->deviceSampleRate = d.nominalSampleRate > 0.0 ? static_cast<int>(d.nominalSampleRate + 0.5) : 48000;
+}
+
+std::vector<ic::AudioDeviceInfo> PlayerEngine::outputDevices(bool rescan) {
+  if (!impl_ || !impl_->juce || impl_->out != impl_->juce.get()) return {};
+  return impl_->juce->outputDevices(rescan);
+}
+
+bool PlayerEngine::setOutputDevice(const std::string& uid, std::string* message) {
+  if (!impl_ || uid.empty()) {
+    if (message) *message = "无效的输出设备";
+    return false;
+  }
+  if (!impl_->juce || impl_->out != impl_->juce.get()) {
+    if (message) *message = "当前为模拟输出，无法切换物理输出设备";
+    return false;
+  }
+  const ic::AudioDeviceInfo cur = impl_->juce->currentDeviceInfo();
+  if (cur.uid == uid) {
+    if (message) *message = "已在使用该输出设备：" + cur.name;
+    return true;
+  }
+  const auto devs = impl_->juce->outputDevices(false);
+  const ic::AudioDeviceInfo* target = nullptr;
+  for (const auto& d : devs)
+    if (d.uid == uid) { target = &d; break; }
+  if (!target) {
+    if (message) *message = "未找到输出设备（请刷新设备列表后重试）";
+    return false;
+  }
+
+  const PlayerSnapshot before = snapshot();
+  const double oldPos = before.posSec;
+  bool hadSession = false, wasDemo = false, wasPlaying = false;
+  std::string path;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    hadSession = impl_->session != nullptr;
+    wasDemo = impl_->demo;
+    path = impl_->mediaPath;
+  }
+  wasPlaying = before.playing;
+  impl_->juce->stopTestTone();
+  if (hadSession) {
+    if (before.playing) pause();
+    // 先释放 Session（含其线程/输出回调）再切换 AudioDeviceManager 设备
+    std::unique_ptr<ic::Session> old = std::move(impl_->session);
+    old.reset();
+  }
+
+  std::string err;
+  if (!impl_->juce->selectOutputDevice(uid, &err)) {
+    if (hadSession) {
+      std::string ignore;
+      const bool ok = wasDemo ? openDemo(&ignore) : openFile(path, &ignore);
+      if (ok) {
+        const PlayerSnapshot a = snapshot();
+        if (a.durationSec > 0.1 && oldPos > 0.05) seekFraction(std::min(1.0, oldPos / a.durationSec));
+      }
+    }
+    if (message) *message = "切换输出设备失败：" + err;
+    return false;
+  }
+  // 更新设备字段（此时无会话，可直接探测新设备布局）
+  probeOutputDeviceForSetup();
+  bool reopened = false;
+  std::string reopenErr;
+  if (hadSession) {
+    reopened = wasDemo ? openDemo(&reopenErr) : openFile(path, &reopenErr);
+    if (reopened) {
+      const PlayerSnapshot a = snapshot();
+      if (a.durationSec > 0.1 && oldPos > 0.05) seekFraction(std::min(1.0, oldPos / a.durationSec));
+      if (wasPlaying) play();
+    }
+  }
+  const PlayerSnapshot after = snapshot();
+  const int ch = after.deviceChannels > 0 ? after.deviceChannels : target->maxOutputChannels;
+  const int sr = after.deviceSampleRate > 0 ? after.deviceSampleRate : static_cast<int>(target->nominalSampleRate + 0.5);
+  if (message) {
+    *message = "输出设备已切换为 " + target->name + "（" + std::to_string(ch) + " ch · " + std::to_string(sr / 1000) +
+               " kHz）";
+    if (hadSession) {
+      *message += reopened ? "；当前文件已按新设备重开并保持原位置" : "；但重新打开当前文件失败：" + reopenErr;
+    }
+  }
+  return reopened || !hadSession;
 }
 
 bool PlayerEngine::canTestSpeakerSlot(int slot, std::string* reason) const {
@@ -707,10 +806,19 @@ void PlayerEngine::stopSpeakerTone() {
 }
 
 void PlayerEngine::seekFraction(double f) {
-  if (!impl_->session) return;
+  if (!impl_ || !impl_->session) return;
   f = std::clamp(f, 0.0, 1.0);
   const double durSec = impl_->durationSec;
   if (durSec <= 0.0) return;
+  if (impl_->session->decoderPreparing()) {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->pendingSeekSec = f * durSec;
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->pendingSeekSec = -1.0;
+  }
   impl_->session->seek(static_cast<int64_t>(f * durSec * 1e6));
 }
 
@@ -722,6 +830,7 @@ void PlayerEngine::close() {
     old.reset(); // 停线程/关输出（先 join 分析线程，再释放可视化分析器；不持锁，避免与回调互锁）
   }
   std::lock_guard<std::mutex> g(impl_->m);
+  impl_->pendingSeekSec = -1.0;
   impl_->vizAnalyzer.reset();
   impl_->vizLayoutPtr.reset();
   impl_->vizPrepared = false;
@@ -786,18 +895,22 @@ bool PlayerEngine::isPlaying() const {
 
 int PlayerEngine::deviceChannels() const {
   if (!impl_ || !impl_->out) return 0;
+  if (impl_->out == impl_->juce.get() && impl_->juce) return impl_->juce->currentDeviceInfo().maxOutputChannels;
   const auto d = impl_->out->devices();
   return d.empty() ? 0 : d[0].maxOutputChannels;
 }
 
 int PlayerEngine::deviceSampleRate() const {
   if (!impl_ || !impl_->out) return 0;
+  if (impl_->out == impl_->juce.get() && impl_->juce)
+    return static_cast<int>(impl_->juce->currentDeviceInfo().nominalSampleRate + 0.5);
   const auto d = impl_->out->devices();
   return d.empty() ? 0 : static_cast<int>(d[0].nominalSampleRate + 0.5);
 }
 
 std::string PlayerEngine::deviceName() const {
   if (!impl_ || !impl_->out) return {};
+  if (impl_->out == impl_->juce.get() && impl_->juce) return impl_->juce->currentDeviceInfo().name;
   const auto d = impl_->out->devices();
   return d.empty() ? std::string() : d[0].name;
 }
@@ -805,6 +918,17 @@ std::string PlayerEngine::deviceName() const {
 PlayerSnapshot PlayerEngine::snapshot() const {
   PlayerSnapshot s;
   if (!impl_) return s;
+  // JOC 异步准备完成后落地挂起的跳转（在锁外调用 Session::seek，避免跨模块持锁）
+  double pending = -1.0;
+  {
+    std::lock_guard<std::mutex> g(impl_->m);
+    if (impl_->pendingSeekSec >= 0.0 && impl_->session && !impl_->session->decoderPreparing()) {
+      pending = impl_->pendingSeekSec;
+      impl_->pendingSeekSec = -1.0;
+    }
+  }
+  if (pending >= 0.0 && impl_->session) impl_->session->seek(static_cast<int64_t>(pending * 1e6));
+
   std::lock_guard<std::mutex> g(impl_->m);
   ic::Session* se = impl_->session.get();
   s.hasSession = se != nullptr;

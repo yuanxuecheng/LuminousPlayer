@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 
 namespace lp {
 
@@ -22,44 +23,234 @@ void JuceAudioOutput::refreshInfo() {
   const auto active = d->getActiveOutputChannels();
   const int activeN = active.countNumberOfSetBits();
   const int nameN = d->getOutputChannelNames().size();
-  info_.uid = (d->getTypeName() + "/" + d->getName()).toStdString();
+  const juce::String typeName = manager_.getCurrentAudioDeviceType();
+  info_.uid = ((typeName.isNotEmpty() ? typeName : d->getTypeName()) + "/" + d->getName()).toStdString();
   info_.name = d->getName().toStdString();
+  // 实际已激活通道数（open() 会尝试激活全部物理输出通道）
   info_.maxOutputChannels = activeN > 0 ? activeN : nameN;
   info_.maxInputChannels = 0;
   info_.nominalSampleRate = d->getCurrentSampleRate();
   info_.isDefault = true;
 }
 
-std::vector<ic::AudioDeviceInfo> JuceAudioOutput::devices() {
+bool JuceAudioOutput::hasOutputDevice() const {
+  auto* d = manager_.getCurrentAudioDevice();
+  return d != nullptr && !d->getOutputChannelNames().isEmpty();
+}
+
+ic::AudioDeviceInfo JuceAudioOutput::currentDeviceInfo() const {
+  if (!cachedDevices_.empty()) {
+    for (const auto& d : cachedDevices_)
+      if (d.isDefault && (info_.uid.empty() || d.uid == info_.uid)) return d;
+  }
+  return info_;
+}
+
+void JuceAudioOutput::updateCachedCurrent() {
+  if (cachedDevices_.empty()) return;
+  for (auto& d : cachedDevices_) {
+    if (d.uid == info_.uid) {
+      d.name = info_.name;
+      d.maxOutputChannels = info_.maxOutputChannels;
+      d.nominalSampleRate = info_.nominalSampleRate;
+      d.isDefault = true;
+    } else {
+      d.isDefault = false;
+    }
+  }
+}
+
+void JuceAudioOutput::scanOutputDevices() {
+  cachedDevices_.clear();
+  auto* type = manager_.getCurrentDeviceTypeObject();
+  if (!type) {
+    refreshInfo();
+    if (info_.maxOutputChannels > 0) cachedDevices_.push_back(info_);
+    devicesScanned_ = true;
+    return;
+  }
   refreshInfo();
-  if (info_.maxOutputChannels <= 0) return {};
-  return {info_};
+  const std::string currentUid = info_.uid;
+  const std::string currentName = info_.name;
+  auto* curDev = manager_.getCurrentAudioDevice();
+  const int currentCapChannels = curDev ? curDev->getOutputChannelNames().size() : 0;
+  type->scanForDevices();
+  const auto names = type->getDeviceNames(false);
+  for (const auto& nm : names) {
+    ic::AudioDeviceInfo di;
+    di.name = nm.toStdString();
+    di.uid = ((type->getTypeName() + "/" + nm)).toStdString();
+    di.isDefault = (di.uid == currentUid);
+    if (di.name == currentName && currentCapChannels > 0) {
+      di.maxOutputChannels = currentCapChannels;
+      di.nominalSampleRate = info_.nominalSampleRate > 0.0 ? info_.nominalSampleRate : 48000.0;
+    } else {
+      int ch = 0;
+      double rate = 48000.0;
+      std::unique_ptr<juce::AudioIODevice> tmp(type->createDevice(nm, juce::String()));
+      if (tmp) {
+        juce::BigInteger twoOut;
+        twoOut.setRange(0, 2, true);
+        for (double sr : {48000.0, 44100.0, 96000.0}) {
+          const juce::String err = tmp->open(juce::BigInteger(), twoOut, sr, 512);
+          if (err.isEmpty() && tmp->isOpen()) {
+            ch = tmp->getOutputChannelNames().size();
+            rate = tmp->getCurrentSampleRate() > 0.0 ? tmp->getCurrentSampleRate() : sr;
+            tmp->close();
+            break;
+          }
+          if (tmp->isOpen()) tmp->close();
+        }
+      }
+      // 个别设备在扫描时无法短暂打开（被独占/驱动忙碌）：仍列出，声道按 2 处理并如实标称
+      di.maxOutputChannels = ch > 0 ? ch : 2;
+      di.nominalSampleRate = rate;
+    }
+    cachedDevices_.push_back(std::move(di));
+  }
+  if (cachedDevices_.empty() && info_.maxOutputChannels > 0) cachedDevices_.push_back(info_);
+  bool hasCur = false;
+  for (const auto& d : cachedDevices_) if (d.isDefault) hasCur = true;
+  if (!hasCur && info_.maxOutputChannels > 0) {
+    ic::AudioDeviceInfo cur = info_;
+    cur.maxOutputChannels = currentCapChannels > 0 ? currentCapChannels : cur.maxOutputChannels;
+    cur.isDefault = true;
+    cachedDevices_.insert(cachedDevices_.begin(), cur);
+  }
+  devicesScanned_ = true;
+}
+
+std::vector<ic::AudioDeviceInfo> JuceAudioOutput::outputDevices(bool rescan) {
+  if (rescan || !devicesScanned_) scanOutputDevices();
+  return cachedDevices_;
+}
+
+std::vector<ic::AudioDeviceInfo> JuceAudioOutput::devices() { return outputDevices(false); }
+
+bool JuceAudioOutput::selectOutputDevice(const std::string& uid, std::string* error) {
+  if (!devicesScanned_) scanOutputDevices();
+  if (info_.uid == uid) return true;
+  const ic::AudioDeviceInfo* target = nullptr;
+  for (const auto& d : cachedDevices_)
+    if (d.uid == uid) { target = &d; break; }
+  if (!target) {
+    if (error) *error = "未找到输出设备（请刷新设备列表）";
+    return false;
+  }
+  // 释放回调，避免切换设备过程中旧设备回调重入
+  if (toneAttached_) {
+    manager_.removeAudioCallback(this);
+    toneAttached_ = false;
+  }
+  running_ = false;
+  opened_ = false;
+  toneActive_.store(false, std::memory_order_release);
+
+  const auto oldSetup = manager_.getAudioDeviceSetup();
+  const juce::String devName = juce::String::fromUTF8(target->name.c_str());
+  const int wantCh = std::max(1, target->maxOutputChannels);
+
+  auto attempt = [&](bool fullChannels, double sampleRate, int buffer) {
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.outputDeviceName = devName;
+    setup.inputDeviceName = juce::String();
+    setup.useDefaultInputChannels = true;
+    if (fullChannels) {
+      juce::BigInteger bits;
+      bits.setRange(0, wantCh, true);
+      setup.outputChannels = bits;
+      setup.useDefaultOutputChannels = false;
+    } else {
+      setup.useDefaultOutputChannels = true;
+    }
+    setup.sampleRate = sampleRate;
+    setup.bufferSize = buffer;
+    return manager_.setAudioDeviceSetup(setup, true);
+  };
+
+  juce::String e = attempt(true, 48000.0, 512);
+  if (e.isNotEmpty()) e = attempt(true, 0.0, 0);
+  if (e.isNotEmpty()) e = attempt(false, 0.0, 0);
+  if (e.isNotEmpty() || manager_.getCurrentAudioDevice() == nullptr) {
+    // 回滚到原设备
+    juce::AudioDeviceManager::AudioDeviceSetup back = oldSetup;
+    if (back.outputDeviceName.isNotEmpty()) {
+      const juce::String rollbackErr = manager_.setAudioDeviceSetup(back, true);
+      (void)rollbackErr;
+    }
+    refreshInfo();
+    updateCachedCurrent();
+    err_ = e.isNotEmpty() ? e.toStdString() : std::string("failed to open output device");
+    if (error) *error = err_;
+    return false;
+  }
+  err_.clear();
+  refreshInfo();
+  // 以设备实际激活通道数与当前采样率更新缓存，供 Session/UI 使用
+  updateCachedCurrent();
+  for (auto& d : cachedDevices_) {
+    if (d.uid == info_.uid) {
+      d.maxOutputChannels = info_.maxOutputChannels;
+      d.nominalSampleRate = info_.nominalSampleRate;
+      d.isDefault = true;
+    }
+  }
+  return true;
 }
 
 bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
   if (running_) return false;
   refreshInfo();
   auto* d = manager_.getCurrentAudioDevice();
-  if (!d || info_.maxOutputChannels <= 0) {
+  if (!d || d->getOutputChannelNames().isEmpty()) {
     err_ = "no audio output device";
     return false;
   }
-  // 尽量匹配会话采样率（避免设备 44.1k 播 48k 素材产生变调）
-  if (cfg.sampleRate > 0 && std::abs(d->getCurrentSampleRate() - static_cast<double>(cfg.sampleRate)) > 0.5) {
-    const auto rates = d->getAvailableSampleRates();
-    if (rates.contains(static_cast<double>(cfg.sampleRate))) {
-      auto setup = manager_.getAudioDeviceSetup();
-      setup.sampleRate = static_cast<double>(cfg.sampleRate);
-      const auto e = manager_.setAudioDeviceSetup(setup, true);
+  // 激活全部物理输出通道 + 尽量匹配会话采样率 + 512 帧缓冲（PRD §6.10）
+  {
+    auto setup = manager_.getAudioDeviceSetup();
+    bool changed = false;
+    const int totalCh = d->getOutputChannelNames().size();
+    if (totalCh > 0) {
+      juce::BigInteger all;
+      all.setRange(0, totalCh, true);
+      if (setup.useDefaultOutputChannels || setup.outputChannels != all) {
+        setup.useDefaultOutputChannels = false;
+        setup.outputChannels = all;
+        changed = true;
+      }
+    }
+    if (cfg.sampleRate > 0 && std::abs(d->getCurrentSampleRate() - static_cast<double>(cfg.sampleRate)) > 0.5) {
+      const auto rates = d->getAvailableSampleRates();
+      if (rates.contains(static_cast<double>(cfg.sampleRate))) {
+        setup.sampleRate = static_cast<double>(cfg.sampleRate);
+        changed = true;
+      }
+    }
+    if (cfg.bufferFrames > 0 && setup.bufferSize != cfg.bufferFrames &&
+        d->getAvailableBufferSizes().contains(cfg.bufferFrames)) {
+      setup.bufferSize = cfg.bufferFrames;
+      changed = true;
+    }
+    if (changed) {
+      const auto e = manager_.setAudioDeviceSetup(setup, false);
       if (e.isNotEmpty()) err_ = e.toStdString();
       refreshInfo();
+      d = manager_.getCurrentAudioDevice();
+      if (!d || d->getOutputChannelNames().isEmpty()) {
+        err_ = "failed to reconfigure audio output device";
+        return false;
+      }
     }
   }
   cfg_ = cfg;
-  if (cfg_.channels <= 0 || cfg_.channels > info_.maxOutputChannels) cfg_.channels = info_.maxOutputChannels;
   currentRate_ = d->getCurrentSampleRate();
-  currentChannels_ = info_.maxOutputChannels;
+  currentChannels_ = d->getActiveOutputChannels().countNumberOfSetBits();
+  if (currentChannels_ <= 0) currentChannels_ = d->getOutputChannelNames().size();
+  if (currentChannels_ > 0) info_.maxOutputChannels = currentChannels_;
+  if (cfg_.channels <= 0 || cfg_.channels > currentChannels_) cfg_.channels = currentChannels_;
   opened_ = true;
+  updateCachedCurrent();
   return true;
 }
 

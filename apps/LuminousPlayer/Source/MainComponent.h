@@ -98,6 +98,11 @@ private:
   void startRoomToneQueue(bool allSpeakers);
   bool beginRoomToneSlot(int slot);
   void stopRoomTone();
+  // M13 输出设备选择：设备下拉菜单（A05 与首次引导共用）
+  void refreshOutputDevices(bool rescan);
+  void chooseOutputDevice(const std::string& uid);
+  bool handleOutputDeviceMenuClick(juce::Point<int> p);
+  void paintOutputDeviceMenu(juce::Graphics& g, juce::Rectangle<int> anchor, float fs, float sx, float sy);
   // M8 无障碍：Tab 焦点环（1.5px 金 + 3px 15% 金光）、键盘激活与 VoiceOver 文字摘要
   struct FocusTarget {
     juce::Rectangle<int> rect;
@@ -206,6 +211,12 @@ private:
   juce::String roomStatus_;
   juce::Rectangle<int> roomBtnRect_, roomCardRect_[6], roomSpeakerRect_[12];
   juce::Rectangle<int> roomStartRect_, roomRecalRect_, roomApplyRect_, roomCancelRect_;
+  std::vector<ic::AudioDeviceInfo> outputDevices_;
+  bool outputDeviceMenuOpen_ = false;
+  std::vector<juce::Rectangle<int>> outputDeviceItemRects_;
+  juce::Rectangle<int> outputDeviceMenuRect_;
+  juce::Rectangle<int> roomDeviceRect_, roomDeviceRefreshRect_, onboardDeviceRect_;
+  juce::String startupDeviceNotice_;
   juce::String playerToast_;
   juce::uint32 playerToastUntilMs_ = 0;
   // M9 工程状态：projectPath_ 空 = 未保存为工程；project_ 保存工程模板（名称/相机/分析/校准等）

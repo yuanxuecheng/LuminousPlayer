@@ -19,6 +19,12 @@ public:
   ~JuceAudioOutput() override;
 
   std::vector<ic::AudioDeviceInfo> devices() override;
+  // 枚举当前设备类型（Windows WASAPI 共享 / macOS CoreAudio）的全部输出设备；rescan=true 重新扫描
+  std::vector<ic::AudioDeviceInfo> outputDevices(bool rescan = false);
+  bool hasOutputDevice() const;
+  ic::AudioDeviceInfo currentDeviceInfo() const;
+  // 切换当前输出设备（会关闭并重开 AudioDeviceManager 设备，调用方需先停止会话）
+  bool selectOutputDevice(const std::string& uid, std::string* error = nullptr);
   bool open(const ic::OutputConfig& cfg) override;
   bool start(ic::RenderCallback cb) override;
   void stop() override;
@@ -36,6 +42,8 @@ public:
 
 private:
   void refreshInfo();
+  void scanOutputDevices();
+  void updateCachedCurrent();
   void audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels,
                                         float* const* outputChannelData, int numOutputChannels, int numSamples,
                                         const juce::AudioIODeviceCallbackContext& context) override;
@@ -43,6 +51,8 @@ private:
   void audioDeviceStopped() override;
 
   juce::AudioDeviceManager manager_;
+  std::vector<ic::AudioDeviceInfo> cachedDevices_;
+  bool devicesScanned_ = false;
   ic::AudioDeviceInfo info_{};
   ic::OutputConfig cfg_{};
   ic::RenderCallback cb_;

@@ -271,7 +271,8 @@ juce::String MainComponent::accessibleDescription() {
   } else if (engineDlg_) {
     parts.add(U8("选择播放方式：自动选择（推荐）适合大多数情况，也可强制指定引擎 A 或引擎 B。Tab 切换，Enter 激活。"));
   } else if (roomDlg_) {
-    parts.add(U8("声音从哪里出来：选择房间布局预设，逐只试音确认每只音箱的位置，再应用到当前播放。Tab 切换，Enter 激活。"));
+    parts.add(U8("声音从哪里出来：可切换输出设备并刷新设备列表，选择房间布局预设，逐只试音确认每只音箱的位置，再应用到当前播放。Tab 切换，Enter 激活。"));
+    if (outputDeviceMenuOpen_) parts.add(U8("输出设备列表已展开，可按 Tab 选择设备。"));
   } else if (engineering_) {
     parts.add(U8("工程分析：显示真实探针、响度、声场指标与通道映射。按 Tab 切换页签，Escape 退出工程模式。"));
   } else if (presentation_) {
@@ -322,6 +323,16 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     return v;
   }
   if (onboardDlg_) {
+    if (outputDeviceMenuOpen_ && onboardStep_ == 1) {
+      for (size_t i = 0; i < outputDeviceItemRects_.size() && i < outputDevices_.size(); ++i) {
+        const auto& d = outputDevices_[i];
+        const std::string uid = d.uid;
+        add(outputDeviceItemRects_[i],
+            U8("输出设备：") + juce::String::fromUTF8(d.name.c_str()) + U8("，") +
+                juce::String(std::max(1, d.maxOutputChannels)) + U8(" 声道"),
+            [this, uid] { chooseOutputDevice(uid); });
+      }
+    }
     if (onboardStep_ == 0) {
       for (int i = 0; i < kOnboardCount; ++i) {
         const auto rect = onboardOptRect_[static_cast<size_t>(i)];
@@ -341,6 +352,8 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
       }
       const auto tr = onboardToneStartRect_;
       add(tr, roomToneRunning_ ? U8("停止试音") : U8("开始逐只试音"), [this, tr] { handleOnboardClick(tr.getCentre()); });
+      const auto dv = onboardDeviceRect_;
+      add(dv, U8("选择输出设备"), [this, dv] { handleOnboardClick(dv.getCentre()); });
     } else {
       static const char* kEng[3] = {"自动选择（推荐）", "沉浸渲染 Engine A", "系统渲染 Engine B"};
       for (int i = 0; i < 3; ++i) {
@@ -371,6 +384,19 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     return v;
   }
   if (roomDlg_) {
+    if (outputDeviceMenuOpen_) {
+      for (size_t i = 0; i < outputDeviceItemRects_.size() && i < outputDevices_.size(); ++i) {
+        const auto& d = outputDevices_[i];
+        const std::string uid = d.uid;
+        add(outputDeviceItemRects_[i],
+            U8("输出设备：") + juce::String::fromUTF8(d.name.c_str()) + U8("，") +
+                juce::String(std::max(1, d.maxOutputChannels)) + U8(" 声道"),
+            [this, uid] { chooseOutputDevice(uid); });
+      }
+    }
+    const auto dv = roomDeviceRect_, rf = roomDeviceRefreshRect_;
+    add(dv, U8("选择输出设备，当前：") + engine_.snapshot().deviceName, [this, dv] { handleRoomDialogClick(dv.getCentre()); });
+    add(rf, U8("刷新输出设备列表"), [this, rf] { handleRoomDialogClick(rf.getCentre()); });
     for (int i = 0; i < 6; ++i) {
       const auto rect = roomCardRect_[i];
       add(rect, U8("房间布局预设：") + U8(kRoomCards[i].title) + U8("，") + (i < 5 ? juce::String(kRoomPresets[i]) : U8("自定义待开放")),
@@ -816,6 +842,16 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
   if (onboardDlg_) {
     const int kc = key.getKeyCode();
     const int tc = key.getTextCharacter();
+    if (outputDeviceMenuOpen_) {
+      if (key == juce::KeyPress::escapeKey) { outputDeviceMenuOpen_ = false; repaint(); return true; }
+      if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey) {
+        focusIdx_ = -1;
+        outputDeviceMenuOpen_ = false;
+        repaint();
+        return true;
+      }
+      return false; // 焦点激活由顶部通用逻辑处理（菜单项已在焦点列表）
+    }
     if (key == juce::KeyPress::escapeKey) { skipOnboarding(); return true; }
     if (onboardStep_ == 0) {
       if (tc >= '1' && tc <= '3') {
@@ -883,6 +919,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     return false;
   }
   if (roomDlg_) {
+    if (outputDeviceMenuOpen_) {
+      if (key == juce::KeyPress::escapeKey) { outputDeviceMenuOpen_ = false; repaint(); return true; }
+      return false; // 焦点激活由顶部通用逻辑处理（菜单项已在焦点列表）
+    }
     if (key == juce::KeyPress::escapeKey) { closeRoomDialog(); return true; }
     return false;
   }
@@ -1449,6 +1489,9 @@ void MainComponent::saveSettings() const {
                    : (pref == ic::EnginePreference::System ? "system" : "auto");
   o->setProperty("targetLayout", juce::String(engine_.targetLayoutPreset()));
   o->setProperty("engineMode", juce::String(mode));
+  const PlayerSnapshot snap = engine_.snapshot();
+  o->setProperty("outputDeviceUid", juce::String::fromUTF8(snap.deviceUid.c_str()));
+  o->setProperty("outputDevice", juce::String::fromUTF8(snap.deviceName.c_str()));
   o->setProperty("firstRunDone", firstRunDone_);
   const auto file = settingsStoreFile();
   const auto dir = file.getParentDirectory();
@@ -1470,6 +1513,20 @@ void MainComponent::loadSettings() {
   if (em == "immersive") engine_.setEnginePreference(ic::EnginePreference::Immersive);
   else if (em == "system") engine_.setEnginePreference(ic::EnginePreference::System);
   else if (em == "auto") engine_.setEnginePreference(ic::EnginePreference::Auto);
+  // M13 输出设备偏好：设备存在则恢复；缺失/打开失败回退系统默认并留下提示（在 A05 里如实显示）
+  const juce::String devUid = o->getProperty("outputDeviceUid").toString();
+  if (devUid.isNotEmpty()) {
+    const auto devs = engine_.outputDevices(false);
+    (void)devs;
+    std::string msg;
+    if (engine_.setOutputDevice(devUid.toStdString(), &msg)) {
+      appendLog(U8("设置"), U8("恢复输出设备：") + juce::String::fromUTF8(engine_.snapshot().deviceName.c_str()));
+    } else {
+      appendLog(U8("设置"), U8("恢复输出设备失败：") + juce::String::fromUTF8(msg.c_str()));
+      startupDeviceNotice_ = U8("上次选择的输出设备不可用，已回退系统默认设备");
+    }
+    engine_.probeOutputDeviceForSetup();
+  }
   if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
 }
 
@@ -2576,6 +2633,113 @@ void MainComponent::paintEngineDialog(juce::Graphics& g) {
   }
 }
 
+// ---------------- M13 输出设备选择（A05 / 首次引导共用） ----------------
+void MainComponent::refreshOutputDevices(bool rescan) {
+  outputDevices_ = engine_.outputDevices(rescan);
+  outputDeviceItemRects_.clear();
+  outputDeviceMenuRect_ = {};
+}
+
+void MainComponent::chooseOutputDevice(const std::string& uid) {
+  outputDeviceMenuOpen_ = false;
+  focusIdx_ = -1;
+  stopRoomTone();
+  std::string msg;
+  const bool ok = engine_.setOutputDevice(uid, &msg);
+  roomNotice_ = juce::String::fromUTF8(msg.c_str());
+  roomStatus_.clear();
+  const PlayerSnapshot snap = engine_.snapshot();
+  if (ok || snap.deviceUid == uid) {
+    saveSettings();
+    appendLog(U8("音频设备"), roomNotice_);
+  }
+  refreshOutputDevices(false);
+  refreshRoomSpeakerState();
+  if (auto* ah = getAccessibilityHandler()) {
+    ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+    juce::AccessibilityHandler::postAnnouncement(roomNotice_, juce::AccessibilityHandler::AnnouncementPriority::medium);
+  }
+  repaint();
+}
+
+bool MainComponent::handleOutputDeviceMenuClick(juce::Point<int> p) {
+  for (size_t i = 0; i < outputDeviceItemRects_.size() && i < outputDevices_.size(); ++i) {
+    if (!outputDeviceItemRects_[i].contains(p)) continue;
+    chooseOutputDevice(outputDevices_[i].uid);
+    return true;
+  }
+  return outputDeviceMenuRect_.contains(p);
+}
+
+void MainComponent::paintOutputDeviceMenu(juce::Graphics& g, juce::Rectangle<int> anchor, float fs, float sx, float sy) {
+  outputDeviceMenuRect_ = {};
+  outputDeviceItemRects_.clear();
+  if (!outputDeviceMenuOpen_) return;
+  const int W = getWidth(), H = getHeight();
+  const int menuW = std::max(anchor.getWidth(), static_cast<int>(std::lround(380.0f * sx)));
+  const int rowH = std::max(28, static_cast<int>(std::lround(36.0f * sy)));
+  const int pad = std::max(6, static_cast<int>(std::lround(8.0f * sy)));
+  const int n = static_cast<int>(outputDevices_.size());
+  const int topY = anchor.getBottom() + std::max(4, static_cast<int>(std::lround(6.0f * sy)));
+  const int maxRows = std::max(1, (H - topY - 12 - 2 * pad) / rowH);
+  const bool overflow = n > maxRows;
+  const int shown = std::min(n, std::min(maxRows, 12));
+  const int rows = std::max(1, shown + (overflow ? 1 : 0));
+  const int menuH = pad * 2 + rows * rowH;
+  int menuY = topY;
+  if (menuY + menuH > H - 8) menuY = std::max(8, H - 8 - menuH);
+  const int menuX = std::clamp(anchor.getRight() - menuW, 8, std::max(8, W - 8 - menuW));
+  const juce::Rectangle<int> menu(menuX, menuY, menuW, menuH);
+  outputDeviceMenuRect_ = menu;
+
+  g.setColour(hex(0x0E0B09, 0.985f));
+  g.fillRoundedRectangle(menu.toFloat(), 12.0f * fs);
+  g.setColour(gold3.withAlpha(0.70f));
+  g.drawRoundedRectangle(menu.toFloat().reduced(0.5f), 12.0f * fs, 1.0f);
+
+  const PlayerSnapshot snap = engine_.snapshot();
+  if (n == 0) {
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 14.0f, 0.02f));
+    g.drawText(U8("未检测到输出设备，请检查系统音频设备后点「刷新」"),
+               juce::Rectangle<int>(menuX + pad * 2, menuY + pad, menuW - pad * 4, rowH),
+               juce::Justification::centredLeft, true);
+    return;
+  }
+  for (int i = 0; i < shown; ++i) {
+    const auto& d = outputDevices_[static_cast<size_t>(i)];
+    const juce::Rectangle<int> row(menuX + pad, menuY + pad + i * rowH, menuW - 2 * pad, rowH);
+    outputDeviceItemRects_.push_back(row);
+    const bool sel = d.isDefault || (!snap.deviceUid.empty() && d.uid == snap.deviceUid);
+    if (sel) {
+      g.setColour(gold2.withAlpha(0.16f));
+      g.fillRoundedRectangle(row.toFloat().reduced(1.0f), 8.0f * fs);
+      g.setColour(gold1);
+      g.fillEllipse(static_cast<float>(row.getX()) + 10.0f * sx, static_cast<float>(row.getCentreY()) - 3.5f * fs,
+                    7.0f * fs, 7.0f * fs);
+    }
+    const juce::String nm = juce::String::fromUTF8(d.name.c_str());
+    const juce::String detail = juce::String(std::max(1, d.maxOutputChannels)) + U8(" ch · ") +
+                                juce::String(static_cast<int>(d.nominalSampleRate + 0.5) / 1000) + U8(" kHz");
+    const int detailW = static_cast<int>(std::lround(104.0f * sx));
+    g.setColour(sel ? textGold : textPrimary);
+    g.setFont(sans(fs * 14.5f, 0.02f));
+    g.drawFittedText(nm, row.withTrimmedLeft(sel ? 24 : 10).withTrimmedRight(detailW + 8).reduced(0, 1),
+                     juce::Justification::centredLeft, 1);
+    g.setColour(sel ? textGold.withAlpha(0.9f) : textMuted);
+    g.setFont(mono(fs * 12.5f, 0.01f));
+    g.drawText(detail, row.withTrimmedRight(10), juce::Justification::centredRight, false);
+  }
+  if (overflow) {
+    const int y = menuY + pad + shown * rowH;
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 13.0f, 0.02f));
+    g.drawText(U8("还有 ") + juce::String(n - shown) + U8(" 台设备未显示"),
+               juce::Rectangle<int>(menuX + pad * 2, y, menuW - pad * 4, rowH),
+               juce::Justification::centredLeft, false);
+  }
+}
+
 void MainComponent::openRoomDialog() {
   if (view_ != View::Player || presentation_ || engineering_ || roomDlg_ || engineDlg_) return;
   focusIdx_ = -1;
@@ -2583,8 +2747,11 @@ void MainComponent::openRoomDialog() {
   if (before.playing) engine_.pause();
   stopRoomTone();
   roomChoice_ = roomPresetIndex(engine_.targetLayoutPreset());
-  roomNotice_.clear();
+  roomNotice_ = startupDeviceNotice_;
+  startupDeviceNotice_.clear();
   roomStatus_.clear();
+  outputDeviceMenuOpen_ = false;
+  refreshOutputDevices(true);
   roomDlg_ = true;
   refreshRoomSpeakerState();
   // GL 子 HWND 会盖住自绘对话框，打开期间隐藏（与 A04 相同处理）
@@ -2596,6 +2763,7 @@ void MainComponent::closeRoomDialog() {
   if (!roomDlg_) return;
   focusIdx_ = -1;
   stopRoomTone();
+  outputDeviceMenuOpen_ = false;
   roomDlg_ = false;
   syncVizLayout();
   if (viz_) {
@@ -2658,6 +2826,27 @@ void MainComponent::startRoomToneQueue(bool allSpeakers) {
 }
 
 void MainComponent::handleRoomDialogClick(juce::Point<int> p) {
+  if (outputDeviceMenuOpen_) {
+    if (handleOutputDeviceMenuClick(p)) return;
+    outputDeviceMenuOpen_ = false;
+    repaint();
+    return;
+  }
+  if (roomDeviceRect_.contains(p)) {
+    stopRoomTone();
+    outputDeviceMenuOpen_ = true;
+    repaint();
+    return;
+  }
+  if (roomDeviceRefreshRect_.contains(p)) {
+    stopRoomTone();
+    refreshOutputDevices(true);
+    roomStatus_.clear();
+    roomNotice_ = U8("已刷新输出设备列表（") + juce::String(static_cast<int>(outputDevices_.size())) + U8(" 台）");
+    refreshRoomSpeakerState();
+    repaint();
+    return;
+  }
   for (int i = 0; i < 6; ++i) {
     if (!roomCardRect_[i].contains(p)) continue;
     if (i == 5) {
@@ -2746,16 +2935,45 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
   auto C = [=](float x, float y, float ww, float hh) { return R(dx + x, dy + y, ww, hh); };
   fillPanel(g, C(0, 0, 980, 700), 16.0f * fs, 0.96f);
 
+  const PlayerSnapshot s = engine_.snapshot();
+  const juce::String devName = s.deviceName.empty() ? U8("系统默认设备") : juce::String::fromUTF8(s.deviceName.c_str());
+
   g.setColour(textPrimary);
   g.setFont(serif(fs * 26.0f, 0.08f));
-  g.drawText(U8("声音从哪里出来"), C(48, 38, 600, 40), juce::Justification::centredLeft, false);
+  g.drawText(U8("声音从哪里出来"), C(48, 38, 500, 40), juce::Justification::centredLeft, false);
   g.setColour(textMuted);
   g.setFont(sans(fs * 14.0f, 0.02f));
-  g.drawText(U8("选择与你房间相符的布局，稍后可在设置里细调"), C(48, 84, 760, 24), juce::Justification::centredLeft, false);
+  g.drawText(U8("选择输出设备与房间布局，稍后可在设置里细调"), C(48, 84, 530, 24), juce::Justification::centredLeft, false);
   g.setColour(hairline);
   g.fillRect(C(48, 130, 884, 1));
 
-  const PlayerSnapshot s = engine_.snapshot();
+  // M13 输出设备选择按钮（顶栏右侧）+ 刷新
+  {
+    const auto db = C(596, 44, 268, 38);
+    roomDeviceRect_ = db.toNearestInt();
+    const bool open = outputDeviceMenuOpen_;
+    g.setColour(open ? hex(0x241A12) : hex(0x120F0C, 0.92f));
+    g.fillRoundedRectangle(db, 8.0f * fs);
+    g.setColour(open ? gold1.withAlpha(0.9f) : gold3.withAlpha(0.5f));
+    g.drawRoundedRectangle(db.reduced(0.5f), 8.0f * fs, 1.0f);
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 11.5f, 0.02f));
+    g.drawText(U8("输出设备 ▾"), db.withTrimmedLeft(10.0f * sx).withTrimmedTop(3.0f * sy).withHeight(14.0f * sy),
+               juce::Justification::centredLeft, false);
+    g.setColour(textPrimary);
+    g.setFont(sans(fs * 14.0f, 0.02f));
+    g.drawFittedText(devName, db.withTrimmedLeft(10.0f * sx).withTrimmedRight(8.0f * sx).withTrimmedTop(17.0f * sy).toNearestInt(),
+                     juce::Justification::centredLeft, 1);
+    const auto rb = C(870, 44, 62, 38);
+    roomDeviceRefreshRect_ = rb.toNearestInt();
+    g.setColour(hex(0x120F0C, 0.92f));
+    g.fillRoundedRectangle(rb, 8.0f * fs);
+    g.setColour(gold2.withAlpha(0.5f));
+    g.drawRoundedRectangle(rb.reduced(0.5f), 8.0f * fs, 1.0f);
+    g.setColour(gold1);
+    g.setFont(sans(fs * 13.5f, 0.03f));
+    g.drawText(U8("刷新"), rb, juce::Justification::centred, false);
+  }
 
   // ---- 6 张布局卡（3×2）----
   for (int i = 0; i < 6; ++i) {
@@ -3017,14 +3235,18 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
       g.drawText(U8("应用"), apply, juce::Justification::centred, false);
     }
   }
+  paintOutputDeviceMenu(g, roomDeviceRect_, fs, sx, sy);
 }
 
 void MainComponent::openOnboarding() {
   if (onboardDlg_) return;
   focusIdx_ = -1;
   stopRoomTone();
-  // 未打开任何文件时也探测一次默认输出设备，供「逐只试音」真实映射物理通道
+  // 未打开任何文件时也探测一次当前输出设备，供「选择设备 / 逐只试音」真实映射物理通道
+  outputDeviceMenuOpen_ = false;
+  engine_.outputDevices(true);
   engine_.probeOutputDeviceForSetup();
+  refreshOutputDevices(false);
   onboardDlg_ = true;
   onboardStep_ = 0;
   onboardChoice_ = onboardIndexForPreset(engine_.targetLayoutPreset());
@@ -3044,6 +3266,7 @@ void MainComponent::setOnboardStep(int step) {
   if (target == onboardStep_) return;
   focusIdx_ = -1;
   stopRoomTone();
+  outputDeviceMenuOpen_ = false;
   roomNotice_.clear();
   roomStatus_.clear();
   onboardStep_ = target;
@@ -3067,6 +3290,7 @@ void MainComponent::setOnboardStep(int step) {
 void MainComponent::finishOnboarding() {
   focusIdx_ = -1;
   stopRoomTone();
+  outputDeviceMenuOpen_ = false;
   const std::string preset = kOnboardPresets[std::clamp(onboardChoice_, 0, kOnboardCount - 1)];
   const ic::EnginePreference pref = onboardEngineChoice_ == 1 ? ic::EnginePreference::Immersive
                                    : (onboardEngineChoice_ == 2 ? ic::EnginePreference::System : ic::EnginePreference::Auto);
@@ -3088,6 +3312,7 @@ void MainComponent::finishOnboarding() {
 void MainComponent::skipOnboarding() {
   focusIdx_ = -1;
   stopRoomTone();
+  outputDeviceMenuOpen_ = false;
   firstRunDone_ = true;
   saveSettings();
   onboardDlg_ = false;
@@ -3099,6 +3324,12 @@ void MainComponent::skipOnboarding() {
 }
 
 void MainComponent::handleOnboardClick(juce::Point<int> p) {
+  if (outputDeviceMenuOpen_) {
+    if (handleOutputDeviceMenuClick(p)) return;
+    outputDeviceMenuOpen_ = false;
+    repaint();
+    return;
+  }
   if (onboardSkipRect_.contains(p)) { skipOnboarding(); return; }
   if (onboardPrevRect_.contains(p)) {
     if (onboardStep_ > 0) setOnboardStep(onboardStep_ - 1);
@@ -3135,6 +3366,12 @@ void MainComponent::handleOnboardClick(juce::Point<int> p) {
     return;
   }
   if (onboardStep_ == 1) {
+    if (onboardDeviceRect_.contains(p)) {
+      stopRoomTone();
+      outputDeviceMenuOpen_ = true;
+      repaint();
+      return;
+    }
     const auto slots = roomSpeakerSlots(roomChoice_);
     for (int i = 0; i < 12; ++i) {
       if (!roomSpeakerRect_[i].contains(p)) continue;
@@ -3180,6 +3417,7 @@ void MainComponent::paintOnboardDialog(juce::Graphics& g) {
   const float dx = (1440.0f - 860.0f) * 0.5f, dy = (900.0f - 600.0f) * 0.5f;
   auto C = [=](float x, float y, float ww, float hh) { return R(dx + x, dy + y, ww, hh); };
   fillPanel(g, C(0, 0, 860, 600), 18.0f * fs, 0.97f);
+  if (onboardStep_ != 1) onboardDeviceRect_ = {};
 
   // 顶部步骤条 + 跳过引导（适老化：步骤、说明与按钮字号整体上调）
   g.setColour(gold2);
@@ -3323,18 +3561,28 @@ void MainComponent::paintOnboardDialog(juce::Graphics& g) {
     const int devCh = s.deviceChannels > 0 ? s.deviceChannels : 2;
     g.setColour(textSecondary);
     g.setFont(sans(fs * 16.5f, 0.03f));
-    g.drawText(U8("输出设备：") + devName, C(68, 170, 520, 26), juce::Justification::centredLeft, true);
+    g.drawFittedText(U8("输出设备：") + devName, C(68, 168, 590, 28).toNearestInt(), juce::Justification::centredLeft, 1);
+    // M13 输出设备选择（下拉列表，复用 A05 设备菜单）
+    const auto db = C(668, 173, 128, 38);
+    onboardDeviceRect_ = db.toNearestInt();
+    g.setColour(outputDeviceMenuOpen_ ? hex(0x241A12) : hex(0x1A1511, 0.94f));
+    g.fillRoundedRectangle(db, 8.0f * fs);
+    g.setColour(outputDeviceMenuOpen_ ? gold1.withAlpha(0.9f) : gold2.withAlpha(0.6f));
+    g.drawRoundedRectangle(db.reduced(0.5f), 8.0f * fs, 1.0f);
+    g.setColour(gold1);
+    g.setFont(sans(fs * 14.5f, 0.03f));
+    g.drawText(U8("选择设备 ▾"), db, juce::Justification::centred, false);
     g.setColour(routableCount > 0 ? textGold : textMuted);
-    g.setFont(mono(fs * 15.0f, 0.01f));
-    g.drawText(juce::String(devCh) + U8(" ch · 本布局可试 ") + juce::String(routableCount) + U8(" / ") +
-                   juce::String(static_cast<int>(slots.size())) + U8(" 只"),
-               C(490, 170, 302, 26), juce::Justification::centredRight, false);
+    g.setFont(mono(fs * 14.0f, 0.01f));
+    g.drawText(juce::String(devCh) + U8(" ch · 可试 ") + juce::String(routableCount) + U8("/") +
+                   juce::String(static_cast<int>(slots.size())),
+               C(68, 200, 224, 24), juce::Justification::centredLeft, false);
     g.setColour(textMuted);
-    g.setFont(sans(fs * 14.5f, 0.02f));
+    g.setFont(sans(fs * 14.0f, 0.02f));
     const juce::String devLine = routableCount < static_cast<int>(slots.size())
-        ? U8("当前输出设备未覆盖的声道显示为灰色，不会出声（不是故障）；接入多声道声卡后会按真实通道逐只点亮。")
-        : U8("当前设备已覆盖所选布局的全部声道，可以逐只试音。");
-    g.drawText(devLine, C(68, 200, 724, 24), juce::Justification::centredLeft, true);
+        ? U8("未覆盖的声道显示为灰色，不会出声（不是故障）")
+        : U8("当前设备已覆盖所选布局的全部声道");
+    g.drawText(devLine, C(300, 200, 492, 24), juce::Justification::centredLeft, true);
 
     // 扬声器槽位（最多 12 个，6 列 × 2 行）
     for (int i = 0; i < 12; ++i) roomSpeakerRect_[i] = {};
@@ -3473,6 +3721,7 @@ void MainComponent::paintOnboardDialog(juce::Graphics& g) {
   onboardNextRect_ = nb.toNearestInt();
   static const char* kNextLabels[3] = {"下一步：试音 →", "下一步：完成 →", "开始聆听"};
   drawPrimary(nb, U8(kNextLabels[onboardStep_]));
+  if (onboardStep_ == 1) paintOutputDeviceMenu(g, onboardDeviceRect_, fs, sx, sy);
 }
 
 void MainComponent::handleEngineeringClick(juce::Point<int> p) {

@@ -2,6 +2,7 @@
 #include <luminous/AudioVisualData.h>
 #include <luminous/SpeakerLayout.h>
 
+#include <ic/backend.h>
 #include <ic/meter_frame.h>
 #include <ic/types.h>
 
@@ -116,8 +117,11 @@ public:
   bool setTargetLayout(const std::string& preset, std::string* message = nullptr);
   // A05 逐只试音：slot 为 12 槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr；
   // 按设备实际通道名直接映射到物理输出通道（与当前文件源布局无关）
-  // M8 首次引导：未打开文件时也探测一次当前默认输出设备的通道布局，供逐只试音使用
+  // M8 首次引导：未打开文件时也探测一次当前输出设备的通道布局，供逐只试音使用
   void probeOutputDeviceForSetup();
+  // M13 输出设备选择：枚举/切换真实输出设备；切换时安全重开当前会话并保持位置（与应用布局一致：保持暂停）
+  std::vector<ic::AudioDeviceInfo> outputDevices(bool rescan = false);
+  bool setOutputDevice(const std::string& uid, std::string* message = nullptr);
   bool canTestSpeakerSlot(int slot, std::string* reason = nullptr) const;
   bool startSpeakerTone(int slot, double durationSec = 1.1, std::string* reason = nullptr);
   void stopSpeakerTone();
