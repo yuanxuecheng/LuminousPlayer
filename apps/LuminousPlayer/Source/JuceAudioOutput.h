@@ -43,6 +43,14 @@ public:
   void stopTestTone();
   bool testToneActive() const { return toneActive_.load(std::memory_order_acquire); }
 
+  // M16 A05 声学回环校准：向所有物理输出通道播放短线性扫频（独立于 Session 播放回调与主音量，静音也可测量）
+  bool startCalibrationChirp(double durationSec = 0.15, double f0 = 800.0, double f1 = 3200.0,
+                             float amplitude = 0.28f);
+  void stopCalibrationChirp();
+  bool calibrationChirpActive() const { return chirpActive_.load(std::memory_order_acquire); }
+  // 首样本预计发声道时刻（单调秒 = 首次输出回调时刻 + 驱动报告的输出延迟）；未开始返回 0
+  double calibrationChirpOutputStartSec() const { return chirpOutputStartSec_.load(std::memory_order_acquire); }
+
 private:
   void refreshInfo();
   void scanOutputDevices();
@@ -75,6 +83,13 @@ private:
   std::atomic<float> toneGain_{0.08f};
   std::atomic<float> masterGain_{1.0f};
   float appliedGain_ = 1.0f; // 仅音频线程读写，用于块内平滑防爆音
+  // M16 回环校准扫频：chirpSamples_ 仅在 chirpActive_==false 时由 UI 线程写入；RT 回调只读
+  std::vector<float> chirpSamples_;
+  std::atomic<bool> chirpActive_{false};
+  std::atomic<int> chirpIndex_{0};
+  std::atomic<bool> chirpStartRecorded_{false};
+  std::atomic<double> chirpOutputStartSec_{0.0};
+  std::atomic<double> outputLatencySec_{0.0};
 };
 
 } // namespace lp

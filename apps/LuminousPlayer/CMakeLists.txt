@@ -13,6 +13,9 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/luminous-viz
 set(LP_APP_COMMON_SOURCES
   Source/JuceAudioOutput.cpp
   Source/JuceAudioOutput.h
+  Source/CalibrationModel.h
+  Source/LoopbackCalibrator.cpp
+  Source/LoopbackCalibrator.h
   Source/PlayerEngine.cpp
   Source/PlayerEngine.h
   Source/LuminousVizView.cpp

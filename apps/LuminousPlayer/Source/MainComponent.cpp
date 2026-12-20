@@ -272,8 +272,9 @@ juce::String MainComponent::accessibleDescription() {
   } else if (engineDlg_) {
     parts.add(U8("选择播放方式：自动选择（推荐）适合大多数情况，也可强制指定引擎 A 或引擎 B。Tab 切换，Enter 激活。"));
   } else if (roomDlg_) {
-    parts.add(U8("声音从哪里出来：可切换输出设备并刷新设备列表，选择房间布局预设，逐只试音确认每只音箱的位置，再应用到当前播放。Tab 切换，Enter 激活。"));
+    parts.add(U8("声音从哪里出来：可切换输出设备并刷新设备列表，选择房间布局预设，逐只试音确认每只音箱的位置，选择回环输入设备并开始声学回环延迟校准，再应用到当前播放。Tab 切换，Enter 激活。"));
     if (outputDeviceMenuOpen_) parts.add(U8("输出设备列表已展开，可按 Tab 选择设备。"));
+    if (inputDeviceMenuOpen_) parts.add(U8("回环输入设备列表已展开，可按 Tab 选择设备。"));
   } else if (engineering_) {
     parts.add(U8("工程分析：显示真实探针、响度、声场指标与通道映射。按 Tab 切换页签，Escape 退出工程模式。"));
   } else if (presentation_) {
@@ -387,6 +388,14 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     return v;
   }
   if (roomDlg_) {
+    if (inputDeviceMenuOpen_) {
+      for (size_t i = 0; i < inputDeviceItemRects_.size() && i < inputDevices_.size(); ++i) {
+        const std::string nm = inputDevices_[i].name;
+        add(inputDeviceItemRects_[i],
+            U8("回环输入设备：") + juce::String::fromUTF8(nm.c_str()) + (inputDevices_[i].isDefault ? U8("，默认输入") : ""),
+            [this, nm] { chooseInputDevice(nm); });
+      }
+    }
     if (outputDeviceMenuOpen_) {
       for (size_t i = 0; i < outputDeviceItemRects_.size() && i < outputDevices_.size(); ++i) {
         const auto& d = outputDevices_[i];
@@ -397,9 +406,14 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
             [this, uid] { chooseOutputDevice(uid); });
       }
     }
-    const auto dv = roomDeviceRect_, rf = roomDeviceRefreshRect_;
+    const auto dv = roomDeviceRect_, rf = roomDeviceRefreshRect_, ri = roomInputRect_, cs = roomCalibStartRect_;
     add(dv, U8("选择输出设备，当前：") + engine_.snapshot().deviceName, [this, dv] { handleRoomDialogClick(dv.getCentre()); });
     add(rf, U8("刷新输出设备列表"), [this, rf] { handleRoomDialogClick(rf.getCentre()); });
+    add(ri, U8("选择回环输入设备，当前：") +
+                (roomInputName_.empty() ? juce::String(U8("未检测到输入设备")) : juce::String::fromUTF8(roomInputName_.c_str())),
+        [this, ri] { handleRoomDialogClick(ri.getCentre()); });
+    add(cs, roomCalibWaiting_ ? U8("取消回环校准") : U8("开始声学回环延迟校准"),
+        [this, cs] { handleRoomDialogClick(cs.getCentre()); });
     for (int i = 0; i < 6; ++i) {
       const auto rect = roomCardRect_[i];
       add(rect, U8("房间布局预设：") + U8(kRoomCards[i].title) + U8("，") + (i < 5 ? juce::String(kRoomPresets[i]) : U8("自定义待开放")),
@@ -414,7 +428,7 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     }
     const auto st = roomStartRect_, rc = roomRecalRect_, ap = roomApplyRect_, cc = roomCancelRect_;
     add(st, U8("逐只试音"), [this, st] { handleRoomDialogClick(st.getCentre()); });
-    add(rc, U8("重新校准"), [this, rc] { handleRoomDialogClick(rc.getCentre()); });
+    add(rc, U8("重读驱动延迟"), [this, rc] { handleRoomDialogClick(rc.getCentre()); });
     add(ap, U8("应用目标布局"), [this, ap] { handleRoomDialogClick(ap.getCentre()); });
     add(cc, U8("取消"), [this, cc] { handleRoomDialogClick(cc.getCentre()); });
     return v;
@@ -547,6 +561,39 @@ void MainComponent::timerCallback() {
   demo_ = s.demo;
   posSec_ = s.posSec;
   durSec_ = s.durationSec;
+  // M16 A05 回环校准完成/失败：成功结果写入 settings 并更新面板；失败只显示原因、不覆盖上次成功校准
+  if (roomDlg_ && roomCalibWaiting_) {
+    if (s.loopbackDone) {
+      roomCalibWaiting_ = false;
+      roomCalibDelayMs_ = s.loopbackDelayMs;
+      roomCalibCorr_ = s.loopbackCorrelation;
+      roomCalibError_.clear();
+      savedLoopbackDelayMs_ = s.loopbackDelayMs;
+      savedLoopbackCorr_ = s.loopbackCorrelation;
+      savedLoopbackInput_ = juce::String::fromUTF8(s.loopbackInputName.c_str());
+      saveSettings();
+      roomNotice_ = U8("回环校准完成：") + juce::String(s.loopbackDelayMs, 1) + U8(" ms（输入 ") +
+                    savedLoopbackInput_ + U8("）");
+      appendLog(U8("A05"), U8("回环校准完成：实测 ") + juce::String(s.loopbackDelayMs, 2) + U8(" ms，相关 ") +
+                               juce::String(s.loopbackCorrelation, 3) + U8("，输入 ") + savedLoopbackInput_ +
+                               U8("，输入采样率 ") + juce::String(s.loopbackInputSampleRate, 0) + U8(" Hz"));
+      if (auto* ah = getAccessibilityHandler())
+        ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+      juce::AccessibilityHandler::postAnnouncement(roomNotice_, juce::AccessibilityHandler::AnnouncementPriority::medium);
+      repaint();
+    } else if (s.loopbackFailed) {
+      roomCalibWaiting_ = false;
+      roomCalibError_ = juce::String::fromUTF8(s.loopbackMessage.c_str());
+      if (roomCalibError_.isEmpty()) roomCalibError_ = U8("未检测到有效的回环扫频");
+      roomNotice_ = U8("回环校准失败：") + roomCalibError_;
+      appendLog(U8("A05"), U8("回环校准失败：") + roomCalibError_);
+      if (auto* ah = getAccessibilityHandler())
+        ah->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
+      juce::AccessibilityHandler::postAnnouncement(U8("回环校准失败：") + roomCalibError_,
+                                                   juce::AccessibilityHandler::AnnouncementPriority::medium);
+      repaint();
+    }
+  }
   if (s.hasSession) {
     const juce::String name = juce::String::fromUTF8(s.trackName.c_str());
     if (name.isNotEmpty()) trackName_ = name;
@@ -1028,6 +1075,16 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
     return false;
   }
   if (roomDlg_) {
+    if (inputDeviceMenuOpen_) {
+      if (key == juce::KeyPress::escapeKey) { inputDeviceMenuOpen_ = false; repaint(); return true; }
+      if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey) {
+        focusIdx_ = -1;
+        inputDeviceMenuOpen_ = false;
+        repaint();
+        return true;
+      }
+      return false; // 焦点激活由顶部通用逻辑处理（菜单项已在焦点列表）
+    }
     if (outputDeviceMenuOpen_) {
       if (key == juce::KeyPress::escapeKey) { outputDeviceMenuOpen_ = false; repaint(); return true; }
       return false; // 焦点激活由顶部通用逻辑处理（菜单项已在焦点列表）
@@ -1608,6 +1665,10 @@ void MainComponent::saveSettings() const {
   o->setProperty("volume", static_cast<double>(lp::ui::clampVolume(volume_)));
   o->setProperty("muted", muted_);
   o->setProperty("firstRunDone", firstRunDone_);
+  // M16 A05 回环校准结果（仅成功结果持久化；未校准不写或保持缺省）
+  o->setProperty("loopbackDelayMs", savedLoopbackDelayMs_);
+  o->setProperty("loopbackCorrelation", savedLoopbackCorr_);
+  o->setProperty("loopbackInput", savedLoopbackInput_);
   const auto file = settingsStoreFile();
   const auto dir = file.getParentDirectory();
   if (!dir.exists()) dir.createDirectory();
@@ -1652,6 +1713,24 @@ void MainComponent::loadSettings() {
   engine_.setVolume(volume_);
   engine_.setMuted(muted_);
   if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
+  // M16 A05 回环校准历史（缺失/非法视为未校准；加载值用于 A05 面板展示）
+  if (o->hasProperty("loopbackDelayMs")) {
+    const auto dv = o->getProperty("loopbackDelayMs");
+    if (dv.isDouble() || dv.isInt() || dv.isInt64()) {
+      const double ms = static_cast<double>(dv);
+      if (std::isfinite(ms) && ms >= 0.0 && ms <= 2000.0) savedLoopbackDelayMs_ = ms;
+    }
+  }
+  if (o->hasProperty("loopbackCorrelation")) {
+    const auto cv = o->getProperty("loopbackCorrelation");
+    if (cv.isDouble() || cv.isInt() || cv.isInt64()) {
+      const double c = static_cast<double>(cv);
+      if (std::isfinite(c) && c >= 0.0 && c <= 1.0) savedLoopbackCorr_ = c;
+    }
+  }
+  savedLoopbackInput_ = o->getProperty("loopbackInput").toString();
+  roomCalibDelayMs_ = savedLoopbackDelayMs_;
+  roomCalibCorr_ = savedLoopbackCorr_;
 }
 
 juce::File MainComponent::settingsStoreFile() const {
@@ -2916,6 +2995,141 @@ void MainComponent::paintOutputDeviceMenu(juce::Graphics& g, juce::Rectangle<int
   }
 }
 
+// ---------------- M16 A05 声学回环延迟校准 ----------------
+void MainComponent::refreshInputDevices() {
+  inputDevices_ = engine_.inputDevices();
+  inputDeviceItemRects_.clear();
+  inputDeviceMenuRect_ = {};
+  auto contains = [this](const std::string& nm) {
+    for (const auto& d : inputDevices_)
+      if (d.name == nm) return true;
+    return false;
+  };
+  if (!roomInputName_.empty() && contains(roomInputName_)) return;
+  roomInputName_.clear();
+  if (savedLoopbackInput_.isNotEmpty() && contains(savedLoopbackInput_.toStdString())) {
+    roomInputName_ = savedLoopbackInput_.toStdString();
+    return;
+  }
+  for (const auto& d : inputDevices_) {
+    if (d.isDefault) {
+      roomInputName_ = d.name;
+      return;
+    }
+  }
+  if (!inputDevices_.empty()) roomInputName_ = inputDevices_.front().name;
+}
+
+void MainComponent::chooseInputDevice(const std::string& name) {
+  inputDeviceMenuOpen_ = false;
+  focusIdx_ = -1;
+  if (name != roomInputName_) {
+    roomInputName_ = name;
+    roomCalibError_.clear();
+    appendLog(U8("A05"), U8("选择回环输入设备：") + juce::String::fromUTF8(name.c_str()));
+  }
+  repaint();
+}
+
+bool MainComponent::handleInputDeviceMenuClick(juce::Point<int> p) {
+  for (size_t i = 0; i < inputDeviceItemRects_.size() && i < inputDevices_.size(); ++i) {
+    if (!inputDeviceItemRects_[i].contains(p)) continue;
+    chooseInputDevice(inputDevices_[i].name);
+    return true;
+  }
+  return inputDeviceMenuRect_.contains(p);
+}
+
+void MainComponent::paintInputDeviceMenu(juce::Graphics& g, float fs, float sx, float sy) {
+  inputDeviceMenuRect_ = {};
+  inputDeviceItemRects_.clear();
+  if (!inputDeviceMenuOpen_) return;
+  const int W = getWidth(), H = getHeight();
+  const auto anchor = roomInputRect_;
+  const int menuW = std::max(anchor.getWidth(), static_cast<int>(std::lround(320.0f * sx)));
+  const int rowH = std::max(28, static_cast<int>(std::lround(34.0f * sy)));
+  const int pad = std::max(6, static_cast<int>(std::lround(8.0f * sy)));
+  const int n = static_cast<int>(inputDevices_.size());
+  const int shown = std::min(n, 8);
+  const int rows = std::max(1, shown);
+  const int menuH = pad * 2 + rows * rowH;
+  const int gap = std::max(4, static_cast<int>(std::lround(6.0f * sy)));
+  // 面板位于对话框右下，菜单优先向上展开
+  int menuY = anchor.getY() - menuH - gap;
+  if (menuY < 8) menuY = std::min(std::max(8, anchor.getBottom() + gap), std::max(8, H - 8 - menuH));
+  const int menuX = std::clamp(anchor.getRight() - menuW, 8, std::max(8, W - 8 - menuW));
+  const juce::Rectangle<int> menu(menuX, menuY, menuW, menuH);
+  inputDeviceMenuRect_ = menu;
+
+  g.setColour(hex(0x0E0B09, 0.985f));
+  g.fillRoundedRectangle(menu.toFloat(), 12.0f * fs);
+  g.setColour(gold3.withAlpha(0.70f));
+  g.drawRoundedRectangle(menu.toFloat().reduced(0.5f), 12.0f * fs, 1.0f);
+  if (n == 0) {
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 13.5f, 0.02f));
+    g.drawText(U8("未检测到回环输入设备"), juce::Rectangle<int>(menuX + pad * 2, menuY + pad, menuW - pad * 4, rowH),
+               juce::Justification::centredLeft, true);
+    return;
+  }
+  for (int i = 0; i < shown; ++i) {
+    const auto& d = inputDevices_[static_cast<size_t>(i)];
+    const juce::Rectangle<int> row(menuX + pad, menuY + pad + i * rowH, menuW - 2 * pad, rowH);
+    inputDeviceItemRects_.push_back(row);
+    const bool sel = d.name == roomInputName_;
+    if (sel) {
+      g.setColour(gold2.withAlpha(0.16f));
+      g.fillRoundedRectangle(row.toFloat().reduced(1.0f), 8.0f * fs);
+      g.setColour(gold1);
+      g.fillEllipse(static_cast<float>(row.getX()) + 10.0f * sx, static_cast<float>(row.getCentreY()) - 3.5f * fs,
+                    7.0f * fs, 7.0f * fs);
+    }
+    const juce::String nm = juce::String::fromUTF8(d.name.c_str());
+    const int rightW = d.isDefault ? static_cast<int>(std::lround(76.0f * sx)) : 8;
+    g.setColour(sel ? textGold : textPrimary);
+    g.setFont(sans(fs * 14.0f, 0.02f));
+    g.drawFittedText(nm, row.withTrimmedLeft(sel ? 24 : 10).withTrimmedRight(rightW).reduced(0, 1),
+                     juce::Justification::centredLeft, 1);
+    if (d.isDefault) {
+      g.setColour(sel ? textGold.withAlpha(0.85f) : textMuted);
+      g.setFont(sans(fs * 11.5f, 0.02f));
+      g.drawText(U8("默认输入"), row.withTrimmedRight(10), juce::Justification::centredRight, false);
+    }
+  }
+}
+
+void MainComponent::startOrCancelLoopbackCalibration() {
+  stopRoomTone();
+  if (roomCalibWaiting_) {
+    engine_.cancelLoopbackCalibration();
+    roomCalibWaiting_ = false;
+    roomCalibError_.clear();
+    roomNotice_ = U8("已取消回环校准");
+    appendLog(U8("A05"), roomNotice_);
+    repaint();
+    return;
+  }
+  if (roomInputName_.empty()) {
+    roomCalibError_ = U8("未检测到可用的回环输入设备");
+    repaint();
+    return;
+  }
+  roomCalibError_.clear();
+  roomNotice_.clear();
+  std::string err;
+  if (!engine_.startLoopbackCalibration(roomInputName_, &err)) {
+    roomCalibError_ = U8("无法开始：") + juce::String::fromUTF8(err.c_str());
+    appendLog(U8("A05"), U8("回环校准启动失败：") + roomCalibError_);
+    repaint();
+    return;
+  }
+  roomCalibWaiting_ = true;
+  const PlayerSnapshot snap = engine_.snapshot();
+  appendLog(U8("A05"), U8("开始声学回环校准：输出 ") + juce::String::fromUTF8(snap.deviceName.c_str()) +
+                           U8(" → 输入 ") + juce::String::fromUTF8(roomInputName_.c_str()));
+  repaint();
+}
+
 void MainComponent::openRoomDialog() {
   if (view_ != View::Player || presentation_ || engineering_ || roomDlg_ || engineDlg_) return;
   focusIdx_ = -1;
@@ -2927,7 +3141,14 @@ void MainComponent::openRoomDialog() {
   startupDeviceNotice_.clear();
   roomStatus_.clear();
   outputDeviceMenuOpen_ = false;
+  inputDeviceMenuOpen_ = false;
+  engine_.resetLoopbackCalibration();
+  roomCalibWaiting_ = false;
+  roomCalibError_.clear();
+  roomCalibDelayMs_ = savedLoopbackDelayMs_;
+  roomCalibCorr_ = savedLoopbackCorr_;
   refreshOutputDevices(true);
+  refreshInputDevices();
   roomDlg_ = true;
   refreshRoomSpeakerState();
   // GL 子 HWND 会盖住自绘对话框，打开期间隐藏（与 A04 相同处理）
@@ -2939,7 +3160,14 @@ void MainComponent::closeRoomDialog() {
   if (!roomDlg_) return;
   focusIdx_ = -1;
   stopRoomTone();
+  if (roomCalibWaiting_) {
+    engine_.cancelLoopbackCalibration();
+    roomCalibWaiting_ = false;
+  }
+  engine_.resetLoopbackCalibration();
+  roomCalibError_.clear();
   outputDeviceMenuOpen_ = false;
+  inputDeviceMenuOpen_ = false;
   roomDlg_ = false;
   syncVizLayout();
   if (viz_) {
@@ -3002,13 +3230,28 @@ void MainComponent::startRoomToneQueue(bool allSpeakers) {
 }
 
 void MainComponent::handleRoomDialogClick(juce::Point<int> p) {
+  if (inputDeviceMenuOpen_) {
+    if (handleInputDeviceMenuClick(p)) return;
+    inputDeviceMenuOpen_ = false;
+    repaint();
+    return;
+  }
   if (outputDeviceMenuOpen_) {
     if (handleOutputDeviceMenuClick(p)) return;
     outputDeviceMenuOpen_ = false;
     repaint();
     return;
   }
+  if (roomCalibWaiting_ && roomCancelRect_.contains(p)) {
+    closeRoomDialog();
+    return;
+  }
   if (roomDeviceRect_.contains(p)) {
+    if (roomCalibWaiting_) {
+      roomNotice_ = U8("回环校准进行中，暂不能切换输出设备");
+      repaint();
+      return;
+    }
     stopRoomTone();
     outputDeviceMenuOpen_ = true;
     repaint();
@@ -3070,19 +3313,44 @@ void MainComponent::handleRoomDialogClick(juce::Point<int> p) {
     }
     return;
   }
+  if (roomInputRect_.contains(p)) {
+    if (roomCalibWaiting_) {
+      roomNotice_ = U8("回环校准进行中，暂不能切换回环输入");
+      repaint();
+      return;
+    }
+    if (inputDevices_.empty()) refreshInputDevices();
+    inputDeviceMenuOpen_ = true;
+    repaint();
+    return;
+  }
+  if (roomCalibStartRect_.contains(p)) {
+    startOrCancelLoopbackCalibration();
+    return;
+  }
+  if (roomCalibWaiting_) {
+    roomNotice_ = U8("回环校准进行中，请稍候（可点「取消校准」）");
+    repaint();
+    return;
+  }
   if (roomRecalRect_.contains(p)) {
     const PlayerSnapshot s = engine_.snapshot();
     if (s.latencyFrames > 0 && s.deviceSampleRate > 0) {
       const float ms = static_cast<float>(s.latencyFrames) * 1000.0f / static_cast<float>(s.deviceSampleRate);
-      roomNotice_ = U8("已重新读取驱动输出延迟：") + juce::String(ms, 1) + U8(" ms（非声学回环校准）");
+      roomNotice_ = U8("已重新读取驱动输出延迟：") + juce::String(ms, 1) + U8(" ms（驱动报告值）");
     } else {
-      roomNotice_ = U8("驱动未报告输出延迟（0 帧，非声学回环校准）");
+      roomNotice_ = U8("驱动未报告输出延迟（0 帧）");
     }
+    appendLog(U8("A05"), roomNotice_);
     repaint();
     return;
   }
   if (roomApplyRect_.contains(p)) {
     stopRoomTone();
+    if (roomCalibWaiting_) {
+      engine_.cancelLoopbackCalibration();
+      roomCalibWaiting_ = false;
+    }
     const std::string preset = kRoomPresets[std::clamp(roomChoice_, 0, kRoomPresetCount - 1)];
     std::string msg;
     if (!engine_.setTargetLayout(preset, &msg)) {
@@ -3328,7 +3596,7 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
     g.drawText(st, C(190, 622, 400, 30), juce::Justification::centredLeft, true);
   }
 
-  // ---- 延迟校准面板（如实展示驱动报告延迟；不做虚假的声学回环结论）----
+  // ---- 延迟校准面板（M16 回环实测 + 驱动报告延迟；未校准时明确标注，不伪造结论）----
   {
     const auto cp = C(628, 520, 304, 140);
     g.setColour(hex(0x120F0C, 0.92f));
@@ -3337,37 +3605,89 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
     g.drawRoundedRectangle(cp.reduced(0.5f), 14.0f * fs, 1.0f);
     g.setColour(textPrimary);
     g.setFont(sans(fs * 15.0f, 0.04f));
-    g.drawText(U8("延迟校准"), C(652, 532, 200, 24), juce::Justification::centredLeft, false);
+    g.drawText(U8("延迟校准"), C(652, 530, 180, 22), juce::Justification::centredLeft, false);
 
     const float ms = (s.latencyFrames > 0 && s.deviceSampleRate > 0)
                          ? static_cast<float>(s.latencyFrames) * 1000.0f / static_cast<float>(s.deviceSampleRate)
                          : 0.0f;
-    g.setColour(s.latencyFrames > 0 ? textGold : textMuted);
-    g.setFont(sans(fs * 13.0f, 0.02f));
-    const juce::String lat = s.latencyFrames > 0
-                                 ? (U8("驱动延迟 ") + juce::String(ms, 1) + U8(" ms · 未做声学回环"))
-                                 : U8("驱动未报告延迟 · 未做声学回环");
-    g.drawText(lat, C(652, 558, 260, 18), juce::Justification::centredLeft, true);
-
-    const juce::String devName = s.deviceName.empty() ? U8("未知输出设备") : juce::String::fromUTF8(s.deviceName.c_str());
-    g.setColour(textSecondary);
-    g.setFont(sans(fs * 13.0f));
-    g.drawText(devName, C(652, 578, 260, 18), juce::Justification::centredLeft, true);
-
     const int sr = s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000;
     const int ch = s.deviceChannels > 0 ? s.deviceChannels : s.renderChannels;
-    const juce::String rate = U8("设备 ") + juce::String(ch) + U8("ch · ") + juce::String(sr / 1000) + U8(" kHz · 512 帧");
-    g.setColour(textMuted);
-    g.setFont(mono(fs * 13.0f, 0.01f));
-    g.drawText(rate, C(652, 598, 260, 18), juce::Justification::centredLeft, true);
+    const juce::String rate = juce::String(ch) + U8("ch · ") + juce::String((sr + 500) / 1000) + U8(" kHz");
+    g.setColour(s.latencyFrames > 0 ? textGold : textMuted);
+    g.setFont(sans(fs * 12.5f, 0.02f));
+    const juce::String lat = s.latencyFrames > 0
+                                 ? (U8("驱动延迟 ") + juce::String(ms, 1) + U8(" ms · ") + rate)
+                                 : (U8("驱动未报告延迟 · ") + rate);
+    g.drawFittedText(lat, C(652, 552, 260, 18).toNearestInt(), juce::Justification::centredLeft, 1);
 
-    const auto rb = C(652, 622, 132, 30);
+    // 回环输入设备选择（向上/下弹出菜单）
+    const auto ib = C(652, 574, 260, 30);
+    roomInputRect_ = ib.toNearestInt();
+    const bool menuOpen = inputDeviceMenuOpen_;
+    g.setColour(menuOpen ? hex(0x241A12) : hex(0x0E0C0A, 0.96f));
+    g.fillRoundedRectangle(ib, 7.0f * fs);
+    g.setColour(menuOpen ? gold1.withAlpha(0.9f) : gold3.withAlpha(0.45f));
+    g.drawRoundedRectangle(ib.reduced(0.5f), 7.0f * fs, 1.0f);
+    g.setColour(textMuted);
+    g.setFont(sans(fs * 10.5f, 0.02f));
+    g.drawText(U8("回环输入 ▾"), C(662, 576, 150, 12), juce::Justification::centredLeft, false);
+    const juce::String inName = roomInputName_.empty() ? juce::String(U8("未检测到输入设备"))
+                                                        : juce::String::fromUTF8(roomInputName_.c_str());
+    g.setColour(inputDevices_.empty() ? textMuted : textPrimary);
+    g.setFont(sans(fs * 13.0f, 0.02f));
+    g.drawFittedText(inName, C(662, 587, 236, 15).toNearestInt(), juce::Justification::centredLeft, 1);
+
+    // 校准结果/状态行
+    const juce::String selectedInput = juce::String::fromUTF8(roomInputName_.c_str());
+    const bool hasMeasuredForInput = roomCalibDelayMs_ >= 0.0 && savedLoopbackInput_.isNotEmpty() &&
+                                     savedLoopbackInput_ == selectedInput;
+    juce::String status;
+    juce::Colour statusCol = textMuted;
+    if (roomCalibWaiting_) {
+      status = U8("正在播放扫频并采集回环…");
+      statusCol = textGold;
+    } else if (roomCalibError_.isNotEmpty()) {
+      status = U8("失败：") + roomCalibError_;
+      statusCol = hex(0xE08A6A);
+    } else if (hasMeasuredForInput) {
+      status = U8("回环实测 ") + juce::String(roomCalibDelayMs_, 1) + U8(" ms · 相关 ") +
+               juce::String(roomCalibCorr_, 2);
+      statusCol = textGold;
+    } else {
+      status = U8("尚未做声学回环校准");
+    }
+    g.setColour(statusCol);
+    g.setFont(sans(fs * 12.5f, 0.02f));
+    g.drawFittedText(status, C(652, 606, 260, 18).toNearestInt(), juce::Justification::centredLeft, 1);
+
+    // 开始/取消回环校准 + 重读驱动延迟
+    const auto sb = C(652, 628, 146, 26);
+    roomCalibStartRect_ = sb.toNearestInt();
+    if (roomCalibWaiting_) {
+      g.setColour(hex(0x2A1512, 0.95f));
+      g.fillRoundedRectangle(sb, 7.0f * fs);
+      g.setColour(hex(0xE08A6A).withAlpha(0.85f));
+      g.drawRoundedRectangle(sb.reduced(0.5f), 7.0f * fs, 1.1f);
+      g.setColour(hex(0xF2B39A));
+      g.setFont(sans(fs * 13.0f, 0.04f));
+      g.drawText(U8("取消校准"), sb, juce::Justification::centred, false);
+    } else {
+      juce::ColourGradient gold(gold1, sb.getX(), sb.getY(), gold3, sb.getX(), sb.getBottom(), false);
+      gold.addColour(0.55, gold2);
+      g.setGradientFill(gold);
+      g.fillRoundedRectangle(sb, 7.0f * fs);
+      g.setColour(hex(0x1A1208));
+      g.setFont(sans(fs * 12.5f, 0.04f));
+      g.drawText(hasMeasuredForInput ? U8("重新回环校准") : U8("开始回环校准"), sb, juce::Justification::centred,
+                 false);
+    }
+    const auto rb = C(806, 628, 106, 26);
     roomRecalRect_ = rb.toNearestInt();
-    g.setColour(gold2.withAlpha(0.55f));
+    g.setColour(gold2.withAlpha(0.50f));
     g.drawRoundedRectangle(rb.reduced(0.5f), 7.0f * fs, 1.0f);
     g.setColour(gold1);
-    g.setFont(sans(fs * 13.0f, 0.04f));
-    g.drawText(U8("重新读取延迟"), rb, juce::Justification::centred, false);
+    g.setFont(sans(fs * 12.0f, 0.03f));
+    g.drawText(U8("重读驱动延迟"), rb, juce::Justification::centred, false);
   }
 
   // ---- 底栏：当前引擎/目标布局 + 取消/应用 ----
@@ -3412,6 +3732,7 @@ void MainComponent::paintRoomDialog(juce::Graphics& g) {
     }
   }
   paintOutputDeviceMenu(g, roomDeviceRect_, fs, sx, sy);
+  paintInputDeviceMenu(g, fs, sx, sy);
 }
 
 void MainComponent::openOnboarding() {

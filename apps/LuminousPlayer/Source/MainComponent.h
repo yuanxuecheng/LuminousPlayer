@@ -105,6 +105,12 @@ private:
   void chooseOutputDevice(const std::string& uid);
   bool handleOutputDeviceMenuClick(juce::Point<int> p);
   void paintOutputDeviceMenu(juce::Graphics& g, juce::Rectangle<int> anchor, float fs, float sx, float sy);
+  // M16 A05 声学回环延迟校准：回环输入设备下拉 + 开始/取消校准 + 结果展示
+  void refreshInputDevices();
+  void chooseInputDevice(const std::string& name);
+  bool handleInputDeviceMenuClick(juce::Point<int> p);
+  void paintInputDeviceMenu(juce::Graphics& g, float fs, float sx, float sy);
+  void startOrCancelLoopbackCalibration();
   // M8 无障碍：Tab 焦点环（1.5px 金 + 3px 15% 金光）、键盘激活与 VoiceOver 文字摘要
   struct FocusTarget {
     juce::Rectangle<int> rect;
@@ -225,6 +231,21 @@ private:
   std::vector<juce::Rectangle<int>> outputDeviceItemRects_;
   juce::Rectangle<int> outputDeviceMenuRect_;
   juce::Rectangle<int> roomDeviceRect_, roomDeviceRefreshRect_, onboardDeviceRect_;
+  // M16 A05 声学回环校准
+  std::vector<lp::InputDeviceInfo> inputDevices_;
+  std::string roomInputName_;
+  bool inputDeviceMenuOpen_ = false;
+  std::vector<juce::Rectangle<int>> inputDeviceItemRects_;
+  juce::Rectangle<int> inputDeviceMenuRect_;
+  juce::Rectangle<int> roomInputRect_, roomCalibStartRect_;
+  bool roomCalibWaiting_ = false;
+  double roomCalibDelayMs_ = -1.0; // 当前界面展示的回环实测值（-1=未校准/无）；成功一次后更新
+  double roomCalibCorr_ = 0.0;
+  juce::String roomCalibError_;
+  // settings.json 持久化的上次成功校准（跨重启保留；失败不覆盖）
+  double savedLoopbackDelayMs_ = -1.0;
+  double savedLoopbackCorr_ = 0.0;
+  juce::String savedLoopbackInput_;
   juce::String startupDeviceNotice_;
   juce::String playerToast_;
   juce::uint32 playerToastUntilMs_ = 0;

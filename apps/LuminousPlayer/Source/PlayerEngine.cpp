@@ -86,6 +86,7 @@ std::string baseName(const std::string& path) {
 
 struct PlayerEngine::Impl {
   std::unique_ptr<lp::JuceAudioOutput> juce;
+  std::unique_ptr<lp::LoopbackCalibrator> calibrator; // 依赖 juce 输出扫频；必须在 juce 之后构造、之前析构
   std::unique_ptr<lp::MockAudioOutput> mock; // 无系统音频设备时的兜底
   ic::IAudioOutput* out = nullptr;
   lp::NullCapture capture;
@@ -135,6 +136,7 @@ struct PlayerEngine::Impl {
 
   Impl() {
     juce = std::make_unique<lp::JuceAudioOutput>();
+    calibrator = std::make_unique<lp::LoopbackCalibrator>(*juce);
     if (juce->hasOutputDevice()) {
       out = juce.get();
     } else {
@@ -854,7 +856,11 @@ void PlayerEngine::seekFraction(double f) {
 
 void PlayerEngine::close() {
   if (!impl_) return;
-  if (impl_->juce) impl_->juce->stopTestTone();
+  if (impl_->calibrator) impl_->calibrator->cancel();
+  if (impl_->juce) {
+    impl_->juce->stopCalibrationChirp();
+    impl_->juce->stopTestTone();
+  }
   if (impl_->session) {
     std::unique_ptr<ic::Session> old = std::move(impl_->session);
     old.reset(); // 停线程/关输出（先 join 分析线程，再释放可视化分析器；不持锁，避免与回调互锁）
@@ -1053,5 +1059,36 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   } else {
     s.stateText = "IDLE";
   }
+  if (impl_->calibrator) {
+    const lp::LoopbackCalibrationResult lr = impl_->calibrator->result();
+    s.loopbackRunning = (lr.state == lp::LoopbackCalibrationResult::State::Running);
+    s.loopbackDone = (lr.state == lp::LoopbackCalibrationResult::State::Done);
+    s.loopbackFailed = (lr.state == lp::LoopbackCalibrationResult::State::Failed);
+    s.loopbackDelayMs = lr.delayMs;
+    s.loopbackCorrelation = lr.correlation;
+    s.loopbackInputSampleRate = lr.inputSampleRate;
+    s.loopbackInputName = lr.inputName;
+    s.loopbackMessage = lr.error;
+  }
   return s;
+}
+
+std::vector<lp::InputDeviceInfo> PlayerEngine::inputDevices() {
+  return lp::LoopbackCalibrator::listInputDevices();
+}
+
+bool PlayerEngine::startLoopbackCalibration(const std::string& inputDeviceName, std::string* error) {
+  if (!impl_ || !impl_->calibrator) {
+    if (error) *error = "回环校准模块不可用";
+    return false;
+  }
+  return impl_->calibrator->start(inputDeviceName, error);
+}
+
+void PlayerEngine::cancelLoopbackCalibration() {
+  if (impl_ && impl_->calibrator) impl_->calibrator->cancel();
+}
+
+void PlayerEngine::resetLoopbackCalibration() {
+  if (impl_ && impl_->calibrator) impl_->calibrator->reset();
 }

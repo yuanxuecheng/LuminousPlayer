@@ -1,5 +1,7 @@
 #include "JuceAudioOutput.h"
 
+#include "CalibrationModel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -285,6 +287,7 @@ void JuceAudioOutput::stop() {
 
 void JuceAudioOutput::close() {
   stopTestTone();
+  stopCalibrationChirp();
   stop();
   opened_ = false;
 }
@@ -317,6 +320,49 @@ bool JuceAudioOutput::startTestTone(int deviceChannel, double freqHz, double dur
   return true;
 }
 
+bool JuceAudioOutput::startCalibrationChirp(double durationSec, double f0, double f1, float amplitude) {
+  if (toneActive_.load(std::memory_order_acquire)) stopTestTone();
+  if (!opened_) {
+    ic::OutputConfig c = cfg_;
+    if (c.sampleRate <= 0) c.sampleRate = 48000;
+    if (c.channels <= 0) c.channels = 2;
+    if (!open(c)) return false;
+  }
+  const double rate = currentRate_ > 0.0 ? currentRate_ : 48000.0;
+  lp::calib::ChirpSpec spec;
+  spec.durationSec = std::clamp(durationSec, 0.05, 1.0);
+  spec.f0 = f0;
+  spec.f1 = f1;
+  spec.fadeSec = 0.015;
+  auto samples = lp::calib::makeChirp(rate, spec, std::clamp(amplitude, 0.02f, 0.8f));
+  if (samples.empty()) return false;
+  // 仅在 chirpActive_==false 时改写 RT 只读缓冲（调用方在回调未激活时调用；start 前保证已停止）
+  chirpActive_.store(false, std::memory_order_release);
+  if (!running_ && toneAttached_) {
+    manager_.removeAudioCallback(this);
+    toneAttached_ = false;
+  }
+  chirpSamples_.swap(samples);
+  chirpIndex_.store(0, std::memory_order_relaxed);
+  chirpStartRecorded_.store(false, std::memory_order_relaxed);
+  chirpOutputStartSec_.store(0.0, std::memory_order_relaxed);
+  chirpActive_.store(true, std::memory_order_release);
+  if (!toneAttached_) {
+    manager_.addAudioCallback(this);
+    toneAttached_ = true;
+  }
+  return true;
+}
+
+void JuceAudioOutput::stopCalibrationChirp() {
+  chirpActive_.store(false, std::memory_order_release);
+  chirpIndex_.store(0, std::memory_order_relaxed);
+  if (toneAttached_ && !running_) {
+    manager_.removeAudioCallback(this);
+    toneAttached_ = false;
+  }
+}
+
 void JuceAudioOutput::stopTestTone() {
   toneActive_.store(false, std::memory_order_release);
   toneRemaining_.store(0, std::memory_order_relaxed);
@@ -337,6 +383,8 @@ void JuceAudioOutput::audioDeviceAboutToStart(juce::AudioIODevice* device) {
   currentChannels_ = device->getActiveOutputChannels().countNumberOfSetBits();
   if (currentChannels_ <= 0) currentChannels_ = device->getOutputChannelNames().size();
   if (currentRate_ > 0.0) toneRate_.store(currentRate_, std::memory_order_relaxed);
+  const double latSec = currentRate_ > 0.0 ? static_cast<double>(device->getOutputLatencyInSamples()) / currentRate_ : 0.0;
+  outputLatencySec_.store(std::max(0.0, latSec), std::memory_order_relaxed);
 }
 
 void JuceAudioOutput::audioDeviceStopped() {}
@@ -344,6 +392,32 @@ void JuceAudioOutput::audioDeviceStopped() {}
 void JuceAudioOutput::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputChannelData,
                                                        int numOutputChannels, int numSamples,
                                                        const juce::AudioIODeviceCallbackContext&) {
+  // M16 回环校准扫频优先（独立于 Session 与主音量/静音；所有物理输出通道同发单声道扫频）
+  if (chirpActive_.load(std::memory_order_acquire)) {
+    for (int ch = 0; ch < numOutputChannels; ++ch)
+      if (outputChannelData[ch]) std::memset(outputChannelData[ch], 0, sizeof(float) * static_cast<size_t>(numSamples));
+    const int idx = chirpIndex_.load(std::memory_order_relaxed);
+    const int total = static_cast<int>(chirpSamples_.size());
+    if (idx < total && numSamples > 0) {
+      if (!chirpStartRecorded_.load(std::memory_order_relaxed)) {
+        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        chirpOutputStartSec_.store(now + outputLatencySec_.load(std::memory_order_relaxed), std::memory_order_release);
+        chirpStartRecorded_.store(true, std::memory_order_release);
+      }
+      const int n = std::min(numSamples, total - idx);
+      for (int ch = 0; ch < numOutputChannels; ++ch) {
+        float* out = outputChannelData[ch];
+        if (!out) continue;
+        for (int i = 0; i < n; ++i) out[i] = chirpSamples_[static_cast<size_t>(idx + i)];
+      }
+      const int next = idx + n;
+      chirpIndex_.store(next, std::memory_order_relaxed);
+      if (next >= total) chirpActive_.store(false, std::memory_order_release);
+    } else {
+      chirpActive_.store(false, std::memory_order_release);
+    }
+    return;
+  }
   // A05 测试音优先：暂停会话时也能从指定物理通道发声
   if (toneActive_.load(std::memory_order_acquire)) {
     for (int ch = 0; ch < numOutputChannels; ++ch)

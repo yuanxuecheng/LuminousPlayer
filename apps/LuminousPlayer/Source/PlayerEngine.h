@@ -1,4 +1,6 @@
 #pragma once
+#include "LoopbackCalibrator.h"
+
 #include <luminous/AudioVisualData.h>
 #include <luminous/SpeakerLayout.h>
 
@@ -88,6 +90,15 @@ struct PlayerSnapshot {
   std::vector<std::string> renderChNames, isaChNames, deviceChNames;
   std::vector<int> renderToIsa, isaToDevice; // -1 = 未映射/静音
   std::string isaLayout;
+  // M16 A05 声学回环延迟校准状态（由 PlayerEngine 后台线程更新）
+  bool loopbackRunning = false;
+  bool loopbackDone = false;
+  bool loopbackFailed = false;
+  double loopbackDelayMs = 0.0;
+  double loopbackCorrelation = 0.0;
+  double loopbackInputSampleRate = 0.0;
+  std::string loopbackInputName;
+  std::string loopbackMessage; // 失败原因
 };
 
 class PlayerEngine {
@@ -125,6 +136,11 @@ public:
   // 按设备实际通道名直接映射到物理输出通道（与当前文件源布局无关）
   // M8 首次引导：未打开文件时也探测一次当前输出设备的通道布局，供逐只试音使用
   void probeOutputDeviceForSetup();
+  // M16 A05 声学回环延迟校准：枚举真实输入设备、后台测一次输出→输入回环延迟（不改变主音量/播放链路）
+  std::vector<lp::InputDeviceInfo> inputDevices();
+  bool startLoopbackCalibration(const std::string& inputDeviceName, std::string* error = nullptr);
+  void cancelLoopbackCalibration();
+  void resetLoopbackCalibration();
   // M13 输出设备选择：枚举/切换真实输出设备；切换时安全重开当前会话并保持位置（与应用布局一致：保持暂停）
   std::vector<ic::AudioDeviceInfo> outputDevices(bool rescan = false);
   bool setOutputDevice(const std::string& uid, std::string* message = nullptr);
