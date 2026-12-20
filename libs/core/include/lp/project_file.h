@@ -62,6 +62,9 @@ struct Project {
   // calibration
   double engineBLatencyMs = 0.0;
   double userTrimMs = 0.0;
+  double loopbackDelayMs = -1.0; // M16/M17 声学回环实测延迟（-1 = 未校准）
+  double loopbackCorrelation = 0.0;
+  std::string loopbackInput;
 };
 
 std::string projectToJson(const Project& project, bool pretty = true);

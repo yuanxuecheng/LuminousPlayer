@@ -269,6 +269,9 @@ std::string projectToJson(const Project& p, bool pretty) {
   Json cal = Json::makeObject();
   cal["engineBLatencyMs"] = Json::makeNumber(p.engineBLatencyMs);
   cal["userTrimMs"] = Json::makeNumber(p.userTrimMs);
+  cal["loopbackDelayMs"] = Json::makeNumber(p.loopbackDelayMs);
+  cal["loopbackCorrelation"] = Json::makeNumber(p.loopbackCorrelation);
+  cal["loopbackInput"] = Json::makeString(p.loopbackInput);
   root["calibration"] = std::move(cal);
 
   return root.dump(pretty ? 2 : -1);
@@ -429,6 +432,15 @@ bool projectFromJson(const std::string& text, Project& out, std::string* error) 
   if (const Json* cal = member(root, "calibration"); cal && cal->isObject()) {
     if (const Json* v = member(*cal, "engineBLatencyMs"); v && v->isNumber()) p.engineBLatencyMs = v->asNumber();
     if (const Json* v = member(*cal, "userTrimMs"); v && v->isNumber()) p.userTrimMs = v->asNumber();
+    if (const Json* v = member(*cal, "loopbackDelayMs"); v && v->isNumber()) {
+      const double d = v->asNumber();
+      if (d >= -1.0 && d <= 2000.0) p.loopbackDelayMs = d;
+    }
+    if (const Json* v = member(*cal, "loopbackCorrelation"); v && v->isNumber()) {
+      const double c = v->asNumber();
+      if (c >= 0.0 && c <= 1.0) p.loopbackCorrelation = c;
+    }
+    if (const Json* v = member(*cal, "loopbackInput"); v && v->isString()) p.loopbackInput = v->asString();
   }
 
   out = std::move(p);

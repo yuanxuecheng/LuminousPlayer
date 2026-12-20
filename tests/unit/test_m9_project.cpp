@@ -48,6 +48,9 @@ lp::Project sampleProject() {
   p.markers = {{42.5, "左前上方对象漂移异常"}, {88.0, "第二处标记"}};
   p.engineBLatencyMs = 92.0;
   p.userTrimMs = -3.5;
+  p.loopbackDelayMs = 104.12;
+  p.loopbackCorrelation = 0.98;
+  p.loopbackInput = "CABLE Output (VB-Audio Virtual Cable)";
   return p;
 }
 
@@ -117,6 +120,9 @@ TEST_CASE("M9 工程文件：全字段序列化 → 解析往返一致") {
   CHECK(out.markers[1].t == 88.0);
   CHECK(out.engineBLatencyMs == 92.0);
   CHECK(out.userTrimMs == -3.5);
+  CHECK(out.loopbackDelayMs == 104.12);
+  CHECK(out.loopbackCorrelation == 0.98);
+  CHECK(out.loopbackInput == "CABLE Output (VB-Audio Virtual Cable)");
 }
 
 TEST_CASE("M9 工程文件：损坏/缺字段/schema 不符给出明确错误") {
@@ -179,8 +185,24 @@ TEST_CASE("M9 工程文件：保存后加载可往返，缺失文件报错") {
   CHECK(out.mediaPath == in.mediaPath);
   CHECK(out.markers.size() == 1);
   CHECK(out.markers[0].note == "左前上方对象漂移异常");
+  CHECK(out.loopbackDelayMs == 104.12);
+  CHECK(out.loopbackCorrelation == 0.98);
+  CHECK(out.loopbackInput == "CABLE Output (VB-Audio Virtual Cable)");
   std::error_code ec;
   std::filesystem::remove(path, ec);
   CHECK(!lp::loadProjectFile(pathUtf8(path), out, &err));
   CHECK(!err.empty());
+}
+
+TEST_CASE("M17 工程文件：旧版 calibration 缺省回环字段保持未校准") {
+  const std::string legacy =
+      "{\"schema\":\"lumen.project/1\",\"media\":{\"path\":\"a.mp4\"},"
+      "\"calibration\":{\"engineBLatencyMs\":10.7,\"userTrimMs\":0.0}}";
+  lp::Project out;
+  std::string err;
+  CHECK(lp::projectFromJson(legacy, out, &err));
+  CHECK(out.engineBLatencyMs == 10.7);
+  CHECK(out.loopbackDelayMs == -1.0);
+  CHECK(out.loopbackCorrelation == 0.0);
+  CHECK(out.loopbackInput.empty());
 }

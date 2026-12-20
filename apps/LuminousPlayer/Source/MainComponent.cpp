@@ -617,7 +617,12 @@ void MainComponent::timerCallback() {
                   juce::String(s.deviceChannels) + U8("ch) · ") + juce::String::fromUTF8(s.deviceName.c_str());
     statusRight_ = juce::String(s.stateText) + U8(" · 延迟 ") +
                    juce::String(s.latencyFrames * 1000.0 / (s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000), 1) +
-                   U8(" ms · 欠载 ") + juce::String(static_cast<juce::int64>(s.underrunFrames));
+                   U8(" ms");
+    if (savedLoopbackDelayMs_ >= 0.0 && savedLoopbackCorr_ > 0.0 && savedLoopbackInput_.isNotEmpty())
+      statusRight_ += U8(" · 回环 ") + juce::String(savedLoopbackDelayMs_, 1) + U8(" ms");
+    else
+      statusRight_ += U8(" · 未校准");
+    statusRight_ += U8(" · 欠载 ") + juce::String(static_cast<juce::int64>(s.underrunFrames));
     errorText_ = juce::String::fromUTF8(s.error.c_str());
     hintText_ = juce::String::fromUTF8(s.hint.c_str());
     stateText_ = juce::String(s.stateText);
@@ -1362,6 +1367,15 @@ bool MainComponent::loadProjectFile(const juce::File& projectFile) {
   hasProject_ = true;
   projectPath_ = projectFile.getFullPathName();
   projectMarkers_ = p.markers;
+  // M17：工程内保存的声学回环校准结果优先于全局设置恢复（旧工程缺省 -1 时保持当前设置）
+  if (p.loopbackDelayMs >= 0.0 && p.loopbackCorrelation > 0.0 && !p.loopbackInput.empty()) {
+    savedLoopbackDelayMs_ = p.loopbackDelayMs;
+    savedLoopbackCorr_ = p.loopbackCorrelation;
+    savedLoopbackInput_ = juce::String::fromUTF8(p.loopbackInput.c_str());
+    roomCalibDelayMs_ = p.loopbackDelayMs;
+    roomCalibCorr_ = p.loopbackCorrelation;
+    roomCalibError_.clear();
+  }
   projectWarning_.clear();
   if (mediaState == lp::ProjectMediaState::Changed)
     projectWarning_ = U8("工程提示：文件已变更，映射可能失效（hash 不一致）");
@@ -1450,6 +1464,9 @@ bool MainComponent::saveProjectToFile(const juce::File& projectFile) {
   std::sort(p.markers.begin(), p.markers.end(),
             [](const lp::ProjectMarker& a, const lp::ProjectMarker& b) { return a.t < b.t; });
   p.engineBLatencyMs = s.latencyFrames * 1000.0 / (s.deviceSampleRate > 0 ? s.deviceSampleRate : 48000);
+  p.loopbackDelayMs = savedLoopbackDelayMs_;
+  p.loopbackCorrelation = savedLoopbackCorr_;
+  p.loopbackInput = savedLoopbackInput_.toStdString();
 
   std::string err;
   if (!lp::saveProjectFile(projectFile.getFullPathName().toStdString(), p, &err)) {
