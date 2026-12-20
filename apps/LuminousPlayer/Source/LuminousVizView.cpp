@@ -1,4 +1,5 @@
 #include "LuminousVizView.h"
+#include "VideoPreview.h"
 
 #include "GlBackend.h"
 #include "RenderCoreGl.h"
@@ -175,6 +176,11 @@ void LuminousVizView::setJetStyle(luminous::render::JetStyle style) {
   baseParams_.jetStyle = style;
 }
 
+void LuminousVizView::setVideoMailbox(std::shared_ptr<VideoFrameMailbox> mailbox) {
+  const juce::ScopedLock l(paramsLock_);
+  videoMailbox_ = std::move(mailbox);
+}
+
 void LuminousVizView::setOverlayPainter(OverlayPainter painter) {
   const juce::ScopedLock l(paramsLock_);
   overlayPainter_ = std::move(painter);
@@ -263,8 +269,63 @@ void LuminousVizView::newOpenGLContextCreated() {
                            (renderer_.isHdr() ? " | HDR RGBA16F" : " | RGBA8 (no HDR)"));
   startSeconds_ = juce::Time::getMillisecondCounterHiRes() * 0.001;
   snapshotTaken_ = false;
+  videoTexture_ = 0;
+  videoTexW_ = videoTexH_ = 0;
+  videoSeenSeq_ = 0;
+  videoWallActive_ = false;
   initOverlayGl();
   ready_.store(true);
+}
+
+// ---------------- M20 前墙视频纹理 ----------------
+void LuminousVizView::releaseVideoGl() {
+  using namespace juce::gl;
+  if (videoTexture_ != 0) {
+    GLuint t = static_cast<GLuint>(videoTexture_);
+    glDeleteTextures(1, &t);
+    videoTexture_ = 0;
+  }
+  videoTexW_ = videoTexH_ = 0;
+  videoWallActive_ = false;
+}
+
+void LuminousVizView::updateVideoTexture(const std::shared_ptr<VideoFrameMailbox>& mailbox) {
+  using namespace juce::gl;
+  videoWallActive_ = false;
+  if (!mailbox) return;
+  int w = 0, h = 0;
+  std::uint64_t seen = videoSeenSeq_;
+  std::vector<std::uint8_t> rgb;
+  if (mailbox->copyIfNew(seen, w, h, rgb)) {
+    videoSeenSeq_ = seen;
+    if (w > 0 && h > 0 && rgb.size() == static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3u) {
+      if (videoTexture_ == 0) {
+        GLuint t = 0;
+        glGenTextures(1, &t);
+        videoTexture_ = t;
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(videoTexture_));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      } else {
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(videoTexture_));
+      }
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      glBindTexture(GL_TEXTURE_2D, 0);
+      videoTexW_ = w;
+      videoTexH_ = h;
+      videoWallActive_ = true;
+    } else {
+      // mailbox 被清空（换文件 / 停止预览）：隐藏前墙视频
+      videoTexW_ = videoTexH_ = 0;
+      videoWallActive_ = false;
+    }
+  } else {
+    videoWallActive_ = videoTexW_ > 0 && videoTexH_ > 0 && videoTexture_ != 0;
+  }
 }
 
 // ---------------- GL 文字叠加层 ----------------
@@ -416,11 +477,15 @@ void LuminousVizView::renderOpenGL() {
 
   luminous::render::VolumeParams params;
   std::array<int, luminous::render::kMaxSpeakers> speakerSlots{};
+  std::shared_ptr<VideoFrameMailbox> videoMailbox;
   {
     const juce::ScopedLock l(paramsLock_);
     params = baseParams_;
     speakerSlots = speakerIsaSlot_;
+    videoMailbox = videoMailbox_;
   }
+  // M20：把解码线程最新视频帧上传为前墙纹理（仅新帧才上传）
+  updateVideoTexture(videoMailbox);
 
   // 每帧取最近一帧分析（无会话时为全零帧 → 房间与扬声器仍在，球簇自然淡出）
   const luminous::AudioVisualData frame = engine_.vizLatest();
@@ -436,6 +501,10 @@ void LuminousVizView::renderOpenGL() {
   params.cameraYaw = cameraYaw_.load(std::memory_order_relaxed);
   params.cameraPitch = cameraPitch_.load(std::memory_order_relaxed);
   params.cameraDistance = cameraDistance_.load(std::memory_order_relaxed);
+  params.videoWallEnabled = videoWallEnabled_.load(std::memory_order_relaxed) && videoWallActive_ && videoTexture_ != 0;
+  params.videoTexture = videoWallEnabled_.load(std::memory_order_relaxed) ? videoTexture_ : 0;
+  params.videoWidth = videoTexW_;
+  params.videoHeight = videoTexH_;
 
   renderer_.render(pixelWidth, pixelHeight, t, params);
 
@@ -487,6 +556,7 @@ void LuminousVizView::saveSnapshot(int width, int height) {
 
 void LuminousVizView::openGLContextClosing() {
   releaseOverlayGl();
+  releaseVideoGl();
   renderer_.release();
   ready_.store(false);
 }

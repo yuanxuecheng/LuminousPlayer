@@ -469,6 +469,12 @@ EC3 ES (bytes)
 - **如实标注**：UI 徽章 `全景声 JOC · <layout> 实时`，JOC 卡标题 `Atmos JOC · 实时 · 兼容渲染`，说明当前为兼容/相位重建渲染且顶部声道有无信号取决于文件内容；混叠/重合成导致的绿色声像重心如实以「主要来自 <声道> 声道」补充解释。
 - **未来 macOS**：`OpenJocStreamDecoder` 的 FFmpeg 管道读取已分平台（Windows `PeekNamedPipe` 1 ms 可取消轮询；POSIX 非阻塞 `fread` 分支尚未在 Mac 实机编译验证）；`setSwapInterval(0)`、线程优先级/线程名目前仅在 Windows 分支启用；核心解码/渲染与帧间隔闸门不依赖 Windows，macOS 版开始前须先完成 PC 功能审查，并在 Mac 上重新评估 vsync/ProMotion 与帧节奏策略。
 
+**M20 已落地实现（前墙透视视频 + 预览同步重写 + 兼容串扰说明，2026-12-20）**：
+- **FRONT 前墙视频**：`VideoPreview` 统一输出 480×270 RGB24 @24 fps（`scale/pad` 保持 16:9），通过线程安全 `VideoFrameMailbox` 同时供左栏封面与 `LuminousVizView` 的 GL 纹理（仅 mailbox 有新帧时上传 `GL_RGB8`；信箱被清空/Seek 重启时左栏收起旧帧、前墙暂回纯 `FRONT`）。`volume.frag` 仅在从房间内侧观察时对前墙平面 `z = uRoom.z - 0.028` 做光线求交，按墙面局部坐标采样纹理（v 翻转、sRGB→线性、×1.10）并绘制金铜细边框；16:9 幕尺寸 3.20×1.80 m（约 64% 墙宽、60% 墙高），`sh>1.80` 按高度收缩、`sw>4.4` 封顶，随相机 yaw/pitch/dist 保持房间 3D 透视，绕到墙外侧不采样。顶栏「前墙视频：开/关」按钮（默认开）即时切换并写日志+Toast；前墙显示视频时 `FRONT` 字样缩至 0.68 倍、下移至 `BASE_Y=-1.32` 让出幕布；关闭后恢复原居中大号 `FRONT`；经典金球视图无体积房间不显示。当前未做开关持久化。
+- **预览同步重写（修复秒级旧帧）**：旧 `VideoPreview` 在 2 核机器上因阻塞 `ReadFile` 无法响应重启、worker `exchange(false)` 后 spawn 期间被 UI 再次判落后重复排队、0.4–0.6 s 的 UI 卡顿被误判为 Seek、2 s 启动宽限期覆盖不了 1080p 精确 seek 的 2–4 s 启动耗时，共同导致缩略图/前墙停在数十秒前的旧帧。重写：① Windows `PeekNamedPipe` + `Sleep(3)` 可中断轮询（POSIX 用 `poll(20 ms)` 分支）；② `restartPending` + `respawning` 两段原子协议，UI 在任一为真时不判落后，只有真正 Seek 才覆盖并重新排队；③ `VideoSyncPolicy` 增加墙钟 `elapsedMs`，`bigJump` 条件为 `delta > 0.40 s && (elapsedMs <= 0 || delta > elapsedMs*1.6 + 0.25 s)`，避免 UI 卡顿误判为 Seek；④ 重启目标改为真正 `spawn` 成功时刻的 `audioPosSec - 0.03`，不再用 UI 决策时的旧位置；⑤ Seek/落后重启开始时立即 `mailbox->clear()`，`copyFrameIfNew` 对清空事件返回 `w=h=0` 使左栏收起旧帧（回到同心圆占位）、`LuminousVizView` 隐藏前墙视频（回到纯 `FRONT`），直到 ffmpeg 追到新位置再显示正确帧；`kRestartGraceMs=6000`、`kWayBehindSec=1.5`，避免误杀正在启动/追帧的 ffmpeg；⑥ 保留 `LP_VIDEO_DEBUG=1` 隐藏诊断日志（`%TEMP%\lp_video_debug.log` + `lp_preview_stderr.log`）。实测：Seek 5:00 后 0.3–4.1 s 追平，60 s 连续播放 `framePts` 与 `pos` 差约 0.1 s 且无额外重启；`lp_unit_tests` 新增“6 s 宽限内不重启 / 宽限后落后 >1.5 s 重启 / UI 卡顿 0.5 s 不算 Seek / 真实 Seek 33 ms 跳 1 s 仍重启”等用例，52/52（1153 checks）。
+- **OpenJOC 兼容渲染串扰边界（如实标注）**：官方 12:21 7.1.4 测试音在 OpenJOC 0.22.1 兼容/相位重建（profile `five_x_phase`）下，单声道段会向相邻/床声道泄漏约低 1–2.5 dB（如 Rb→Rs+Rb、TFR→TFR+FR、TBL→TBL+Ls）；并非播放器声道映射错误（离线 `render-joc` 与实时 C ABI 输出一致；实测渲染总延迟 609 samples≈12.7 ms；C ABI 未提供对象导出接口，`OPENJOC_POINT_PANNING=objects` 对该样片无可用对象绑定）。GUI 实时 JOC 卡追加说明行「兼容重建可能向相邻声道少量串扰（约 1~2.5 dB，非声道映射错误）」；该提示位于 A02 左栏状态卡内（约 5 行，实测 1366×768 紧凑布局完整显示）。
+- **未决/限制**：用户截图中的大额欠载 `668288 / 1145888 / 1446208` 在干净自动化会话（Seek 5:00 连续 60 s 与旧构建 155 s 长播）均为 0，未复现亦未新增根因结论；5.1/5.1.4/7.1/9.1.6 布局切换/Seek、MKV JOC 抽流与长文件全流式稳定性未逐一实机验证；前墙视频仅 Windows OpenGL 4.1 实机验证，POSIX 分支待 Mac 编译；macOS 工作开始前须先经用户审查 PC 功能。
+
 #### 6.4.2 输出布局策略
 
 | 目标布局 | 通道数 | 说明 |
@@ -943,7 +949,7 @@ MasterGo **没有公开的文件写入 API**，所以按三条路径实现，产
 | 播放 7.1.4 + 可视化 CPU | ≤ 18% | 30% |
 | Engine B（含 Tap）额外延迟 | ≤ 120 ms | 200 ms |
 | 指标帧计算 | ≤ 3 ms/帧 | 6 ms |
-| 视频预览（M6，左栏动态封面） | 30 fps 目标、随音频主时钟丢帧不追音 | 首帧启动可短暂追帧，稳态保持同步 |
+| 视频预览（M6/M20，左栏封面 + FRONT 前墙） | 480×270@24 fps，音频主时钟驱动；Seek 后尽量 2 s 内追平，稳态与音频位置差 ≤0.2 s（M20 实测约 0.1 s） | 启动/Seek 后允许短暂追帧（2 核机器实测 0.3–4.1 s），稳态不得停留在旧帧 |
 | 可视化帧率 | 60 fps | ≥ 50 fps |
 | 内存（12 通道 4K 视频） | ≤ 900 MB | 1.5 GB |
 | 连续播放稳定性 | 2 h 无丢帧 | — |

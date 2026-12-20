@@ -159,6 +159,10 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   addChildComponent(*viz_);
   viz_->setVisible(false);
   videoPreview_ = std::make_unique<VideoPreview>();
+  if (viz_) {
+    viz_->setVideoMailbox(videoPreview_->mailbox());
+    viz_->setVideoWallEnabled(videoWall_);
+  }
   // M9 标记备注输入框（仅标记对话框打开时显示；用真实 TextEditor 以支持中文输入法）
   markerEditor_.setMultiLine(false);
   markerEditor_.setReturnKeyStartsNewLine(false);
@@ -771,20 +775,24 @@ void MainComponent::timerCallback() {
   publishPresentationModel();
   updatePresentationCursor();
   if (presentation_ && overlay_) overlay_->repaint();
-  // M6 视频预览：以音频主时钟推进；有新帧时转成 juce::Image 供左栏封面绘制
+  // M6/M20 视频预览：以音频主时钟推进；有新帧时转成 juce::Image 供左栏封面绘制
   if (videoPreview_ && videoPreview_->active()) {
     videoPreview_->update(posSec_, playing_);
-    uint64_t seq = 0;
-    int sz = 0;
+    uint64_t seen = videoSeq_;
+    int fw = 0, fh = 0;
     std::vector<uint8_t> rgb;
-    if (videoPreview_->copyFrameIfNew(seq, sz, rgb) && sz > 0 &&
-        rgb.size() == static_cast<size_t>(sz) * static_cast<size_t>(sz) * 3) {
-      videoSeq_ = seq;
-      videoFrame_ = juce::Image(juce::Image::RGB, sz, sz, true);
-      juce::Image::BitmapData bd(videoFrame_, juce::Image::BitmapData::writeOnly);
-      const int rowBytes = sz * 3;
-      for (int y = 0; y < sz; ++y) {
-        std::memcpy(bd.getLinePointer(y), rgb.data() + static_cast<size_t>(y) * rowBytes, static_cast<size_t>(rowBytes));
+    if (videoPreview_->copyFrameIfNew(seen, fw, fh, rgb)) {
+      videoSeq_ = seen;
+      if (fw > 0 && fh > 0 && rgb.size() == static_cast<size_t>(fw) * static_cast<size_t>(fh) * 3) {
+        videoFrame_ = juce::Image(juce::Image::RGB, fw, fh, true);
+        juce::Image::BitmapData bd(videoFrame_, juce::Image::BitmapData::writeOnly);
+        const int rowBytes = fw * 3;
+        for (int y = 0; y < fh; ++y) {
+          std::memcpy(bd.getLinePointer(y), rgb.data() + static_cast<size_t>(y) * rowBytes, static_cast<size_t>(rowBytes));
+        }
+      } else {
+        // 信箱被清空（Seek 重启中）：立即收起旧帧，等追到新位置再显示，避免把旧位置画面当成当前画面
+        videoFrame_ = {};
       }
     }
   }
@@ -864,6 +872,9 @@ void MainComponent::layoutFor(int w, int h) {
   const int toggleW = compactUi_ ? 176 : 196;
   const int toggleH = compactUi_ ? 26 : 28;
   vizToggleRect_ = {gearRect_.getX() - 10 - toggleW, (uiTopH_ - toggleH) / 2, toggleW, toggleH};
+  // M20：前墙视频开关（位于视图切换左侧）；默认开启，关闭后前墙回到原 FRONT 字样样式
+  const int vw = compactUi_ ? 104 : 116;
+  videoWallRect_ = {vizToggleRect_.getX() - 8 - vw, (uiTopH_ - toggleH) / 2, vw, toggleH};
   // 中区可视化区域：底部留 40px 给提示文字（GL 子组件不盖住它）
   vizRect_ = center_.withTrimmedBottom(40);
   if (viz_) viz_->setBounds(vizRect_);
@@ -976,6 +987,8 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
     engine_.seekFraction(f);
   } else if (logoRect_.expanded(8).contains(p)) {
     goWelcome();
+  } else if (videoWallRect_.expanded(4).contains(p)) {
+    toggleVideoWall();
   } else if (vizToggleRect_.expanded(4).contains(p)) {
     toggleVizMode();
   } else if (gearRect_.expanded(2).contains(p)) {
@@ -1393,7 +1406,7 @@ void MainComponent::loadFile(const juce::File& f) {
       const auto vs = videoPreview_->stats();
       if (!vs.empty()) appendLog(U8("视频"), juce::String::fromUTF8(vs.c_str()));
     }
-    if (snap.hasVideo) videoPreview_->start(f.getFullPathName().toStdString(), 232, 30);
+    if (snap.hasVideo) videoPreview_->start(f.getFullPathName().toStdString(), 480, 270, 24);
     else videoPreview_->stop();
   }
   syncVizLayout();
@@ -1987,6 +2000,14 @@ void MainComponent::toggleVizMode() {
   repaint();
 }
 
+void MainComponent::toggleVideoWall() {
+  videoWall_ = !videoWall_;
+  if (viz_) viz_->setVideoWallEnabled(videoWall_);
+  appendLog(U8("视图"), videoWall_ ? U8("前墙视频：开") : U8("前墙视频：关"));
+  showPlayerToast(videoWall_ ? U8("前墙视频：开") : U8("前墙视频：关"));
+  repaint();
+}
+
 // 根据当前（演示模式 × 可视化类型）选择覆盖层承载方式：
 //   体积渲染 → 纹理合成进 GL 帧（原生 GL 子窗口会遮挡普通组件）
 //   经典金球 → PresentationOverlay 透明子组件（由 JUCE 窗口统一绘制）
@@ -2320,7 +2341,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     // 文件名（等宽，位于打开文件按钮与视图开关之间；过长自动省略）
     {
       const float nameL = static_cast<float>(openFileRect_.getRight() + 16);
-      const float nameR = static_cast<float>(vizToggleRect_.getX() - 12);
+      const float nameR = static_cast<float>(videoWallRect_.getX() - 12);
       if (nameR - nameL > 120.0f) {
         const auto nameFont = mono(compactUi_ ? 11.5f : 12.5f, 0.05f);
         const juce::Rectangle<float> nameArea(nameL, r.getY(), nameR - nameL, r.getHeight());
@@ -2335,6 +2356,17 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
           g.drawLine(cx + tw * 0.5f + 12.0f, topCy, nameArea.getRight(), topCy, 1.0f);
         }
       }
+    }
+    // M20：前墙视频开关
+    {
+      const auto wr = videoWallRect_.toFloat();
+      g.setColour(videoWall_ ? gold3.withAlpha(0.22f) : hairline2);
+      g.fillRoundedRectangle(wr, 14.0f);
+      g.setColour(videoWall_ ? gold3.withAlpha(0.8f) : hairline);
+      g.drawRoundedRectangle(wr.reduced(0.5f), 14.0f, 1.0f);
+      g.setColour(videoWall_ ? textGold : textSecondary);
+      g.setFont(sans(compactUi_ ? 12.0f : 12.5f, 0.03f));
+      g.drawText(videoWall_ ? U8("前墙视频：开") : U8("前墙视频：关"), wr, juce::Justification::centred, false);
     }
     // 视图切换开关：体积渲染（原 Luminous 成型渲染器）⇄ 经典金球（M2 2D 射线）
     {
@@ -2374,7 +2406,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
         juce::Path clip;
         clip.addRoundedRectangle(cover, 14.0f);
         g.reduceClipRegion(clip);
-        g.drawImage(videoFrame_, cover, juce::RectanglePlacement::stretchToFit, false);
+        g.drawImage(videoFrame_, cover, juce::RectanglePlacement::centred, false);
         g.restoreState();
       } else {
         juce::ColourGradient cg(bgElevated, cover.getX(), cover.getY(), bgInset, cover.getRight(), cover.getBottom(), false);
@@ -2482,6 +2514,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
           body = (realtime ? U8("OpenJOC C ABI 流式实时解码（打开即播，无预渲染）\n兼容/相位重建渲染 · 输出 ")
                            : U8("OpenJOC 离线兼容渲染器（对象绑定未准入）\n输出 ")) +
                  layoutText_ + U8("；顶部声道有无信号取决于文件内容");
+          if (realtime) body += U8("\n兼容重建可能向相邻声道少量串扰（约 1~2.5 dB，非声道映射错误）");
           if (jocSanitized_ && jocSkippedAUs_ > 0)
             body += U8("\n实时跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧（各约 32 ms）");
         } else if (objects) {

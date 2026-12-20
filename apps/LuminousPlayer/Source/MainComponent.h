@@ -171,6 +171,7 @@ private:
   void loadSettings();
   void saveSettings() const;
   void toggleVizMode();
+  void toggleVideoWall();
   void syncVizLayout();
   void seekBy(double deltaSec);
   // A02 主音量/静音（滑杆、静音按钮、上下方向键；持久化到 settings.json）
@@ -193,6 +194,7 @@ private:
   uint64_t videoSeq_ = 0;
   std::unique_ptr<PresentationOverlay> overlay_;
   bool volumeViz_ = true;
+  bool videoWall_ = true; // M20：前墙视频投影像素默认开启（仅在有视频画面时出现）
   juce::String vizLayoutKey_;
   // A03 演示全屏状态（隐藏全部控件，仅可视化 + 巨型时间码 + 标题；3 s 无鼠标移动隐藏光标）
   bool presentation_ = false;
@@ -354,7 +356,7 @@ private:
   bool draggingVolume_ = false;
   std::vector<RecentEntry> recent_;
   std::array<juce::Rectangle<int>, 3> recentRects_{};
-  juce::Rectangle<int> vizToggleRect_, vizRect_;
+  juce::Rectangle<int> vizToggleRect_, videoWallRect_, vizRect_;
   juce::Rectangle<int> topFullRect_, ctrlFullRect_;
   std::unique_ptr<juce::FileChooser> chooser_;
 };

@@ -126,6 +126,14 @@ struct VolumeParams {
     /// 相邻声道对；applyAudioFrame 从 AudioVisualData 搬运。
     std::array<ChannelLink, kMaxPairLinks> channelLinks{};
     int channelLinkCount = 0;
+
+    // ---- M20：前墙视频画面（FRONT 墙面上的 3D 透视“屏幕”）----
+    // 关闭或无有效纹理时前墙保持原样（含居中 FRONT 字样）；启用时由体积 shader 对前墙平面做
+    // 光线求交并按墙面坐标采样视频纹理，随相机 yaw/pitch/distance 自动保持透视关系。
+    bool videoWallEnabled = false;
+    unsigned int videoTexture = 0; ///< GL_TEXTURE_2D 名称（0 = 无）
+    int videoWidth = 0;
+    int videoHeight = 0;
 };
 
 /// 扬声器相对墙面 / 天花板的统一内缩（米）。

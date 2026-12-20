@@ -377,7 +377,24 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     volumeProgram_->set1fv("uBeadFocus", kMaxBeads, beadFocus.data());
     volumeProgram_->set1f("uBeadSubject", params.subjectFocus);
 
+    // M20 前墙视频：绑定到纹理单元 1（单元 0 留给 pass 2 的场景纹理）。
+    const bool videoOn = params.videoWallEnabled && params.videoTexture != 0 && params.videoWidth > 0 &&
+                         params.videoHeight > 0;
+    volumeProgram_->set1i("uVideoEnabled", videoOn ? 1 : 0);
+    volumeProgram_->set1f("uVideoAspect", videoOn ? static_cast<float>(params.videoWidth) /
+                                                        static_cast<float>(params.videoHeight)
+                                                  : 16.0f / 9.0f);
+    volumeProgram_->set1i("uVideoTex", 1);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, videoOn ? static_cast<GLuint>(params.videoTexture) : 0);
+    glActiveTexture(GL_TEXTURE0);
+
     glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    // 解绑视频纹理单元，避免污染后续调用方状态
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
 
     // ---- pass 2: 色调映射 ----
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));

@@ -90,6 +90,13 @@ uniform int   uLfePulseCount;
 uniform float uLfePulseAge[8];
 uniform float uLfePulseAmp[8];
 
+// M20：前墙视频画面（纹理单元 1）。uVideoEnabled=0 时前墙保持原样。
+// 视频纹理由调用方按 480×270 RGB24 逐帧上传；shader 对前墙平面做光线求交后采样，
+// 因而天然拥有与房间一致的 3D 透视，绕相机/缩放时随墙面一起变形。
+uniform int         uVideoEnabled;
+uniform sampler2D   uVideoTex;
+uniform float       uVideoAspect;
+
 const int MAX_SPEAKERS = 16;
 const int MAX_BEADS = 64;
 const int MAX_LFE_PULSES = 8;
@@ -467,10 +474,13 @@ const int FRONT_LETTER[21] = int[21](
 float frontLabel(vec2 px, vec3 ro, vec3 fwd, vec3 right, vec3 up) {
     // 只有从墙面内侧（听音室内一侧）看过去才显示，避免绕到墙背后看到反字。
     if (ro.z > uRoom.z - 0.05) return 0.0;
-    const float LH = 0.50;    // 字高（米）
-    const float LW = 0.44;    // 字宽（米）
-    const float STEP = 0.55;  // 字距（米）
-    const float BASE_Y = 0.55;
+    // M20：前墙有视频画面时，FRONT 字样缩小并让位到屏幕下方的墙脚处（仍在同一前墙上，同样有透视）。
+    bool videoOn = uVideoEnabled != 0;
+    float k = videoOn ? 0.68 : 1.0;
+    float LH = 0.50 * k;    // 字高（米）
+    float LW = 0.44 * k;    // 字宽（米）
+    float STEP = 0.55 * k;  // 字距（米）
+    float BASE_Y = videoOn ? -1.32 : 0.55;
     float WALL_Z = uRoom.z - 0.02;
     float acc = 0.0;
 
@@ -485,6 +495,50 @@ float frontLabel(vec2 px, vec3 ro, vec3 fwd, vec3 right, vec3 up) {
         acc += 1.0 - smoothstep(0.7, 2.0, segDistPx(px, p0, p1));
     }
     return clamp(acc, 0.0, 1.0);
+}
+
+// M20：前墙视频“屏幕”。把视频帧当作挂在前墙内侧（z = +uRoom.z 略向内）的 16:9 画面：
+// 从相机发出一条主光线与墙面求交，命中屏幕矩形后按墙面局部坐标采样视频纹理。
+// 因此画面随相机 yaw/pitch/dist 与房间墙面保持完全一致的透视；绕到前墙背后时不显示。
+vec3 videoWallColor(vec3 ro, vec3 rd) {
+    if (uVideoEnabled == 0) return vec3(0.0);
+    if (ro.z >= uRoom.z - 0.05) return vec3(0.0); // 只从房间内侧看
+    if (abs(rd.z) < 1e-4) return vec3(0.0);
+    float wallZ = uRoom.z - 0.028;
+    float t = (wallZ - ro.z) / rd.z;
+    if (t <= 0.0) return vec3(0.0);
+    vec3 p = ro + rd * t;
+    if (abs(p.x) > uRoom.x || abs(p.y) > uRoom.y) return vec3(0.0);
+
+    // 屏幕尺寸：宽 3.2 m 的 16:9 画面（约 64% 墙宽，像前墙上的投影幕），居中略偏上；
+    // 若片源更窄（竖屏/4:3）则按墙高收缩宽度；4.4 m 上限保证左右各留 ≥0.3 m 墙面。
+    float sw = 3.20;
+    float sh = sw / max(uVideoAspect, 0.25);
+    if (sh > 1.80) { sh = 1.80; sw = sh * uVideoAspect; }
+    if (sw > 4.4) { sw = 4.4; sh = sw / max(uVideoAspect, 0.25); }
+    vec2 center = vec2(0.0, 0.07);
+    vec2 halfSize = vec2(0.5 * sw, 0.5 * sh);
+    vec2 q = p.xy - center;
+    vec2 dq = abs(q) - halfSize;      // >0 在屏幕外，<=0 在屏幕内
+    float outside = max(dq.x, dq.y);
+
+    vec3 acc = vec3(0.0);
+    // 细金铜色边框：紧贴屏幕边缘内外约 1.5 cm 的柔光描边，像挂在墙上的暖金属画框。
+    float edgeD = abs(outside);
+    float frame = 1.0 - smoothstep(0.008, 0.022, edgeD);
+    acc += vec3(0.60, 0.44, 0.22) * 0.85 * frame;
+
+    if (outside <= 0.0) {
+        // 墙面局部坐标 → 纹理坐标（OpenGL 纹理 v=0 在底部，而视频帧首行在顶部，故翻转 v）
+        vec2 uv = q / (2.0 * halfSize) + 0.5;
+        vec2 uvFlip = vec2(uv.x, 1.0 - uv.y);
+        vec3 srgb = texture(uVideoTex, clamp(uvFlip, 0.0, 1.0)).rgb;
+        // 视频帧是 sRGB，本 pass 输出线性 HDR，再交给 tonemap 做 ACES + gamma 2.2。
+        vec3 lin = pow(max(srgb, vec3(0.0)), vec3(2.2));
+        // 轻微玻璃/屏幕自发光，让白底测试画面的高光在暖黑金环境里也清晰可读。
+        acc += lin * 1.10;
+    }
+    return acc;
 }
 
 // T 是 marched 之后的剩余透过率，用来让雾正确遮挡背后的轮廓线。
@@ -820,7 +874,7 @@ void main() {
     vec3 col = vec3(0.0);
     float T = 1.0;
 
-    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + airGlow(ro, rd);
+    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + airGlow(ro, rd) + videoWallColor(ro, rd);
 
     // 体积步进已整体移除：它此前只剩独立事件的一团橙色雾，在中央会被
     // 误读成「声像亮核」。房间、扬声器、球簇都是解析绘制，不再需要雾遮挡。

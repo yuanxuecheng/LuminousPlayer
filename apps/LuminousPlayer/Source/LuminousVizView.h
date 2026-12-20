@@ -11,7 +11,11 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
+
+struct VideoFrameMailbox;
 
 // Luminous 体积渲染视图 —— 直接复用原有 Luminous 项目反复调试过的成型方案：
 //   AudioAnalyzer（core，31 子带 / rE / 扩散度 / NCC）→ FeatureMapper → VolumeRenderer
@@ -33,6 +37,13 @@ public:
   void setLayout(const luminous::SpeakerLayout& layout);
   void setJetStyle(luminous::render::JetStyle style);
   void resetCamera();
+
+  // M20：前墙视频画面。mailbox 由 VideoPreview 解码线程发布最新帧、这里在 GL 线程上传为纹理；
+  // 关闭后前墙回到原来的 FRONT 字样样式（不显示视频）。
+  void setVideoMailbox(std::shared_ptr<VideoFrameMailbox> mailbox);
+  void setVideoWallEnabled(bool enabled) noexcept {
+    videoWallEnabled_.store(enabled, std::memory_order_relaxed);
+  }
 
   // 叠加层绘制回调（消息线程设置，GL 线程每帧取快照）。
   // 用途：Windows 上 JUCE OpenGLContext 是独立原生子窗口，会盖住普通 JUCE 兄弟组件，
@@ -74,6 +85,10 @@ private:
   void releaseOverlayGl();
   void renderOverlayGl(int pixelWidth, int pixelHeight);
 
+  // M20 前墙视频纹理（仅在 GL 线程调用）
+  void releaseVideoGl();
+  void updateVideoTexture(const std::shared_ptr<VideoFrameMailbox>& mailbox);
+
   PlayerEngine& engine_;
   juce::OpenGLContext context_;
   luminous::render::VolumeRenderer renderer_;
@@ -97,6 +112,16 @@ private:
 
   // GL 线程独占：球簇逐帧平滑（渲染时钟驱动）
   luminous::render::BeadSmoother smoother_;
+
+  // M20：前墙视频（mailbox 受 paramsLock_ 保护；纹理资源仅 GL 线程访问）
+  std::shared_ptr<VideoFrameMailbox> videoMailbox_;
+  std::atomic<bool> videoWallEnabled_{true};
+  unsigned int videoTexture_ = 0;
+  int videoTexW_ = 0;
+  int videoTexH_ = 0;
+  std::uint64_t videoSeenSeq_ = 0;
+  bool videoWallActive_ = false;
+  std::vector<std::uint8_t> videoScratch_;
 
   // 相机（消息线程写，GL 线程读）
   std::atomic<float> cameraYaw_{0.0f};
