@@ -25,6 +25,8 @@ juce_add_binary_data(LuminousShaders
         render/shaders/tonemap.frag
         render/shaders/strings.vert
         render/shaders/strings.frag
+        render/shaders/aurora.vert
+        render/shaders/aurora.frag
 )
 
 add_library(luminous_render STATIC

@@ -485,6 +485,12 @@ EC3 ES (bytes)
 - **收尾（同日）**：纯函数抽离到 `VizStyleModel.h`/`VizHistoryModel.h`；`settings.json` 增加 `vizStyle` 持久化（切换即存、重启恢复；`LP_VIZ_STYLE` 只覆盖本次启动且不覆盖保存值）；A03 演示叠加层顶部加轻量暗角与文字暗影、右上说明改用 `textSecondary`，三套视图 `--demo --present` 快照均清晰可读并显示当前视图名（`design/screenshots/m21_present_{wavepool,strings,aurora}.png`）；实机验证持久化/恢复/覆盖保护（点击两次→`vizStyle=2`、重启恢复「金丝声弦」、环境覆盖 aurora 后切换仍保留 2）。
 - **未决/限制**：三套新视图视觉参数尚待用户主观验收；macOS 相关工作须先经用户审查 PC 功能后再开始。
 
+**M22 视觉返工（HDR 泛光 + 3D 声幕极光 + 深水声波池，2026-12-21）**：
+- **HDR 泛光**：`tonemap.frag` 新增 `uBloom/uTexel`，在 ACES 色调映射前以 8 方向 × 2 半径（7/19 px）共 17 次采样对亮部做暖金 tint 模糊并加回场景；`VolumeRenderer::render()` 按视图设置 bloom（WavePool 0.62、Strings 0.34、Aurora 0.70、Volume 0），使丝幕/水波高光/光柱的辉光可溢出房间框线而不把整图洗白。
+- **3D 声幕极光**：新增独立世界空间几何 pass `aurora.vert` + `aurora.frag`（`VolumeRenderer::drawAuroraPass()`，`GL_BLEND(ONE,ONE)` 加法混合写入主 HDR FBO，`shaderMtimes_` 扩为 7 个 shader）。CPU 端为每只活动扬声器生成由三次贝塞尔边界展开的 3D 半透明扇面丝幕（3 列 × 20 段，`GL_STREAM_DRAW`），主帆从扬声器根点向天花/地面展开，另有天花顶篷、对角、宽纱三种变体；片元绘制清晰亮边、宽褶丝绸明暗、根部放射细丝、沿线流光和根热点。活跃扬声器数量 ≤2 时每只最多 4 片、≤6 时 3 片、否则 2 片（主帆 + 天花顶篷），亮度按 `1/(1+0.10*max(active-1,0))` 软归一。`volume.frag` 的极光环境改为深暖黑展厅墙面 + 铜缝 + 扬声器柔光晕，深色抛光地板 + 音箱长倒影 + 中央听音环；不再将整面墙刷成米金色。
+- **深水声波池**：`volume.frag` 将水面抬高至 `waterY=-uRoom.y+0.42`；重写 `sampleWater()`：三波列（主波 k=8.8、毛细 k=14.6、长涌 k=5.4）+ 角度域扭曲 + 波包包络 + 有机背景涌动 + LFE 慢涌/脉冲波包，仍由真实 12 Hz 扬声器包络历史延迟驱动（可视波速 1.45 m/s），以 `pow(clamp(waveA,0,1),24)` 生成细而清晰的琥珀金波峰线；池壁/天花为深色石材 + 铜缝 + 水线窄带焦散，池沿铜金边，池面有天花灯带反射、Schlick Fresnel、焦散金网与中央听音环；所有活动扬声器向水面投射体积光柱（顶置为垂直香槟金光柱，墙/环绕为斜向内光锥），含光源点、落点光斑与闪环。
+- **验证与限制**：`lp_unit_tests` 55/55（1197 checks，0 failures）；`LP_VIZ_SNAPSHOT` 实抓 `--demo` 与真实 30 s TFL 片段极光/声波池快照，以及声弦/体积多球回归快照；12:21 官方 7.1.4 主样片 Seek 5:00 JOC 实时播放声波池约 45 s、极光约 24 s，UI 状态条均为 `PLAYING · 欠载 0`，并抓到真实播放中单只环绕声道驱动的琥珀金扇面 GL 快照；归档截图 `design/screenshots/m22_*`。仅 Windows Intel HD 520 / OpenGL 4.1 实机验证；声波池每像素 3 次 `sampleWater` 与 17 tap bloom 增加核显/CPU 负担，长时间高动态片源建议继续 soak；macOS 相关分支待 Mac 编译，开始前须先经用户 PC 功能审查。
+
 #### 6.4.2 输出布局策略
 
 | 目标布局 | 通道数 | 说明 |

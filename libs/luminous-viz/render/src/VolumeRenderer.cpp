@@ -22,6 +22,8 @@ constexpr const char* kVolumeFile = "volume.frag";
 constexpr const char* kTonemapFile = "tonemap.frag";
 constexpr const char* kStringsVertFile = "strings.vert";
 constexpr const char* kStringsFragFile = "strings.frag";
+constexpr const char* kAuroraVertFile = "aurora.vert";
+constexpr const char* kAuroraFragFile = "aurora.frag";
 
 /// 找出可热重载的 shader 目录；返回空 File 表示使用内嵌资源。
 juce::File resolveShaderDirectory() {
@@ -106,9 +108,22 @@ bool VolumeRenderer::buildPrograms() {
         return false;
     }
 
+    const juce::String auroraVertSource =
+        readShaderFile(shaderDir_, kAuroraVertFile, luminous_shaders::aurora_vert,
+                       luminous_shaders::aurora_vertSize);
+    const juce::String auroraFragSource =
+        readShaderFile(shaderDir_, kAuroraFragFile, luminous_shaders::aurora_frag,
+                       luminous_shaders::aurora_fragSize);
+    auto aurora = std::make_unique<GlProgram>();
+    if (!aurora->build(auroraVertSource.toRawUTF8(), auroraFragSource.toRawUTF8(), error)) {
+        lastError_ = juce::String("aurora program: ") + juce::String(error);
+        return false;
+    }
+
     volumeProgram_ = std::move(volume);
     tonemapProgram_ = std::move(tonemap);
     stringsProgram_ = std::move(strings);
+    auroraProgram_ = std::move(aurora);
     lastError_.clear();
     return true;
 }
@@ -120,23 +135,27 @@ void VolumeRenderer::pollShaderReload(double nowSeconds) {
     if (lastReloadCheck_ >= 0.0 && nowSeconds - lastReloadCheck_ < 0.4) return;
     lastReloadCheck_ = nowSeconds;
 
-    const juce::int64 times[5] = {
+    constexpr int kShaderFileCount = 7;
+    const juce::int64 times[kShaderFileCount] = {
         modificationTime(shaderDir_, kVertexFile),
         modificationTime(shaderDir_, kVolumeFile),
         modificationTime(shaderDir_, kTonemapFile),
         modificationTime(shaderDir_, kStringsVertFile),
         modificationTime(shaderDir_, kStringsFragFile),
+        modificationTime(shaderDir_, kAuroraVertFile),
+        modificationTime(shaderDir_, kAuroraFragFile),
     };
 
     // 第一次只建立基准，不触发重编译。
-    if (shaderMtimes_[0] == 0 && shaderMtimes_[1] == 0 && shaderMtimes_[2] == 0 &&
-        shaderMtimes_[3] == 0 && shaderMtimes_[4] == 0) {
-        for (int i = 0; i < 5; ++i) shaderMtimes_[i] = times[i];
+    bool baselineEmpty = true;
+    for (int i = 0; i < kShaderFileCount; ++i) baselineEmpty = baselineEmpty && (shaderMtimes_[i] == 0);
+    if (baselineEmpty) {
+        for (int i = 0; i < kShaderFileCount; ++i) shaderMtimes_[i] = times[i];
         return;
     }
 
     bool changed = false;
-    for (int i = 0; i < 5; ++i) changed = changed || (times[i] != shaderMtimes_[i]);
+    for (int i = 0; i < kShaderFileCount; ++i) changed = changed || (times[i] != shaderMtimes_[i]);
     if (!changed) return;
 
     juce::Logger::writeToLog("shader: change detected, rebuilding");
@@ -148,7 +167,7 @@ void VolumeRenderer::pollShaderReload(double nowSeconds) {
         return;
     }
 
-    for (int i = 0; i < 5; ++i) shaderMtimes_[i] = times[i];
+    for (int i = 0; i < kShaderFileCount; ++i) shaderMtimes_[i] = times[i];
     ++reloadCount_;
     juce::Logger::writeToLog("shader: rebuild ok (" + juce::String(reloadCount_) + ')');
 }
@@ -183,6 +202,9 @@ bool VolumeRenderer::initialise() {
     // M21 声弦几何 pass 的 VAO/VBO（属性在每次绘制时绑定）
     glGenVertexArrays(1, &stringsVao_);
     glGenBuffers(1, &stringsVbo_);
+    // M22 极光丝幕几何 pass 的 VAO/VBO
+    glGenVertexArrays(1, &auroraVao_);
+    glGenBuffers(1, &auroraVbo_);
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -205,13 +227,23 @@ void VolumeRenderer::release() {
         glDeleteBuffers(1, &stringsVbo_);
         stringsVbo_ = 0;
     }
+    if (auroraVao_ != 0) {
+        glDeleteVertexArrays(1, &auroraVao_);
+        auroraVao_ = 0;
+    }
+    if (auroraVbo_ != 0) {
+        glDeleteBuffers(1, &auroraVbo_);
+        auroraVbo_ = 0;
+    }
 
     if (volumeProgram_) volumeProgram_->release();
     if (tonemapProgram_) tonemapProgram_->release();
     if (stringsProgram_) stringsProgram_->release();
+    if (auroraProgram_) auroraProgram_->release();
     volumeProgram_.reset();
     tonemapProgram_.reset();
     stringsProgram_.reset();
+    auroraProgram_.reset();
 
     ready_ = false;
     targetWidth_ = 0;
@@ -348,6 +380,335 @@ void VolumeRenderer::drawStringsPass(double timeSeconds, const VolumeParams& par
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glDisable(GL_BLEND);
     glBindVertexArray(vao_);  // 恢复全屏三角形 VAO，供 pass 2 tonemap 使用
+}
+
+// M22 声幕极光：世界空间 3D 丝幕几何 pass。
+// 每只活动音箱生成 4 条由三次贝塞尔脊线撑开的曲面纱幕：从扬声器出发，
+// 向上翻卷成天花顶篷、横向扫过房间、向下垂落到池面，并沿宽度方向做褶皱
+// 与轻微扭转。片元着色器在 (u,v) 幕面坐标里画丝绸褶皱/细丝/流光和碎边，
+// 以加法混合写入 HDR FBO，再由 tonemap 的泛光把辉光散到墙框之外。
+void VolumeRenderer::drawAuroraPass(double timeSeconds, const VolumeParams& params,
+                                    int targetWidth, int targetHeight) {
+    if (!auroraProgram_ || !auroraProgram_->isValid()) return;
+    if (params.vizStyle != VizStyle::Aurora) return;
+    const int speakerCount = std::clamp(params.speakerCount, 0, kMaxSpeakers);
+    if (speakerCount <= 0) return;
+
+    int activeCount = 0;
+    for (int s = 0; s < speakerCount; ++s) {
+        if (params.speakerEnergy[static_cast<std::size_t>(s)] > 0.012f) ++activeCount;
+    }
+    if (activeCount <= 0) return;
+
+    struct AuroraVertex {
+        float pos[3];
+        float uv[2];
+        float meta[4]; // slot, family, seed, ribbonIndex
+    };
+    struct V3 {
+        float x, y, z;
+    };
+    const auto add = [](V3 a, V3 b) { return V3{a.x + b.x, a.y + b.y, a.z + b.z}; };
+    const auto sub = [](V3 a, V3 b) { return V3{a.x - b.x, a.y - b.y, a.z - b.z}; };
+    const auto mul = [](V3 a, float k) { return V3{a.x * k, a.y * k, a.z * k}; };
+    const auto dot3 = [](V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const auto cross3 = [](V3 a, V3 b) {
+        return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const auto len3 = [](V3 a) { return std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z); };
+    const auto norm3 = [&](V3 a) {
+        const float l = len3(a);
+        return l > 1e-5f ? mul(a, 1.0f / l) : V3{0.0f, 1.0f, 0.0f};
+    };
+    const auto clampf = [](float x, float lo, float hi) { return std::max(lo, std::min(hi, x)); };
+    const auto bez = [](V3 p0, V3 p1, V3 p2, V3 p3, float t) {
+        const float it = 1.0f - t;
+        const float b0 = it * it * it;
+        const float b1 = 3.0f * it * it * t;
+        const float b2 = 3.0f * it * t * t;
+        const float b3 = t * t * t;
+        return V3{p0.x * b0 + p1.x * b1 + p2.x * b2 + p3.x * b3,
+                  p0.y * b0 + p1.y * b1 + p2.y * b2 + p3.y * b3,
+                  p0.z * b0 + p1.z * b1 + p2.z * b2 + p3.z * b3};
+    };
+    const auto bezTan = [](V3 p0, V3 p1, V3 p2, V3 p3, float t) {
+        const float it = 1.0f - t;
+        const float c0 = 3.0f * it * it;
+        const float c1 = 6.0f * it * t;
+        const float c2 = 3.0f * t * t;
+        return V3{(p1.x - p0.x) * c0 + (p2.x - p1.x) * c1 + (p3.x - p2.x) * c2,
+                  (p1.y - p0.y) * c0 + (p2.y - p1.y) * c1 + (p3.y - p2.y) * c2,
+                  (p1.z - p0.z) * c0 + (p2.z - p1.z) * c1 + (p3.z - p2.z) * c2};
+    };
+    auto hash01 = [](float n) {
+        const float v = std::sin(n * 12.9898f + 4.1414f) * 43758.5453f;
+        return v - std::floor(v);
+    };
+
+    const float Rx = static_cast<float>(Theme::roomHalfRight);
+    const float Ry = static_cast<float>(Theme::roomHalfUp);
+    const float Rz = static_cast<float>(Theme::roomHalfFront);
+    const float tm = static_cast<float>(timeSeconds);
+    constexpr float kPi = 3.14159265f;
+    constexpr float kUpX = 0.0f, kUpY = 1.0f, kUpZ = 0.0f;
+    const V3 up{kUpX, kUpY, kUpZ};
+    const int kSeg = 20;
+    const auto clampV = [&](V3 p) {
+        return V3{clampf(p.x, -Rx * 0.86f, Rx * 0.86f),
+                  clampf(p.y, -Ry + 0.04f, Ry - 0.06f),
+                  clampf(p.z, -Rz * 0.86f, Rz * 0.86f)};
+    };
+    const auto lerp3 = [](V3 a, V3 b, float t) {
+        return V3{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+    };
+    // 声道越多越克制：单/双声道给 4 片大扇面铺满房间，多声道全开时每只只留
+    // “主帆 + 下落幕”两片，避免丝幕挤在中央糊成一片。
+    const int ribbonLimit = activeCount <= 2 ? 4 : (activeCount <= 6 ? 3 : 2);
+
+    std::vector<AuroraVertex> verts;
+    verts.reserve(static_cast<std::size_t>(activeCount) * 4u * kSeg * 12u);
+
+    for (int s = 0; s < speakerCount; ++s) {
+        const float lvl = clampf(params.speakerEnergy[static_cast<std::size_t>(s)], 0.0f, 1.0f);
+        if (lvl < 0.012f) continue;
+        const auto& g = params.speakers[static_cast<std::size_t>(s)];
+        const V3 sp{g.x, g.y, g.z};
+        const float sf = clampf(params.speakerFreq[static_cast<std::size_t>(s)], 0.0f, 1.0f);
+        const bool top = g.y > 0.55f;
+        const int family = top ? 2 : (g.z > 0.30f ? 0 : 1);
+        const float seed = hash01(static_cast<float>(s) * 1.73f + 0.37f);
+        const float sgn = ((s & 1) == 0) ? 1.0f : -1.0f;
+
+        V3 inward{-g.x, 0.0f, -g.z};
+        float hl = len3(inward);
+        if (hl < 0.12f) {
+            inward = V3{0.0f, 0.0f, -1.0f};
+            hl = 1.0f;
+        }
+        inward = mul(inward, 1.0f / hl);
+        const V3 side = norm3(cross3(inward, up));
+
+        for (int k = 0; k < ribbonLimit; ++k) {
+            const float a1 = hash01(static_cast<float>(s) * 3.7f + static_cast<float>(k) * 7.1f + 0.5f) * 2.0f - 1.0f;
+            const float a2 = hash01(static_cast<float>(s) * 5.3f + static_cast<float>(k) * 2.9f + 1.7f) * 2.0f - 1.0f;
+            const float a3 = hash01(static_cast<float>(s) * 9.1f + static_cast<float>(k) * 4.3f + 2.9f) * 2.0f - 1.0f;
+
+            // 每片丝幕是一张从扬声器根部展开的 3D 扇面：A 边与 B 边分别沿两条三次贝塞尔曲线
+            // 伸向房间里的远端目标（天花/对面/地面），中间平滑过渡，因此整片丝绸像锥形
+            // 纱幔一样从音箱扇形撑开，而不是一根等宽飘带。
+            V3 p0{}, A1{}, A2{}, A3{}, B1{}, B2{}, B3{};
+            if (!top) {
+                if (k == 0) {
+                    // 主帆：上缘翻上天花，下缘垂向池面，整片纱幕从墙面音箱向房间中间撑开
+                    p0 = add(sp, add(mul(inward, 0.04f), mul(up, 0.02f)));
+                    A3 = clampV(V3{g.x * 0.22f + inward.x * 1.35f + side.x * (0.55f * sgn + 0.55f * a1)
+                                       + 0.15f * std::sin(tm * 0.28f + s),
+                                   Ry - 0.08f,
+                                   g.z * 0.22f + inward.z * 1.35f + side.z * (0.55f * sgn + 0.55f * a1)
+                                       + 0.15f * std::cos(tm * 0.26f + s)});
+                    B3 = clampV(V3{g.x * 0.28f + inward.x * 1.00f + side.x * (0.35f * sgn + 0.45f * a2),
+                                   -Ry + 0.05f,
+                                   g.z * 0.28f + inward.z * 1.00f + side.z * (0.35f * sgn + 0.45f * a2)});
+                    A1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, 0.60f), mul(side, 0.30f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.58f), add(mul(inward, 0.22f), mul(side, 0.35f * a3))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.48f)), add(mul(up, -0.38f), mul(side, 0.24f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.62f), mul(inward, 0.18f)));
+                } else if (k == 1) {
+                    // 天花顶篷：两条边都向上翻上房间远侧天花，形成横跨头顶的宽幅纱棚
+                    p0 = add(sp, add(mul(inward, 0.05f), mul(up, 0.06f)));
+                    A3 = clampV(V3{-g.x * 0.18f + inward.x * 1.55f + side.x * (0.85f * sgn + 0.45f * a1),
+                                   Ry - 0.08f,
+                                   g.z * 0.10f + inward.z * 1.55f + side.z * (0.85f * sgn + 0.45f * a1)});
+                    B3 = clampV(V3{g.x * 0.10f + inward.x * 1.25f - side.x * (0.35f * sgn) + 0.55f * a2,
+                                   Ry - 0.14f,
+                                   g.z * 0.10f + inward.z * 1.25f - side.z * (0.35f * sgn) + 0.55f * a3});
+                    A1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, 0.62f), mul(side, 0.45f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.55f), add(mul(up, 0.06f), mul(side, 0.30f * a3))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.50f)), add(mul(up, 0.38f), mul(side, -0.35f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.58f), mul(up, 0.05f)));
+                } else if (k == 2) {
+                    // 对角纱幕：一边铺向地面中央，另一边绕向侧上方，形成斜向层叠
+                    p0 = add(sp, mul(inward, 0.04f));
+                    A3 = clampV(V3{g.x * 0.25f + inward.x * 1.20f + side.x * (0.70f * sgn + 0.40f * a1),
+                                   -Ry + 0.05f,
+                                   g.z * 0.25f + inward.z * 1.20f + side.z * (0.70f * sgn + 0.40f * a1)});
+                    B3 = clampV(V3{g.x * 0.50f + side.x * (1.15f * sgn + 0.35f * a2) + inward.x * 0.45f,
+                                   0.40f + 0.12f * std::sin(tm * 0.31f + s),
+                                   g.z * 0.50f + side.z * (1.15f * sgn + 0.35f * a2) + inward.z * 0.45f});
+                    A1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, 0.25f), mul(side, 0.25f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.58f), add(mul(up, 0.20f), mul(inward, 0.15f))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.40f)), add(mul(up, 0.25f), mul(side, 0.85f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.56f), add(mul(side, 0.35f * sgn), mul(up, 0.15f))));
+                } else {
+                    // 环绕薄纱：从音箱沿房间侧面向外张开的宽幅扇面
+                    p0 = add(sp, mul(inward, 0.03f));
+                    A3 = clampV(V3{g.x * 0.45f + side.x * (1.35f * sgn + 0.30f * a1) + inward.x * 0.55f,
+                                   0.95f + 0.12f * std::sin(tm * 0.27f + s),
+                                   g.z * 0.45f + side.z * (1.35f * sgn + 0.30f * a1) + inward.z * 0.55f});
+                    B3 = clampV(V3{g.x * 0.18f + inward.x * 1.55f - side.x * (0.55f * sgn) + 0.45f * a2,
+                                   -0.35f + 0.10f * std::cos(tm * 0.24f + s),
+                                   g.z * 0.18f + inward.z * 1.55f - side.z * (0.55f * sgn) + 0.45f * a2});
+                    A1 = clampV(add(add(sp, mul(inward, 0.45f)), add(mul(up, 0.35f), mul(side, 0.80f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.55f), add(mul(up, 0.25f), mul(side, 0.25f * sgn))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, -0.10f), mul(side, 0.45f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.60f), mul(inward, 0.20f)));
+                }
+            } else {
+                if (k == 0) {
+                    // 顶置主幕：从天花的顶置音箱向下倾泻成两米宽的垂帘，落到室内地面
+                    p0 = add(sp, add(mul(inward, 0.03f), mul(up, -0.04f)));
+                    A3 = clampV(V3{g.x * 0.20f + inward.x * 0.95f + side.x * (0.95f * sgn + 0.50f * a1),
+                                   -Ry + 0.05f,
+                                   g.z * 0.20f + inward.z * 0.95f + side.z * (0.95f * sgn + 0.50f * a1)});
+                    B3 = clampV(V3{g.x * 0.05f + inward.x * 1.55f - side.x * (0.40f * sgn) + 0.55f * a2,
+                                   -Ry + 0.05f,
+                                   g.z * 0.05f + inward.z * 1.55f - side.z * (0.40f * sgn) + 0.55f * a2});
+                    A1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, -0.10f), mul(side, 0.40f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.56f), add(mul(inward, 0.32f), mul(up, -0.05f))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.75f)), add(mul(up, -0.22f), mul(side, -0.25f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.60f), add(mul(inward, 0.32f), mul(up, -0.05f))));
+                } else if (k == 1) {
+                    // 天花顶篷：从顶置音箱沿天花铺向对面和中心，像悬在头顶的大幅纱幔
+                    p0 = add(sp, add(mul(inward, 0.04f), mul(up, -0.03f)));
+                    A3 = clampV(V3{-g.x * 0.35f + a1 * 0.95f + inward.x * 0.35f,
+                                   Ry - 0.08f,
+                                   g.z * 0.15f + inward.z * 0.60f + a2 * 0.85f});
+                    B3 = clampV(V3{g.x * 0.10f + inward.x * 1.75f + side.x * 0.80f * sgn + 0.35f * a3,
+                                   Ry - 0.14f,
+                                   g.z * 0.10f + inward.z * 1.75f + side.z * 0.80f * sgn + 0.35f * a3});
+                    A1 = clampV(add(add(sp, mul(inward, 0.85f)), add(mul(up, -0.02f), mul(side, 0.40f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.58f), add(mul(up, 0.02f), mul(side, 0.25f * a1))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.55f)), add(mul(up, -0.02f), mul(side, 0.75f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.58f), add(mul(inward, 0.25f), mul(up, 0.02f))));
+                } else if (k == 2) {
+                    // 对角下落幕：一边落到远处地面，一边扫向房间另一侧中部
+                    p0 = sp;
+                    A3 = clampV(V3{g.x * 0.15f + inward.x * 1.25f + side.x * (0.75f * sgn + 0.45f * a1),
+                                   -Ry + 0.05f,
+                                   g.z * 0.15f + inward.z * 1.25f + side.z * (0.75f * sgn + 0.45f * a1)});
+                    B3 = clampV(V3{-g.x * 0.20f + side.x * (1.00f * sgn + 0.40f * a2) + inward.x * 0.40f,
+                                   0.35f + 0.10f * std::sin(tm * 0.30f + s),
+                                   -g.z * 0.20f + side.z * (1.00f * sgn + 0.40f * a2) + inward.z * 0.40f});
+                    A1 = clampV(add(add(sp, mul(inward, 0.60f)), add(mul(up, -0.15f), mul(side, 0.35f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.58f), add(mul(inward, 0.25f), mul(side, 0.25f * a3))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.50f)), add(mul(up, -0.10f), mul(side, 0.80f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.56f), add(mul(up, 0.15f), mul(side, 0.30f * sgn))));
+                } else {
+                    // 宽幅大幕：从顶置音箱斜铺到侧方与对面地面，单声道时也能撑满整个房间
+                    p0 = sp;
+                    A3 = clampV(V3{g.x * 0.25f + side.x * (1.15f * sgn + 0.40f * a1) + inward.x * 0.75f,
+                                   0.55f + 0.12f * std::sin(tm * 0.25f + s),
+                                   g.z * 0.25f + side.z * (1.15f * sgn + 0.40f * a1) + inward.z * 0.75f});
+                    B3 = clampV(V3{-g.x * 0.35f + inward.x * 1.10f - side.x * (0.40f * sgn) + 0.55f * a2,
+                                   -Ry + 0.08f,
+                                   -g.z * 0.35f + inward.z * 1.10f - side.z * (0.40f * sgn) + 0.55f * a2});
+                    A1 = clampV(add(add(sp, mul(inward, 0.65f)), add(mul(up, -0.08f), mul(side, 0.70f * sgn))));
+                    A2 = clampV(add(lerp3(sp, A3, 0.55f), add(mul(up, 0.10f), mul(side, 0.25f * sgn))));
+                    B1 = clampV(add(add(sp, mul(inward, 0.85f)), add(mul(up, -0.18f), mul(side, -0.25f * sgn))));
+                    B2 = clampV(add(lerp3(sp, B3, 0.58f), add(mul(inward, 0.30f), mul(up, -0.05f))));
+                }
+            }
+
+            // 采样扇面：cA 为 A 边、cB 为 B 边，v ∈ [-1, 1] 在两条边之间插值，
+            // 整片纱幕在扬声器根部汇聚成一点、向远端展开成宽阔的丝绸曲面。
+            std::vector<std::array<AuroraVertex, 3>> rows(static_cast<std::size_t>(kSeg + 1));
+            for (int i = 0; i <= kSeg; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(kSeg);
+                const V3 cA = bez(p0, A1, A2, A3, u);
+                const V3 cB = bez(p0, B1, B2, B3, u);
+                const V3 center = mul(add(cA, cB), 0.5f);
+                const V3 span = sub(cA, cB);
+                const V3 tanA = bezTan(p0, A1, A2, A3, u);
+                const V3 tanB = bezTan(p0, B1, B2, B3, u);
+                const V3 T = norm3(add(tanA, tanB));
+                V3 across = span;
+                if (len3(across) < 1e-4f) across = cross3(T, inward);
+                across = norm3(across);
+                V3 N = cross3(T, across);
+                if (len3(N) < 0.06f) N = cross3(T, up);
+                if (len3(N) < 0.06f) N = cross3(T, side);
+                N = norm3(N);
+
+                const float head = clampf(u / 0.16f, 0.0f, 1.0f);
+                const float headSmooth = head * head * (3.0f - 2.0f * head);
+                const float foldAmp = (0.10f + 0.10f * lvl) * headSmooth * std::sin(clampf(u, 0.0f, 1.0f) * kPi * 0.85f);
+                const float foldPhase = u * (5.5f + 2.0f * sf) + seed * 5.0f - tm * (0.8f + 0.4f * sf);
+                const V3 flutter = mul(N, 0.10f * u * std::sin(u * 4.2f - tm * 0.62f + seed * 3.0f + float(k) * 1.7f)
+                                            * (0.3f + 0.7f * lvl));
+
+                for (int j = 0; j < 3; ++j) {
+                    const float v = static_cast<float>(j) - 1.0f;
+                    const V3 basePos = add(center, mul(span, v * 0.5f));
+                    const V3 pos = add(add(basePos, flutter),
+                                       mul(N, foldAmp * std::sin(foldPhase + v * 1.3f) * (0.4f + 0.6f * headSmooth)));
+                    AuroraVertex av{};
+                    av.pos[0] = pos.x; av.pos[1] = pos.y; av.pos[2] = pos.z;
+                    av.uv[0] = u; av.uv[1] = v;
+                    av.meta[0] = static_cast<float>(s);
+                    av.meta[1] = static_cast<float>(family);
+                    av.meta[2] = seed;
+                    av.meta[3] = static_cast<float>(k);
+                    rows[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = av;
+                }
+            }
+            auto emit = [&verts](const AuroraVertex& v) { verts.push_back(v); };
+            for (int i = 0; i < kSeg; ++i) {
+                const auto& r0 = rows[static_cast<std::size_t>(i)];
+                const auto& r1 = rows[static_cast<std::size_t>(i + 1)];
+                for (int j = 0; j < 2; ++j) {
+                    const auto& v00 = r0[static_cast<std::size_t>(j)];
+                    const auto& v01 = r0[static_cast<std::size_t>(j + 1)];
+                    const auto& v10 = r1[static_cast<std::size_t>(j)];
+                    const auto& v11 = r1[static_cast<std::size_t>(j + 1)];
+                    emit(v00); emit(v10); emit(v01);
+                    emit(v01); emit(v10); emit(v11);
+                }
+            }
+        }
+    }
+    if (verts.empty()) return;
+
+    const float norm = 1.0f / (1.0f + 0.10f * static_cast<float>(std::max(0, activeCount - 1)));
+
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glViewport(0, 0, targetWidth, targetHeight);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+
+    auroraProgram_->use();
+    auroraProgram_->set2f("uRes", static_cast<float>(targetWidth), static_cast<float>(targetHeight));
+    auroraProgram_->set1f("uCamYaw", params.cameraYaw);
+    auroraProgram_->set1f("uCamPitch", params.cameraPitch);
+    auroraProgram_->set1f("uCamDist", params.cameraDistance);
+    auroraProgram_->set1f("uTime", static_cast<float>(timeSeconds));
+    auroraProgram_->set1f("uDiffusion", params.diffusion);
+    auroraProgram_->set1f("uAuroraNorm", norm);
+    auroraProgram_->set1fv("uSpeakerEnergy", kMaxSpeakers, params.speakerEnergy.data());
+    auroraProgram_->set1fv("uSpeakerFreq", kMaxSpeakers, params.speakerFreq.data());
+
+    glBindVertexArray(auroraVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, auroraVbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(AuroraVertex)),
+                 verts.data(), GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(AuroraVertex),
+                          reinterpret_cast<const void*>(offsetof(AuroraVertex, pos)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(AuroraVertex),
+                          reinterpret_cast<const void*>(offsetof(AuroraVertex, uv)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(AuroraVertex),
+                          reinterpret_cast<const void*>(offsetof(AuroraVertex, meta)));
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(verts.size()));
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisable(GL_BLEND);
+    glBindVertexArray(vao_);
 }
 
 void VolumeRenderer::render(int width, int height, double timeSeconds,
@@ -513,6 +874,9 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     // M21 金丝声弦：叠加独立的屏幕空间几何 pass（只覆盖线段周围的细四边形）
     drawStringsPass(timeSeconds, params, targetWidth_, targetHeight_);
 
+    // M22 声幕极光：叠加世界空间 3D 丝幕几何 pass
+    drawAuroraPass(timeSeconds, params, targetWidth_, targetHeight_);
+
     // ---- pass 2: 色调映射 ----
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
     glViewport(0, 0, width, height);
@@ -526,6 +890,15 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     glBindTexture(GL_TEXTURE_2D, sceneTexture_);
     tonemapProgram_->set1i("uScene", 0);
     tonemapProgram_->set1f("uExposure", params.exposure);
+    // M22：新视图开启 HDR 泛光，让极光丝幕/水波高光/光柱的辉光溢出墙框；
+    // 体积多球（0）保持 0，不改变既有画面。
+    float bloom = 0.0f;
+    if (params.vizStyle == VizStyle::WavePool) bloom = 0.62f;
+    else if (params.vizStyle == VizStyle::Strings) bloom = 0.34f;
+    else if (params.vizStyle == VizStyle::Aurora) bloom = 0.70f;
+    tonemapProgram_->set1f("uBloom", bloom);
+    tonemapProgram_->set2f("uTexel", 1.0f / static_cast<float>(targetWidth_),
+                          1.0f / static_cast<float>(targetHeight_));
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
