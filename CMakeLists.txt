@@ -14,6 +14,18 @@ if(MSVC)
   add_compile_options(/utf-8)
 endif()
 
+# 将 OpenJOC C ABI 运行库（openjoc_capi.dll 等）复制到可执行文件同目录；
+# 变量由 libs/media/ffmpeg/CMakeLists.txt 在发现动态库时写入缓存。
+function(lp_deploy_openjoc_runtime target_name)
+  if(LP_OPENJOC_CAPI_RUNTIME AND EXISTS "${LP_OPENJOC_CAPI_RUNTIME}")
+    add_custom_command(TARGET ${target_name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "${LP_OPENJOC_CAPI_RUNTIME}"
+              "$<TARGET_FILE_DIR:${target_name}>/${LP_OPENJOC_CAPI_RUNTIME_NAME}"
+      COMMENT "Deploy OpenJOC C ABI runtime beside ${target_name}")
+  endif()
+endfunction()
+
 # ---- ImmersiveCore（独立内核，见 PRD §16）----
 add_subdirectory(libs/immersive-core)
 

@@ -331,6 +331,8 @@ private:
   juce::String jocError_;
   juce::String jocRenderMode_;
   bool jocSanitized_ = false;
+  bool jocRealtime_ = false; // M19：OpenJOC C ABI 流式实时解码（打开即播）
+  double lastUiPaintMs_ = 0.0; // M19：整窗 repaint 节流（实时解码期间让出 CPU，实测 30 Hz 整窗重绘占 ~70% 单核）
   int jocSkippedAUs_ = 0;
   bool jocPreparing_ = false;
   bool demo_ = false;

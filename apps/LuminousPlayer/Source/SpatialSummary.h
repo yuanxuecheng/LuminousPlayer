@@ -16,6 +16,7 @@ struct SpatialSummaryInput {
   bool ended = false;
   float energy[3] = {0.0f, 0.0f, 0.0f}; // x=右, y=前, z=上（未归一化，与 ic::MeterFrame::energy 一致）
   float diffuseness = 0.0f;              // 平滑后的扩散度 D ∈ [0,1]
+  std::string sourcesUtf8;               // 可选：主要贡献声道（如 "L、Ltf"）；空则不追加
 };
 
 inline std::string spatialDirectionUtf8(float x, float y, float z) {
@@ -66,6 +67,7 @@ inline std::string buildSpatialSummaryUtf8(const SpatialSummaryInput& in) {
     else if (d >= 0.60f) base = "声场能量偏向" + dir + "，扩散度 " + num;
     else base = "能量集中在" + dir + "，扩散度 " + num;
   }
+  if (!in.sourcesUtf8.empty()) base += "；主要来自 " + in.sourcesUtf8 + " 声道";
   if (!in.playing) return (in.ended ? "播放完毕 · " : "已暂停 · ") + base;
   return base;
 }

@@ -284,6 +284,48 @@ TEST_CASE("session / 播放：解码线程 → 环形缓冲 → 假输出泵 →
   CHECK(s->stats().framesRendered >= 90000);
 }
 
+TEST_CASE("session / M19 Ended 重播：重启解码线程，计时推进且不再空转欠载") {
+  FakeOutput out;
+  Harness h;
+  OpenOptions opts;
+  opts.path = "demo.mp4";
+  opts.target = makeBuiltinLayout("7.1.4");
+  auto s = Session::create(opts, &out, nullptr);
+  h.attach(*s);
+  s->setDecoder(std::make_unique<FakeDecoder>(makeBuiltinLayout("7.1.4"), kFs, 0.3));
+  REQUIRE(s->open());
+  REQUIRE(s->play());
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (std::chrono::steady_clock::now() < deadline && !h.hasEvent(EventType::Ended)) {
+    out.tick(480);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(h.hasEvent(EventType::Ended));
+  REQUIRE(s->state() == SessionState::Ended);
+  const uint64_t underBefore = s->stats().framesUnderrun;
+
+  // 从头重播：旧实现在此不会重启已退出的解码线程 → position 恒 0、欠载按 tick 持续上涨。
+  REQUIRE(s->play());
+  CHECK(s->state() == SessionState::Playing);
+  CHECK(out.started());
+  for (int i = 0; i < 20; ++i) {
+    out.tick(480);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  const int64_t pos = s->positionUs();
+  const uint64_t underAfter = s->stats().framesUnderrun;
+  CHECK(pos > 100000);                 // > 100 ms（旧 bug 为 0）
+  CHECK(s->stats().framesRendered > 0); // 解码线程确实重新产出
+  CHECK(underAfter - underBefore < 4800); // 重播后不再持续空转欠载
+  CHECK(s->state() == SessionState::Playing);
+
+  // 重播中暂停/继续仍正常
+  REQUIRE(s->pause());
+  CHECK(s->state() == SessionState::Paused);
+  REQUIRE(s->play());
+  CHECK(s->state() == SessionState::Playing);
+}
+
 TEST_CASE("session / 切换引擎：强制 B 在 MKV 上给出告警") {
   FakeOutput out;
   Harness h;

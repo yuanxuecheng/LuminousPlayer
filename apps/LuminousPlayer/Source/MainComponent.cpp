@@ -10,6 +10,13 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace lp::theme;
 
 namespace {
@@ -136,6 +143,13 @@ void MainComponent::PresentationOverlay::paint(juce::Graphics& g) { owner_.paint
 
 MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicViz, bool presentation,
                              bool engineering) {
+#ifdef _WIN32
+  // 给 UI 消息线程起名，便于性能采样区分（只用于诊断，不影响行为）
+  using SetThreadDescFn = long(__stdcall*)(void*, const wchar_t*);
+  static SetThreadDescFn setThreadDesc = reinterpret_cast<SetThreadDescFn>(reinterpret_cast<void*>(
+      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+  if (setThreadDesc) setThreadDesc(GetCurrentThread(), L"lp-ui");
+#endif
   setOpaque(true);
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
@@ -335,6 +349,27 @@ juce::String MainComponent::buildSpatialSummary(const PlayerSnapshot& s) const {
   in.energy[1] = energy_[1];
   in.energy[2] = energy_[2];
   in.diffuseness = diffusion_;
+  // M19：列出主要贡献声道（与能量重心互相印证）。
+  // 例：OpenJOC 兼容渲染 TFL 测试音时同时输出 FL(bed) 与 Ltf，重心落在两者之间；
+  // 明确写出「主要来自 L、Ltf 声道」可以解释为什么绿十字不在 Ltf 图标正上方。
+  if (s.hasSession && s.playing) {
+    static const char* const kSlotForSummary[12] = {"L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"};
+    std::array<std::pair<float, const char*>, 12> act{};
+    int nAct = 0;
+    float topDb = -200.0f;
+    for (int i = 0; i < 12; ++i) {
+      const float db = s.rmsDb[static_cast<size_t>(i)];
+      if (i == 3 || !std::isfinite(db) || db <= -90.0f) continue; // LFE 无方向，不计入重心来源
+      act[static_cast<size_t>(nAct++)] = {db, kSlotForSummary[i]};
+      if (db > topDb) topDb = db;
+    }
+    if (nAct > 0 && topDb > -90.0f) {
+      std::sort(act.begin(), act.begin() + nAct, [](const auto& a, const auto& b) { return a.first > b.first; });
+      std::string src = act[0].second;
+      if (nAct > 1 && act[1].first >= topDb - 10.0f) src += std::string("、") + act[1].second;
+      in.sourcesUtf8 = src;
+    }
+  }
   return juce::String::fromUTF8(lp::ui::buildSpatialSummaryUtf8(in).c_str());
 }
 
@@ -665,10 +700,12 @@ void MainComponent::timerCallback() {
     jocError_ = juce::String::fromUTF8(s.jocError.c_str());
     jocRenderMode_ = juce::String(s.jocRenderMode);
     jocSanitized_ = s.jocSanitized;
+    jocRealtime_ = s.jocRealtime;
     jocSkippedAUs_ = s.jocSkippedAccessUnits;
     if (s.jocMode == "openjoc") {
       badgeText_ = jocError_.isNotEmpty() ? U8("Atmos JOC · 渲染失败")
-                 : (jocPreparing_ ? U8("Atmos JOC · JOC 渲染准备中") : (U8("全景声 JOC · ") + viewLayoutName(s.renderLayout)));
+                 : (jocPreparing_ ? U8("Atmos JOC · JOC 渲染准备中")
+                                  : (U8("全景声 JOC · ") + layoutText_ + (jocRealtime_ ? U8(" 实时") : U8(""))));
     }
     // 渲染布局变化（打开新文件 / 演示）→ 同步到体积渲染视图的扬声器布局
     const juce::String key = juce::String::fromUTF8(s.renderLayout.c_str());
@@ -751,7 +788,15 @@ void MainComponent::timerCallback() {
       }
     }
   }
-  repaint();
+  // M19：整窗 repaint 节流。1366×768 软件绘制整窗开销很大（实测 30 Hz 时该线程占约 70% 单核），
+  // 在 2 核机器上和 OpenJOC 实时解码抢 CPU 导致欠载。实时 JOC 播放期间降到约 10 Hz（时间码按秒、
+  // 电平表 10 Hz 足够），其它播放 15 Hz，空闲 8 Hz；交互操作仍各自即时 repaint()。
+  const double uiNowMs = juce::Time::getMillisecondCounterHiRes();
+  const double uiMinMs = (playing_ && jocRealtime_) ? 100.0 : (playing_ ? 66.0 : 125.0);
+  if (lastUiPaintMs_ <= 0.0 || uiNowMs - lastUiPaintMs_ >= uiMinMs) {
+    lastUiPaintMs_ = uiNowMs;
+    repaint();
+  }
 }
 
 void MainComponent::publishPresentationModel() {
@@ -1948,6 +1993,7 @@ void MainComponent::toggleVizMode() {
 void MainComponent::updatePresentationOverlayMode() {
   const bool glOverlay = presentation_ && volumeViz_;
   glOverlayActive_.store(glOverlay, std::memory_order_relaxed);
+  if (viz_) viz_->setOverlayEnabled(glOverlay);
   if (overlay_) {
     overlay_->setVisible(presentation_ && !volumeViz_);
     if (presentation_ && !volumeViz_) overlay_->toFront(false);
@@ -2411,13 +2457,15 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
         g.drawRoundedRectangle(card.reduced(0.5f), 10.0f, 1.0f);
         g.setColour(accent);
         g.setFont(sans(compactUi_ ? 12.0f : 13.0f, 0.04f));
+        const bool realtime = jocRealtime_;
         const juce::String title =
             fallback ? U8("JOC 对象流 · bed 降级")
                      : (failed ? U8("Atmos JOC · 渲染失败")
-                               : (preparing ? U8("Atmos JOC · 正在渲染…")
+                               : (preparing ? U8("Atmos JOC · 整段渲染准备中…")
                                             : (objects ? U8("Atmos JOC · 对象渲染")
-                                                       : (jocRenderMode_ == "compatibility" ? U8("Atmos JOC · 兼容渲染")
-                                                                                            : U8("Atmos JOC · 渲染完成")))));
+                                                       : (realtime ? U8("Atmos JOC · 实时 · 兼容渲染")
+                                                                   : (jocRenderMode_ == "compatibility" ? U8("Atmos JOC · 兼容渲染")
+                                                                                                        : U8("Atmos JOC · 渲染完成"))))));
         g.drawText(title, card.reduced(12.0f, 7.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
         g.setColour((fallback || compat) ? juce::Colour(0xffE7D3A6u) : textSecondary);
         g.setFont(sans(compactUi_ ? 11.0f : 12.0f));
@@ -2431,11 +2479,14 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
         } else if (preparing) {
           body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : (U8("OpenJOC 正在渲染 ") + layoutText_ + U8("（首次约 30 秒，之后有缓存）…"));
         } else if (compat) {
-          body = U8("OpenJOC 兼容渲染器（对象绑定未准入）\n输出 ") + layoutText_ + U8("；顶部声道有无信号取决于文件内容");
+          body = (realtime ? U8("OpenJOC C ABI 流式实时解码（打开即播，无预渲染）\n兼容/相位重建渲染 · 输出 ")
+                           : U8("OpenJOC 离线兼容渲染器（对象绑定未准入）\n输出 ")) +
+                 layoutText_ + U8("；顶部声道有无信号取决于文件内容");
           if (jocSanitized_ && jocSkippedAUs_ > 0)
-            body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
+            body += U8("\n实时跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧（各约 32 ms）");
         } else if (objects) {
-          body = jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 ") + layoutText_ + U8(" 扬声器布局");
+          body = (realtime ? U8("OpenJOC C ABI 流式实时解码\n已按 OAMD 对象坐标渲染到 ") : jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 ")) +
+                 layoutText_ + U8(" 扬声器布局");
           if (jocSanitized_ && jocSkippedAUs_ > 0)
             body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
         } else {
@@ -2478,11 +2529,11 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     paintSphere(g, center_.toFloat());
   } else {
     const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 位置=声道方位 · 亮度=电平 · 颜色=频段"))
-                                                : U8("播放中 · 位置=声道方位 · 亮度=电平 · 颜色=频段 · 拖动环绕/缩放"))
+                                                : U8("播放中 · 绿十字=全部输出声道的能量重心 · 光点=各声道→重心连线 · 拖动环绕/缩放"))
                                        : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
                                                                 : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
     g.setColour(textMuted);
-    g.setFont(sans(11.0f, 0.06f));
+    g.setFont(sans(compactUi_ ? 11.5f : 11.0f, 0.04f));
     g.drawText(hint, juce::Rectangle<float>(static_cast<float>(center_.getX()),
                                             static_cast<float>(center_.getBottom() - 36),
                                             static_cast<float>(center_.getWidth()), 20.0f),
@@ -5088,6 +5139,7 @@ void MainComponent::exportDiagnosticReport() {
     jd->setProperty("cachePath", str(s.jocCachePath));
     jd->setProperty("fromCache", s.jocFromCache);
     jd->setProperty("sanitized", s.jocSanitized);
+    jd->setProperty("realtime", s.jocRealtime);
     jd->setProperty("skippedAccessUnits", s.jocSkippedAccessUnits);
     jd->setProperty("error", str(s.jocError));
     jd->setProperty("renderLog", str(s.jocRenderLog));

@@ -458,7 +458,16 @@ EC3 ES (bytes)
 - **失败降级**：OpenJOC 初始化失败或不可用 → 自动降级 FfmpegDecoder(bed) → UI 左栏 JOC 状态卡以黄色告警提示"OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感"。
 - **线程**：解码在 T3，输出到环形缓冲；OpenJOC 的内部状态机只在 T3 触碰。
 
-⚠️ 待核实：OpenJOC 对外暴露的是 CLI 还是库接口（Rust crate + 可能的 C ABI）。集成前必须先看仓库 README 与 `Cargo.toml` 的 `crate-type`；若只有 CLI，则用"子进程 + 命名管道传 PCM"的临时方案，并在 v1 中把它封装成 `IOpenJocBackend` 的两个实现（进程内/子进程），保证后续切换不改上层。
+**M19 已落地实现（打开即播，2026-12-20）**：
+- **接口形态已核实**：OpenJOC 0.22.1 提供 C ABI 1.7 流式接口（`openjoc_stream_decoder_*`），GUI 主路径改用进程内 `lp::OpenJocStreamDecoder`（`ic::IDecoder` 实现），不再走「整段 `openjoc render-joc` 预渲染 WAV」的 CLI 过渡路径；旧 `OpenJocCliDecoder` 保留作核心自测/对照与无流式运行时降级。
+- **解复用与切帧**：FFmpeg 子进程 `-c:a copy -f eac3 pipe:1` 输出裸 E-AC-3 字节流；适配器按 syncword `0x0B77` 与 `frmsiz` 切出完整 AU 送入 `send_chunk`，`receive_frame` 取 PCM 帧；`drain/reset` 处理 EOF 与重播/Seek；Seek 用 `pendingSeek` + ffmpeg `-ss pts-0.5s` 预卷并丢弃预卷样本。
+- **声道映射与异常处理**：按 OpenJOC 输出语义标签映射到 ImmersiveCore 布局（FL→L、FR→R、FC→C、LFE→LFE、SL→Ls、SR→Rs、BL→Lb、BR→Rb、WL→Lw、WR→Rw、TFL→Ltf、TFR→Rtf、TSL→Ltm、TSR→Rtm、TBL→Ltr、TBR→Rtr）；对首个 voices 类样片中的异常 OAMD AU（首 AU）`reset` 后跳过并计数（上限 64），UI 如实提示 `实时跳过 N 个异常 OAMD 帧（各约 32 ms）`。
+- **实时输出与稳定性**：环形缓冲约 4 s（按 2 的幂取整，7.1.4 约 7.28 s）；起播预卷 0.9 s（仅等首段渲染余量，不做整段预渲染）；分析/可视化队列容纳提前解码块（≤1024 块），并用 50 ms 播放同步闸门让电平/HOA/Luminous 抽头只跟随实际发声位置。
+- **线程优先级与可视化/UI 让路（M19 性能定位结论）**：旧 2 核核显机器（Intel HD 520，4 逻辑核）上，T3 解码线程接近跑满单核，而 30 Hz 整窗软件重绘（`lp-ui`）与 30–65 fps 的 GL 呈现线程（`lp-gl`，即使 `renderOpenGL` 本体仅 0.1 ms，驱动 `SwapBuffers`/呈现每次仍耗 ~20 ms 级 CPU）共同抢核导致偶发欠载。最终方案：① Windows 下解码线程 `THREAD_PRIORITY_HIGHEST`，分析线程与 GL 线程 `BELOW_NORMAL`；② 主窗口整窗 `repaint()` 节流——JOC 实时播放约 10 Hz（100 ms）、其它播放 15 Hz（66 ms）、空闲 8 Hz（125 ms），交互操作仍即时重绘；③ Luminous 体积视图按最小帧间隔限帧——JOC 实时播放 62 ms（约 15 fps）、其它 31 ms（约 30 fps），被跳过的帧直接返回；**保持全分辨率体积渲染**（不做内部降采样，15 fps 下核显 3D 引擎约 40%）；④ Windows GL 上下文 `setSwapInterval(0)`（`wglSwapIntervalEXT(0)`），关闭驱动在 `SwapBuffers` 内忙等垂直同步；⑤ 解码/分析/GL/UI/音频/视频线程命名（`lp-decode`/`lp-analysis`/`lp-gl`/`lp-ui`/`lp-audio`/`lp-video`）仅用于性能诊断。
+- **重播/Seek 状态机**：自然播完（`Ended`）后 `play()`/`seek()` 先停输出、回收已退出的 waitReady/decode 线程、清空 ring/队列/EOF、`decoder->seek(0)`，再重启线程与输出，并清零欠载计数。
+- **实机验证（Release，Intel HD 520，1366×768）**：TFL 30 s 片段打开即播，逐 2 s 采样全周期 `PLAYING → ENDED 00:30 → 空格重播` 欠载恒为 0；`→` 快进（约 6.7 s→13.3 s）、暂停（15.65 s）、恢复（17.62 s）全程欠载 0；voices 实时播放欠载 0 且如实显示跳过 1 个异常 OAMD（约 32 ms）；`PrintWindow` 抓取状态条 `PLAYING · 延迟 10.7 ms · 未校准 · 欠载 0`；全样片 16 个失败 0。
+- **如实标注**：UI 徽章 `全景声 JOC · <layout> 实时`，JOC 卡标题 `Atmos JOC · 实时 · 兼容渲染`，说明当前为兼容/相位重建渲染且顶部声道有无信号取决于文件内容；混叠/重合成导致的绿色声像重心如实以「主要来自 <声道> 声道」补充解释。
+- **未来 macOS**：`OpenJocStreamDecoder` 的 FFmpeg 管道读取已分平台（Windows `PeekNamedPipe` 1 ms 可取消轮询；POSIX 非阻塞 `fread` 分支尚未在 Mac 实机编译验证）；`setSwapInterval(0)`、线程优先级/线程名目前仅在 Windows 分支启用；核心解码/渲染与帧间隔闸门不依赖 Windows，macOS 版开始前须先完成 PC 功能审查，并在 Mac 上重新评估 vsync/ProMotion 与帧节奏策略。
 
 #### 6.4.2 输出布局策略
 

@@ -74,6 +74,10 @@ target_compile_definitions(LuminousPlayer PRIVATE ${LP_APP_COMMON_DEFS})
 if(MSVC)
   target_compile_options(LuminousPlayer PRIVATE /utf-8)
 endif()
+lp_deploy_openjoc_runtime(LuminousPlayer)
+if(NOT APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third_party/_deps/openjoc")
+  # 旧 CLI 整段渲染仅作为无 C ABI 构建时的后备；其可执行文件路径由 openjoc_cli_decoder.cpp 自动发现。
+endif()
 
 # 无界面音频输出自检程序（真实 JUCE 设备 → Session → ISA 指标）
 juce_add_console_app(lp_audio_selftest PRODUCT_NAME "lp-audio-selftest" VERSION 0.2.0)
@@ -90,3 +94,4 @@ target_compile_definitions(lp_audio_selftest PRIVATE ${LP_APP_COMMON_DEFS})
 if(MSVC)
   target_compile_options(lp_audio_selftest PRIVATE /utf-8)
 endif()
+lp_deploy_openjoc_runtime(lp_audio_selftest)

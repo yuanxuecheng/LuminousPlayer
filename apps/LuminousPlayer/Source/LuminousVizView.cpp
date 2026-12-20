@@ -9,6 +9,13 @@
 #include <cmath>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 constexpr float kMinCameraDistance = 2.0f;
@@ -103,7 +110,9 @@ LuminousVizView::LuminousVizView(PlayerEngine& engine) : engine_(engine) {
   context_.setOpenGLVersionRequired(juce::OpenGLContext::openGL4_1);
   context_.setRenderer(this);
   context_.setComponentPaintingEnabled(false);
-  context_.setContinuousRepainting(true);
+  // M19 性能修复：改为定时器驱动的 30 Hz 渲染（见 timerCallback），降低核显与 CPU 负载，
+  // 避免体积渲染挤占 OpenJOC 流式实时解码导致欠载和显卡驱动挂起。
+  context_.setContinuousRepainting(false);
 
   applyCameraFromEnvironment();
   applyEnvOverrides();
@@ -113,11 +122,19 @@ LuminousVizView::LuminousVizView(PlayerEngine& engine) : engine_(engine) {
       juce::jmax(0.0, static_cast<double>(envFloat("LP_VIZ_SNAPSHOT_DELAY", 2.0f)));
 
   context_.attachTo(*this);
+  // 自驱动 30 Hz 触发（主界面 30 Hz repaint 经子窗 WM_PAINT 也会触发）；renderOpenGL 开头有
+  // 最小帧间隔闸门，JOC 实时解码期间放宽到 62 ms（约 15 fps）给解码线程让路，其余 31 ms（约 30 fps）。
+  startTimerHz(30);
 }
 
 LuminousVizView::~LuminousVizView() {
+  stopTimer();
   // 先让 GL 线程收尾（openGLContextClosing 里 release），再析构渲染器
   context_.detach();
+}
+
+void LuminousVizView::timerCallback() {
+  if (isVisible()) context_.triggerRepaint();
 }
 
 void LuminousVizView::applyCameraFromEnvironment() {
@@ -214,6 +231,19 @@ void LuminousVizView::paint(juce::Graphics& g) {
 }
 
 void LuminousVizView::newOpenGLContextCreated() {
+#ifdef _WIN32
+  // M19：GL 线程降到 BELOW_NORMAL，让 Windows 调度器把它放到另一颗物理核，
+  // 避免与 HIGHEST 优先级的 JOC 实时解码线程共享物理核（SMT 争用会拖慢解码导致欠载）。
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  using SetThreadDescFn = long(__stdcall*)(void*, const wchar_t*);
+  static SetThreadDescFn setThreadDesc = reinterpret_cast<SetThreadDescFn>(reinterpret_cast<void*>(
+      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+  if (setThreadDesc) setThreadDesc(GetCurrentThread(), L"lp-gl");
+  // M19：JUCE 默认 wglSwapInterval(1)。旧 Intel 核显驱动在 SwapBuffers 里忙等垂直同步，
+  // 每帧空耗 ~25 ms 单核（与渲染分辨率无关，实测 0.35× 采样仍占 ~77% 单核），
+  // 会和 JOC 实时解码抢 CPU 造成欠载。关闭 GL 层 vsync 等待，由帧间隔闸门 + DWM 合成呈现。
+  context_.setSwapInterval(0);
+#endif
   const bool ok = renderer_.initialise();
   if (!ok) {
     const auto err = renderer_.lastError();
@@ -289,6 +319,7 @@ void LuminousVizView::releaseOverlayGl() {
 }
 
 void LuminousVizView::renderOverlayGl(int pixelWidth, int pixelHeight) {
+  if (!overlayEnabled_.load(std::memory_order_relaxed)) return;
   if (overlayProgram_ == 0 || overlayTex_ == 0) return;
   OverlayPainter painter;
   {
@@ -363,7 +394,19 @@ void LuminousVizView::renderOpenGL() {
     return;
   }
 
-  const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+  // M19 性能修复（关键）：JUCE 在 Windows 上用隐藏的占位子窗承载 GL，主窗口的 30 Hz repaint
+  // 经其 WM_PAINT→handleCommandMessage→triggerRepaint 再额外触发 GL；叠加本组件 30 Hz 定时器会到
+  // 60–65 fps。实测每次 renderFrame 即使 renderOpenGL 本体仅 0.1 ms，驱动 SwapBuffers/呈现仍耗掉
+  // ~20 ms 级 CPU，在 2 核核显机器上与 OpenJOC 实时解码抢核导致偶发欠载。
+  // 这里按最小帧间隔真正限帧：JOC 实时流式解码期间 62 ms（约 15 fps），其它 31 ms（约 30 fps）；
+  // 被跳过的帧在 callbacks 内直接返回，保留上一帧。全分辨率体积渲染保持不变（15 fps 下核显 3D ~40%）。
+  const bool jocRealtime = engine_.isJocRealtime();
+  const double minFrameMs = jocRealtime ? 62.0 : 31.0;
+  const double renderNowMs = juce::Time::getMillisecondCounterHiRes();
+  if (lastRenderStartMs_ > 0.0 && renderNowMs - lastRenderStartMs_ < minFrameMs) return;
+  lastRenderStartMs_ = renderNowMs;
+
+  const double now = renderNowMs * 0.001;
   const double t = now - startSeconds_;
 
   // GL 视口是物理像素；高 DPI 屏必须乘渲染缩放

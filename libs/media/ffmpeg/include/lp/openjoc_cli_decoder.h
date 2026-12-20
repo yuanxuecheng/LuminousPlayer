@@ -24,6 +24,7 @@ struct OpenJocDiagnostics {
   std::string cachePath;
   bool fromCache = false;
   bool sanitized = false;
+  bool realtime = false; // M19：由 OpenJOC C ABI 流式实时解码器产生（不做整段预渲染）
   int skippedAccessUnits = 0;
 };
 

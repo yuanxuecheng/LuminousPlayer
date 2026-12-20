@@ -339,7 +339,15 @@ bool VideoPreview::start(const std::string& utf8Path, int squareSize, int fps) {
     impl_->seq = 0;
   }
   impl_->running.store(true);
-  impl_->worker = std::thread([impl = impl_.get()] { impl->run(); });
+  impl_->worker = std::thread([impl = impl_.get()] {
+#ifdef _WIN32
+    using SetThreadDescFn = long(__stdcall*)(void*, const wchar_t*);
+    static SetThreadDescFn setThreadDesc = reinterpret_cast<SetThreadDescFn>(reinterpret_cast<void*>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+    if (setThreadDesc) setThreadDesc(GetCurrentThread(), L"lp-video");
+#endif
+    impl->run();
+  });
   return true;
 }
 

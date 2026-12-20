@@ -15,11 +15,32 @@
 #include <mutex>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace ic {
 namespace {
 
+#ifdef _WIN32
+// 兼容旧 SDK：动态取 SetThreadDescription，给解码/分析线程起可读名便于诊断页与性能采样辨认
+void setCurrentThreadDescription(const wchar_t* name) {
+  using Fn = long(__stdcall*)(void*, const wchar_t*);
+  static Fn fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(
+      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+  if (fn) fn(GetCurrentThread(), name);
+}
+#endif
+
 constexpr int kMaxChannels = 32;
-constexpr int kAnalysisQueueDepth = 8; // PRD §5.2：指标帧队列深度 8，满则丢最旧
+// 分析/可视化队列需容纳整个环形缓冲的提前解码量（约 4 s → ≤ ~730 个 10 ms 块，
+// 16 声道时约 22 MB），避免实时 JOC 提前解码时把待分析块当「旧块」丢掉。
+constexpr int kAnalysisQueueDepth = 1024; // 指标帧队列深度上限，满则丢最旧
+// 分析/可视化与播放实时的最大超前量：解码可领先数秒，但电平和 Luminous 可视化只跟随当前发声位置
+constexpr int64_t kAnalysisLookaheadUs = 50000;
 
 // ---------- SPSC 无锁环形缓冲（float 采样，交织存储） ----------
 class SpscRing {
@@ -375,6 +396,21 @@ struct Session::Impl {
           }
           continue;
         }
+        // 播放同步闸门：解码线程可提前数秒填满环形缓冲，但分析器（响度/电平/HOA）与
+        // Luminous PCM 抽头必须跟随实际发声位置，最多超前 50 ms；否则电平与可视化会领先声音数秒。
+        {
+          const SessionState st = state.load();
+          if (st == SessionState::Playing || st == SessionState::Ready) {
+            const int64_t dueUs = queue.front().ptsUs;
+            const int64_t aheadUs = dueUs - positionUs();
+            if (aheadUs > kAnalysisLookaheadUs) {
+              lk.unlock();
+              const auto waitUs = std::min<int64_t>(aheadUs - kAnalysisLookaheadUs, 4000);
+              std::this_thread::sleep_for(std::chrono::microseconds(std::max<int64_t>(500, waitUs)));
+              continue;
+            }
+          }
+        }
         b = std::move(queue.front());
         queue.pop_front();
       }
@@ -416,7 +452,15 @@ struct Session::Impl {
 
   void startDecodeThread() {
     stopDecode.store(false);
-    decodeThread = std::thread([this] { decodeLoop(); });
+    decodeThread = std::thread([this] {
+      // M19：实时 JOC 流式渲染吞吐余量有限（约 1.2× 实时），必须优先于可视化/界面绘制，
+      // 否则核显机器上体积渲染抢占 CPU 会让解码跌到 1× 以下导致欠载。
+#ifdef _WIN32
+      setCurrentThreadDescription(L"lp-decode");
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#endif
+      decodeLoop();
+    });
   }
   void joinWaitReadyThread() {
     if (waitReadyThread.joinable()) waitReadyThread.join();
@@ -427,7 +471,14 @@ struct Session::Impl {
   }
   void startAnalysisThread() {
     stopAnalysis.store(false);
-    analysisThread = std::thread([this] { analysisLoop(); });
+    analysisThread = std::thread([this] {
+#ifdef _WIN32
+      // 分析线程（电平/HOA/Luminous 抽头）降到 BELOW_NORMAL，避免和 HIGHEST 的实时解码抢核
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      setCurrentThreadDescription(L"lp-analysis");
+#endif
+      analysisLoop();
+    });
   }
   void joinAnalysisThread() {
     stopAnalysis.store(true);
@@ -471,8 +522,10 @@ struct Session::Impl {
     analysisChannels = renderChannels;
     hopSize = std::max(1, sampleRate / 100); // 10 ms
 
-    // 环形缓冲 500 ms
-    ring.reset(nextPow2(static_cast<size_t>(sampleRate / 2) * static_cast<size_t>(std::max(1, renderChannels))));
+    // 环形缓冲：实时 JOC（OpenJOC 进程内流式渲染）吞吐约 1.3–2× 实时且存在短时抖动，
+    // 500 ms 缓冲会周期性欠载；加大到约 4 s（按 2 的幂取整，7.1.4 约 7.3 s / 16 MB），
+    // 起播预卷后再由解码线程持续补满，吸收渲染抖动，同时不影响打开即播。
+    ring.reset(nextPow2(static_cast<size_t>(sampleRate) * 4u * static_cast<size_t>(std::max(1, renderChannels))));
 
     // 分析器
     analysis::AnalyzerConfig ac;
@@ -527,7 +580,9 @@ struct Session::Impl {
 
   size_t prerollFloats() const noexcept {
     if (renderChannels <= 0 || sampleRate <= 0) return 0;
-    const size_t want = static_cast<size_t>(static_cast<double>(sampleRate) * 0.2) * static_cast<size_t>(renderChannels);
+    // 起播预卷 900 ms：平衡「打开即播」等待（JOC 约 0.5–0.8 s 起播）与首段渲染抖动余量；
+    // 缓存/快速解码器几乎瞬间填满，不增加可感知等待。
+    const size_t want = static_cast<size_t>(static_cast<double>(sampleRate) * 0.9) * static_cast<size_t>(renderChannels);
     const size_t capHalf = ring.capacity() / 2;
     return std::min(want, capHalf);
   }
@@ -696,12 +751,23 @@ bool Session::play() {
     return true; // 已在等待后台渲染完成，幂等（不阻塞调用线程）
 
   if (st == SessionState::Ended) {
-    // 从头重播
+    // 从头重播：M19 修复——EOF 后 decodeThread 已退出但仍 joinable()，
+    // 旧实现只重置 ring/eof 而不 join，导致 if(!joinable) 判定为假、解码线程永不重启；
+    // 输出回调继续运行却取不到 PCM → 计时恒 00:00、欠载几乎按实时速率无限上涨。
+    // 正确顺序：停输出 → 回收已退出的线程（waitReady / decode）→ 重置状态 → 重新起线程与输出。
+    s.stopAudioOutput();
+    s.joinWaitReadyThread();
+    s.joinDecodeThread(); // 置 stopDecode=true 并 join 已结束的线程
     s.framesDecoded.store(0);
     s.framesPlayed.store(0);
+    s.underruns.store(0);
     s.ring.clear();
     s.eof.store(false);
     s.endEmitted.store(false);
+    {
+      std::lock_guard<std::mutex> qg(s.queueMutex);
+      s.queue.clear();
+    }
     if (s.decoder) s.decoder->seek(0);
     if (s.analyzer) s.analyzer->reset();
   } else if (st == SessionState::Error) {
@@ -742,7 +808,7 @@ bool Session::play() {
           continue;
         }
         if (s.state.load() != SessionState::Ready) return;
-        s.preroll(s.prerollFloats(), 2000);
+        s.preroll(s.prerollFloats(), 3000);
         if (s.stopDecode.load(std::memory_order_acquire) || s.state.load() != SessionState::Ready) return;
         if (!s.startOutput()) {
           s.setState(SessionState::Error);
@@ -756,7 +822,7 @@ bool Session::play() {
     });
     return true;
   }
-  s.preroll(s.prerollFloats(), 2000);
+  s.preroll(s.prerollFloats(), 3000);
   if (!s.startOutput()) {
     s.joinDecodeThread();
     s.emit(EventType::ErrorRaised, 0, "E_PROBE_FAIL", "audio output start failed");
@@ -786,7 +852,10 @@ bool Session::seek(int64_t ptsUs) {
   if (ptsUs < 0) ptsUs = 0;
   if (s.durationUs > 0 && ptsUs > s.durationUs) ptsUs = s.durationUs;
   const bool wasPlaying = (st == SessionState::Playing);
-  if (wasPlaying) {
+  if (wasPlaying || st == SessionState::Ended) {
+    // Ended 时输出回调仍在运行（tail 静音）；拖动进度条后必须停掉输出并回收已退出的解码线程，
+    // 否则清掉 eof 后回调会立刻把等待数据误计为欠载。
+    s.joinWaitReadyThread();
     s.joinDecodeThread();
     s.stopAudioOutput();
   }
@@ -805,7 +874,7 @@ bool Session::seek(int64_t ptsUs) {
   s.emit(EventType::Seeked, ptsUs);
   if (wasPlaying) {
     s.startDecodeThread();
-    s.preroll(s.prerollFloats(), 2000);
+    s.preroll(s.prerollFloats(), 3000);
     if (s.startOutput()) {
       s.setState(SessionState::Playing);
     } else {

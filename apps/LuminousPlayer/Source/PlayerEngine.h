@@ -64,6 +64,7 @@ struct PlayerSnapshot {
   std::string jocFfmpegExe;
   bool jocFromCache = false;
   bool jocSanitized = false;
+  bool jocRealtime = false; // M19：OpenJOC C ABI 流式实时解码（打开即播，无整段预渲染）
   int jocSkippedAccessUnits = 0;
   // 隐藏诊断报告用：原始探针信息与 JOC 证据
   std::string mediaPath;
@@ -150,6 +151,8 @@ public:
 
   bool hasSession() const;
   bool isPlaying() const;
+  // M19：当前会话是否走 OpenJOC C ABI 流式实时解码（供可视化为解码线程让出余量）
+  bool isJocRealtime() const noexcept;
   PlayerSnapshot snapshot() const;
 
   // 供 --selftest-audio 自检读出

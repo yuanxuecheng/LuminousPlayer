@@ -23,7 +23,8 @@
 //   GL 线程（juce::OpenGLContext 独立线程）→ 每帧取一帧分析结果做球簇平滑并渲染
 //   消息线程（MainComponent）→ setLayout()（带锁写静态参数）
 class LuminousVizView final : public juce::Component,
-                              private juce::OpenGLRenderer {
+                              private juce::OpenGLRenderer,
+                              private juce::Timer {
 public:
   explicit LuminousVizView(PlayerEngine& engine);
   ~LuminousVizView() override;
@@ -41,6 +42,8 @@ public:
   void setOverlayPainter(OverlayPainter painter);
   // 通知 GL 线程下一帧重建叠加纹理（消息线程可调；例如进入/退出演示模式后）
   void invalidateOverlay() noexcept { overlayDirty_.store(true, std::memory_order_relaxed); }
+  // 仅在 A03 演示模式开启叠加层；普通播放时 GL 线程完全不建图/传纹理（避免 15 Hz 全屏 CPU 开销）
+  void setOverlayEnabled(bool enabled) noexcept { overlayEnabled_.store(enabled, std::memory_order_relaxed); }
 
   bool glReady() const noexcept { return ready_.load(); }
   juce::String lastGlError() const;
@@ -54,6 +57,9 @@ public:
   void mouseDoubleClick(const juce::MouseEvent& e) override;
 
 private:
+  // Timer：体积渲染按最小帧间隔限帧（JOC 实时约 15 fps / 其它约 30 fps；原 60 Hz 连续重绘在核显机器上会抢占 JOC 实时解码）
+  void timerCallback() override;
+
   // OpenGLRenderer
   void newOpenGLContextCreated() override;
   void renderOpenGL() override;
@@ -87,6 +93,7 @@ private:
   int overlayTexH_ = 0;
   double overlayFrameStampMs_ = -1.0;
   std::atomic<bool> overlayDirty_{true};
+  std::atomic<bool> overlayEnabled_{false};
 
   // GL 线程独占：球簇逐帧平滑（渲染时钟驱动）
   luminous::render::BeadSmoother smoother_;
@@ -105,6 +112,7 @@ private:
   mutable juce::CriticalSection errLock_;
   juce::String lastError_;
   double startSeconds_ = 0.0;
+  double lastRenderStartMs_ = -1.0;
 
   // 回归截图（GL 帧缓冲直接导出，避免远程桌面 / 虚拟显示驱动下 PrintWindow 截到空白）
   juce::String snapshotPath_;

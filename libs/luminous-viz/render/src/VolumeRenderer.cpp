@@ -260,7 +260,7 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
 
     // 渲染目标上限：112 步在 4K 上太慢，超过阈值就降采样。
     const double pixels = static_cast<double>(width) * static_cast<double>(height);
-    const double scale =
+    double scale =
         pixels > kMaxRenderPixels ? std::sqrt(kMaxRenderPixels / pixels) : 1.0;
     const int rw = std::max(1, static_cast<int>(static_cast<double>(width) * scale));
     const int rh = std::max(1, static_cast<int>(static_cast<double>(height) * scale));

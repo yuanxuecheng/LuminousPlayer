@@ -7,6 +7,13 @@
 #include <cstring>
 #include <memory>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace lp {
 
 JuceAudioOutput::JuceAudioOutput() {
@@ -392,6 +399,16 @@ void JuceAudioOutput::audioDeviceStopped() {}
 void JuceAudioOutput::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputChannelData,
                                                        int numOutputChannels, int numSamples,
                                                        const juce::AudioIODeviceCallbackContext&) {
+#ifdef _WIN32
+  static thread_local bool threadNamed = false;
+  if (!threadNamed) {
+    threadNamed = true;
+    using SetThreadDescFn = long(__stdcall*)(void*, const wchar_t*);
+    static SetThreadDescFn setThreadDesc = reinterpret_cast<SetThreadDescFn>(reinterpret_cast<void*>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+    if (setThreadDesc) setThreadDesc(GetCurrentThread(), L"lp-audio");
+  }
+#endif
   // M16 回环校准扫频优先（独立于 Session 与主音量/静音；所有物理输出通道同发单声道扫频）
   if (chirpActive_.load(std::memory_order_acquire)) {
     for (int ch = 0; ch < numOutputChannels; ++ch)

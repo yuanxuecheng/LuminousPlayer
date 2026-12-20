@@ -9,6 +9,7 @@ add_executable(lp_unit_tests
   test_m9_project.cpp
   test_m15_volume.cpp
   test_m16_calibration.cpp
+  test_m19_realtime.cpp
 )
 target_include_directories(lp_unit_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
@@ -25,7 +26,10 @@ target_link_libraries(lp_unit_tests PRIVATE
   ImmersiveCore::immersive-core
 )
 target_compile_features(lp_unit_tests PRIVATE cxx_std_20)
+get_filename_component(_lp_test_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+target_compile_definitions(lp_unit_tests PRIVATE LP_TEST_REPO_ROOT="${_lp_test_repo_root}")
 if(MSVC)
   target_compile_options(lp_unit_tests PRIVATE /utf-8 /W4 /wd4100)
 endif()
 add_test(NAME lp_unit_tests COMMAND lp_unit_tests)
+lp_deploy_openjoc_runtime(lp_unit_tests)
