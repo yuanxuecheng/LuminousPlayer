@@ -80,59 +80,6 @@ std::array<float, luminous::render::kMaxSpeakers> computeSpeakerFreq(
   return out;
 }
 
-// ---- M21：声波池用的 12 Hz 逐扬声器电平历史（GL 线程，保留约 4.5 s 原始样本）----
-using SpeakerLevels = std::array<float, luminous::render::kMaxSpeakers>;
-using SpeakerHistoryEntry = VizSpeakerHistoryEntry;
-
-void appendSpeakerHistory(std::vector<SpeakerHistoryEntry>& entries, double t,
-                          const SpeakerLevels& levels) {
-  SpeakerLevels clean{};
-  for (int i = 0; i < luminous::render::kMaxSpeakers; ++i) {
-    clean[static_cast<std::size_t>(i)] =
-        juce::jlimit(0.0f, 1.0f, levels[static_cast<std::size_t>(i)]);
-  }
-  if (!entries.empty() && t - entries.back().t < 0.004) {
-    entries.back().level = clean;
-    entries.back().t = t;
-  } else {
-    entries.push_back({t, clean});
-  }
-  while (entries.size() > 2 && entries.front().t < t - 4.5) entries.erase(entries.begin());
-}
-
-void fillSpeakerHistory(const std::vector<SpeakerHistoryEntry>& entries, double t,
-                        luminous::render::VolumeParams& params) {
-  constexpr double kRateHz = 12.0;
-  constexpr int kN = luminous::render::kSpeakerHistorySamples;
-  const double window = static_cast<double>(kN - 1) / kRateHz;
-  params.historyWindowSec = static_cast<float>(window);
-  for (int k = 0; k < kN; ++k) {
-    const double target = t - static_cast<double>(kN - 1 - k) / kRateHz;
-    for (int s = 0; s < luminous::render::kMaxSpeakers; ++s) {
-      float value = 0.0f;
-      if (!entries.empty() && target >= entries.front().t) {
-        if (target >= entries.back().t) {
-          value = entries.back().level[static_cast<std::size_t>(s)];
-        } else {
-          // 采样点很少（<150），线性扫描足够且逻辑简单
-          for (std::size_t i = 0; i + 1 < entries.size(); ++i) {
-            const auto& a = entries[i];
-            const auto& b = entries[i + 1];
-            if (target >= a.t && target <= b.t) {
-              const double span = std::max(1e-6, b.t - a.t);
-              const float f = static_cast<float>((target - a.t) / span);
-              value = a.level[static_cast<std::size_t>(s)] * (1.0f - f) +
-                      b.level[static_cast<std::size_t>(s)] * f;
-              break;
-            }
-          }
-        }
-      }
-      params.speakerHistory[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)] = value;
-    }
-  }
-}
-
 // ---- M21：金丝声弦 CPU 投影（与 volume.frag 的相机/投影公式严格同构）----
 struct VizVec3 {
   float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -705,9 +652,9 @@ void LuminousVizView::renderOpenGL() {
       vizStyle_.load(std::memory_order_relaxed));
   params.vizStyle = style;
   params.speakerFreq = computeSpeakerFreq(frame, params);
-  appendSpeakerHistory(speakerHistoryEntries_, t, params.speakerEnergy);
+  lp::ui::appendVizSpeakerHistory(speakerHistoryEntries_, t, params.speakerEnergy);
   if (style == luminous::render::VizStyle::WavePool) {
-    fillSpeakerHistory(speakerHistoryEntries_, t, params);
+    lp::ui::fillVizSpeakerHistory(speakerHistoryEntries_, t, params);
   } else if (style == luminous::render::VizStyle::Strings) {
     buildStringSegments(params, static_cast<float>(pixelWidth) / static_cast<float>(pixelHeight), t);
   }

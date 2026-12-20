@@ -10,6 +10,7 @@ add_executable(lp_unit_tests
   test_m15_volume.cpp
   test_m16_calibration.cpp
   test_m19_realtime.cpp
+  test_m21_viz.cpp
 )
 target_include_directories(lp_unit_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}

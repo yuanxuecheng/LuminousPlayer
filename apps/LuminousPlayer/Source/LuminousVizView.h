@@ -7,6 +7,7 @@
 #include "FeatureMapper.h"
 #include "VolumeParams.h"
 #include "VolumeRenderer.h"
+#include "VizHistoryModel.h"
 
 #include <array>
 #include <atomic>
@@ -17,11 +18,8 @@
 
 struct VideoFrameMailbox;
 
-// M21：声波池用的逐扬声器电平历史样本（GL 线程独占）
-struct VizSpeakerHistoryEntry {
-  double t = 0.0;
-  std::array<float, luminous::render::kMaxSpeakers> level{};
-};
+// M21：声波池用的逐扬声器电平历史样本（实现见 VizHistoryModel.h，GL 线程独占）
+using VizSpeakerHistoryEntry = lp::ui::VizHistoryEntry;
 
 // Luminous 体积渲染视图 —— 直接复用原有 Luminous 项目反复调试过的成型方案：
 //   AudioAnalyzer（core，31 子带 / rE / 扩散度 / NCC）→ FeatureMapper → VolumeRenderer

@@ -3,6 +3,7 @@
 #include "SpatialSummary.h"
 #include "Theme.h"
 #include "VideoPreview.h"
+#include "VizStyleModel.h"
 #include "VolumeModel.h"
 
 #include "ic/layout.h"
@@ -172,13 +173,14 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
   volumeViz_ = !classicViz;
-  // M21：支持用 LP_VIZ_STYLE 选初始可视化（自动化截图/验证方便：volume|wavepool|strings|aurora）
+  // M21：支持用 LP_VIZ_STYLE 选初始可视化（自动化截图/验证方便：volume|wavepool|strings|aurora）；
+  // 环境变量只覆盖本次启动的初始视图，不覆盖 settings.json 中已保存的用户选择。
   {
     const auto envStyle = juce::SystemStats::getEnvironmentVariable("LP_VIZ_STYLE", {});
-    if (envStyle == "wavepool" || envStyle == "pool" || envStyle == "1") vizStyle_ = 1;
-    else if (envStyle == "strings" || envStyle == "string" || envStyle == "2") vizStyle_ = 2;
-    else if (envStyle == "aurora" || envStyle == "veil" || envStyle == "3") vizStyle_ = 3;
-    else vizStyle_ = 0;
+    if (const auto parsed = lp::ui::parseVizStyleToken(envStyle.toStdString())) {
+      vizStyle_ = *parsed;
+      vizStyleEnvOverride_ = true;
+    }
   }
   // 原有 Luminous 体积渲染视图（OpenGL 子组件，覆盖中区；欢迎页隐藏）
   viz_ = std::make_unique<LuminousVizView>(engine_);
@@ -1837,6 +1839,8 @@ void MainComponent::saveSettings() const {
   o->setProperty("volume", static_cast<double>(lp::ui::clampVolume(volume_)));
   o->setProperty("muted", muted_);
   o->setProperty("firstRunDone", firstRunDone_);
+  // M21 可视化风格偏好（LP_VIZ_STYLE 环境覆盖只影响本次启动，不污染已保存的偏好）
+  o->setProperty("vizStyle", vizStyleEnvOverride_ ? savedVizStyle_ : vizStyle_);
   // M16 A05 回环校准结果（仅成功结果持久化；未校准不写或保持缺省）
   o->setProperty("loopbackDelayMs", savedLoopbackDelayMs_);
   o->setProperty("loopbackCorrelation", savedLoopbackCorr_);
@@ -1885,6 +1889,20 @@ void MainComponent::loadSettings() {
   engine_.setVolume(volume_);
   engine_.setMuted(muted_);
   if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
+  // M21 可视化风格偏好（缺省/非法保持体积多球；LP_VIZ_STYLE 显式覆盖时只记录到 savedVizStyle_）
+  if (o->hasProperty("vizStyle")) {
+    const auto sv = o->getProperty("vizStyle");
+    if (sv.isInt() || sv.isInt64() || sv.isDouble()) {
+      const int style = static_cast<int>(static_cast<double>(sv));
+      if (style >= 0 && style < lp::ui::kVizStyleCount) {
+        savedVizStyle_ = style;
+        if (!vizStyleEnvOverride_) {
+          vizStyle_ = style;
+          if (viz_) viz_->setVizStyle(static_cast<luminous::render::VizStyle>(vizStyle_));
+        }
+      }
+    }
+  }
   // M16 A05 回环校准历史（缺失/非法视为未校准；加载值用于 A05 面板展示）
   if (o->hasProperty("loopbackDelayMs")) {
     const auto dv = o->getProperty("loopbackDelayMs");
@@ -2024,7 +2042,7 @@ void MainComponent::toggleVizMode() {
     volumeViz_ = true;
     vizStyle_ = 0;
   } else {
-    vizStyle_ = (vizStyle_ + 1) % 4;  // 体积多球 → 声波池 → 金丝声弦 → 声幕极光 → 体积多球
+    vizStyle_ = lp::ui::nextVizStyle(vizStyle_);  // 体积多球 → 声波池 → 金丝声弦 → 声幕极光 → 体积多球
   }
   const juce::String label = volumeViz_ ? vizStyleLabel(vizStyle_) : U8("经典金球·对照");
   if (viz_) {
@@ -2032,6 +2050,7 @@ void MainComponent::toggleVizMode() {
     viz_->setVizStyle(static_cast<luminous::render::VizStyle>(vizStyle_));
     viz_->setVisible(volumeViz_ && view_ == View::Player);
   }
+  saveSettings();  // 记住用户选择（LP_VIZ_STYLE 覆盖启动时由 saveSettings 保护，不写当前环境值）
   updatePresentationOverlayMode();
   appendLog(U8("视图"), U8("可视化：") + label);
   showPlayerToast(U8("视图：") + label);
@@ -2124,16 +2143,32 @@ void MainComponent::paintPresentationOverlayTo(juce::Graphics& g, float w, float
   const float s = h / 1440.0f; // 以 A03 画板 2560×1440 为基准等比缩放
   const float padX = 96.0f * s;
 
-  auto textAtBaseline = [&g, w](const juce::String& text, float x, float baselineY, const juce::Font& font,
-                                juce::Colour colour, bool rightAlign) {
+  // M21：极光等满墙亮画面下，顶部文字需要轻量暗角衬底（顶部渐变压暗，不影响房间主体）
+  {
+    const float scrimH = juce::jlimit(0.0f, h, 420.0f * s);
+    juce::ColourGradient scrim(juce::Colours::black.withAlpha(0.46f), 0.0f, 0.0f,
+                               juce::Colours::transparentBlack, 0.0f, scrimH, false);
+    g.setGradientFill(scrim);
+    g.fillRect(0.0f, 0.0f, w, scrimH);
+  }
+
+  auto textAtBaseline = [&g, w, s](const juce::String& text, float x, float baselineY, const juce::Font& font,
+                                   juce::Colour colour, bool rightAlign) {
     g.setFont(font);
-    g.setColour(colour);
     const float asc = font.getAscent();
     const float hh = asc + font.getDescent() + 8.0f;
-    if (rightAlign)
-      g.drawText(text, juce::Rectangle<float>(0.0f, baselineY - asc, x, hh), juce::Justification::centredRight, false);
-    else
-      g.drawText(text, juce::Rectangle<float>(x, baselineY - asc, w - x, hh), juce::Justification::centredLeft, false);
+    auto drawPass = [&](float dx, float dy, juce::Colour c) {
+      g.setColour(c);
+      if (rightAlign)
+        g.drawText(text, juce::Rectangle<float>(dx, baselineY - asc + dy, x, hh), juce::Justification::centredRight, false);
+      else
+        g.drawText(text, juce::Rectangle<float>(x + dx, baselineY - asc + dy, w - x, hh),
+                   juce::Justification::centredLeft, false);
+    };
+    // M21：极光等亮墙场景下浅色文字对比度不足，加一层很轻的暗影保证 A03 叠加层可读
+    const float dy = juce::jmax(1.0f, 1.2f * s);
+    drawPass(0.0f, dy, juce::Colours::black.withAlpha(0.55f));
+    drawPass(0.0f, 0.0f, colour);
   };
 
   // 左上：巨型时间码 / 总时长 / 标题 / 副题（A03：76 / 18 / 26 / 12 @2560×1440）
@@ -2147,7 +2182,7 @@ void MainComponent::paintPresentationOverlayTo(juce::Graphics& g, float w, float
 
   // 右上：布局标识 + 渲染方式
   textAtBaseline(m.layoutText, w - padX, 150.0f * s, mono(20.0f * s, 0.10f), gold2, true);
-  textAtBaseline(m.engineLabel + U8(" · 已校准"), w - padX, 180.0f * s, sans(11.0f * s, 0.14f), textMuted, true);
+  textAtBaseline(m.engineLabel + U8(" · 已校准"), w - padX, 180.0f * s, sans(11.0f * s, 0.14f), textSecondary, true);
 
   // 装饰细金线：左下长线 + 两角极细线
   g.setColour(gold3.withAlpha(0.35f));

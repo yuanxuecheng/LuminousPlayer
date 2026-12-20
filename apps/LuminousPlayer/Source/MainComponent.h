@@ -196,6 +196,8 @@ private:
   bool volumeViz_ = true;
   // M21：GL 可视化风格（0=体积多球 1=声波池 2=金丝声弦 3=声幕极光）；volumeViz_=false 时为经典金球对照
   int vizStyle_ = 0;
+  int savedVizStyle_ = 0;        // settings.json 里已保存的风格（LP_VIZ_STYLE 覆盖启动时保留，避免覆盖写回）
+  bool vizStyleEnvOverride_ = false;
   bool videoWall_ = true; // M20：前墙视频投影像素默认开启（仅在有视频画面时出现）
   juce::String vizLayoutKey_;
   // A03 演示全屏状态（隐藏全部控件，仅可视化 + 巨型时间码 + 标题；3 s 无鼠标移动隐藏光标）
