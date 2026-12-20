@@ -112,6 +112,12 @@ public:
   bool setEnginePreference(ic::EnginePreference pref);
   ic::EnginePreference enginePreference() const;
 
+  // A02 主音量（0..1 线性输出增益，1.0=单位增益；仅作用于输出端，不改变 ISA/响度分析）
+  void setVolume(float volume);
+  float volume() const;
+  void setMuted(bool muted);
+  bool isMuted() const;
+
   // A05 设备与房间：目标布局（应用时保留当前位置并暂停；JOC 会按新预设重新渲染）
   std::string targetLayoutPreset() const;
   bool setTargetLayout(const std::string& preset, std::string* message = nullptr);

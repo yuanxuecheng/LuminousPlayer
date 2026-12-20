@@ -257,6 +257,7 @@ bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
 bool JuceAudioOutput::start(ic::RenderCallback cb) {
   if (!opened_ || running_) return false;
   cb_ = std::move(cb);
+  appliedGain_ = std::clamp(masterGain_.load(std::memory_order_relaxed), 0.0f, 1.0f);
   if (!toneAttached_) {
     manager_.addAudioCallback(this);
     toneAttached_ = true;
@@ -264,6 +265,13 @@ bool JuceAudioOutput::start(ic::RenderCallback cb) {
   running_ = true;
   return true;
 }
+
+void JuceAudioOutput::setMasterGain(float gain) {
+  if (!std::isfinite(gain)) gain = 1.0f;
+  masterGain_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+float JuceAudioOutput::masterGain() const { return masterGain_.load(std::memory_order_relaxed); }
 
 void JuceAudioOutput::stop() {
   if (!running_) return;
@@ -371,6 +379,22 @@ void JuceAudioOutput::audioDeviceIOCallbackWithContext(const float* const*, int,
   // RT 线程：直接把设备缓冲指针交给 Session 的渲染回调（按通道写入或清零）
   if (cb_) {
     cb_(outputChannelData, numOutputChannels, numSamples);
+    // A02 主音量：输出端平滑增益（试音路径已在上方独立返回，不受此增益影响）
+    const float target = masterGain_.load(std::memory_order_relaxed);
+    if (numSamples > 0 && (target != 1.0f || appliedGain_ != 1.0f)) {
+      const float start = appliedGain_;
+      const float step = (target - start) / static_cast<float>(numSamples);
+      for (int ch = 0; ch < numOutputChannels; ++ch) {
+        float* buf = outputChannelData[ch];
+        if (!buf) continue;
+        float gain = start;
+        for (int i = 0; i < numSamples; ++i) {
+          buf[i] *= gain;
+          gain += step;
+        }
+      }
+    }
+    appliedGain_ = target;
   } else {
     for (int ch = 0; ch < numOutputChannels; ++ch)
       if (outputChannelData[ch]) std::memset(outputChannelData[ch], 0, sizeof(float) * static_cast<size_t>(numSamples));

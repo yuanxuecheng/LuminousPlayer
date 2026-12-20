@@ -1,6 +1,7 @@
 #include "PlayerEngine.h"
 
 #include "JuceAudioOutput.h"
+#include "VolumeModel.h"
 
 #include "ic/layout.h"
 #include "ic/session.h"
@@ -121,6 +122,8 @@ struct PlayerEngine::Impl {
   bool jocBitstreamChecked = false, jocBitstreamJoc = false, jocDec3Present = false, jocDec3Joc = false,
        jocCrossVerified = false;
   ic::EnginePreference enginePref = ic::EnginePreference::Auto;
+  float volume = 1.0f; // A02 主音量（输出端数字增益）
+  bool muted = false;
   std::string targetPreset = "7.1.4"; // A05 目标房间布局（2.0/5.1/7.1/5.1.4/7.1.4）
   double pendingSeekSec = -1.0;       // JOC 异步准备期间的待执行跳转（准备完成后由 snapshot 落地）
   double durationSec = 0.0;
@@ -562,6 +565,33 @@ ic::EnginePreference PlayerEngine::enginePreference() const {
   if (!impl_) return ic::EnginePreference::Auto;
   std::lock_guard<std::mutex> g(impl_->m);
   return impl_->enginePref;
+}
+
+void PlayerEngine::setVolume(float volume) {
+  if (!impl_) return;
+  const float v = lp::ui::clampVolume(volume);
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->volume = v;
+  if (impl_->juce) impl_->juce->setMasterGain(lp::ui::effectiveMasterGain(impl_->volume, impl_->muted));
+}
+
+float PlayerEngine::volume() const {
+  if (!impl_) return 1.0f;
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->volume;
+}
+
+void PlayerEngine::setMuted(bool muted) {
+  if (!impl_) return;
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->muted = muted;
+  if (impl_->juce) impl_->juce->setMasterGain(lp::ui::effectiveMasterGain(impl_->volume, impl_->muted));
+}
+
+bool PlayerEngine::isMuted() const {
+  if (!impl_) return false;
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->muted;
 }
 
 std::string PlayerEngine::targetLayoutPreset() const {

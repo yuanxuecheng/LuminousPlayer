@@ -3,6 +3,7 @@
 #include "SpatialSummary.h"
 #include "Theme.h"
 #include "VideoPreview.h"
+#include "VolumeModel.h"
 
 #include "ic/layout.h"
 
@@ -290,13 +291,15 @@ juce::String MainComponent::accessibleDescription() {
       parts.add(U8("可继续上次播放：") + recoveryName_ + U8("，") + fmtTime(recoveryPosSec_) + U8("，按 R 继续。"));
   } else {
     parts.add(trackName_ + U8("，") + stateText_ + U8("，目标布局 ") + layoutText_ + U8("，") + engineLabel_ + U8("。"));
+    parts.add(muted_ ? U8("当前已静音，音量设置 ") + juce::String(lp::ui::volumePercent(volume_)) + U8("%。")
+                     : U8("当前音量 ") + juce::String(lp::ui::volumePercent(volume_)) + U8("%。"));
     parts.add(U8("声场摘要：") + spatialSummary_);
     parts.add(U8("12 通道电平：") + channelMeterAccessibleSummary());
   }
   auto targets = collectFocusTargets();
   if (focusIdx_ >= 0 && focusIdx_ < static_cast<int>(targets.size()))
     parts.add(U8("当前焦点：") + targets[static_cast<size_t>(focusIdx_)].label + U8("。"));
-  parts.add(U8("Tab 移动焦点，Enter 或空格激活；Space 播放暂停，左右方向键快退快进 5 秒。"));
+  parts.add(U8("Tab 移动焦点，Enter 或空格激活；Space 播放暂停，左右方向键快退快进 5 秒，上下方向键调节音量，点击喇叭可静音。"));
   return parts.joinIntoString(U8(" "));
 }
 
@@ -459,6 +462,13 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
   }
   const auto pb = playBtn_;
   add(pb, playing_ ? U8("暂停") : U8("播放"), [this] { engine_.togglePlay(); });
+  const auto mr = ctrlMuteRect_;
+  add(mr, muted_ ? U8("取消静音，当前已静音") : U8("静音，当前音量 ") + juce::String(lp::ui::volumePercent(volume_)) + "%",
+      [this] { togglePlayerMute(true); });
+  const auto vr = ctrlVolumeRect_.expanded(0, 10);
+  add(vr, U8("音量滑杆，当前 ") + juce::String(lp::ui::volumePercent(volume_)) + "%" + (muted_ ? U8("（静音）") : juce::String()) +
+              U8("，左右方向键调整，回车静音"),
+      [this] { togglePlayerMute(true); });
   const auto vt = vizToggleRect_;
   add(vt, U8("切换可视化：Luminous 多球 / 经典金球"), [this] { toggleVizMode(); });
   const auto gr = gearRect_;
@@ -727,14 +737,21 @@ void MainComponent::layoutFor(int w, int h) {
     const int y = juce::jmax(dropZone_.getBottom() + 16, juce::jmin(dropZone_.getBottom() + 34, h - cardH - 76));
     for (int i = 0; i < recentCount; ++i) recentRects_[static_cast<size_t>(i)] = {x0 + i * (cardW + gap), y, cardW, cardH};
   }
-  // 控制条：播放键 52 居中偏左；进度条贯穿
+  // 控制条：播放键 52 居中偏左；进度条贯穿；右侧时间/静音/音量滑杆/百分比/分隔线/全屏
   const int ty = transport_.getY() + (kTransportH - 52) / 2;
   playBtn_ = {leftBar_.getRight() + 28, ty, 52, 52};
-  progressRect_ = {playBtn_.getRight() + 110, transport_.getY() + kTransportH / 2 - 3, w - playBtn_.getRight() - 110 - 240, 6};
+  // 右侧集群（1440 宽时）：全屏 30 + 间隔 10 + 百分比 44 + 间隔 10 + 滑杆 120 + 间隔 8 + 静音 34
+  ctrlFullRect_ = {w - 48, transport_.getY(), 30, kTransportH};
+  const int dividerX = ctrlFullRect_.getX() - 8;
+  ctrlVolumePercentRect_ = {dividerX - 10 - 44, transport_.getY(), 44, kTransportH};
+  ctrlVolumeRect_ = {ctrlVolumePercentRect_.getX() - 10 - 120, transport_.getY() + kTransportH / 2 - 2, 120, 4};
+  ctrlMuteRect_ = {ctrlVolumeRect_.getX() - 8 - 34, transport_.getY(), 34, kTransportH};
+  const int progX = playBtn_.getRight() + 110;
+  const int progressWidth = juce::jmax(120, ctrlMuteRect_.getX() - 80 - progX);
+  progressRect_ = {progX, transport_.getY() + kTransportH / 2 - 3, progressWidth, 6};
   backRect_ = {0, 0, 220, kTopBarH};
   topFullRect_ = {topBar_.getRight() - 60, 0, 36, kTopBarH};
   gearRect_ = {topBar_.getRight() - 106, 0, 40, kTopBarH}; // A04 播放方式入口（顶栏 ⚙）
-  ctrlFullRect_ = {progressRect_.getRight() + 136, transport_.getY(), 30, kTransportH};
   // A05 入口：左栏底部固定按钮「声音从哪里出来」
   roomBtnRect_ = {leftBar_.getX() + 20, leftBar_.getBottom() - 58, 232, 40};
   // M11 崩溃恢复：欢迎页右上角「继续上次播放」入口（仅存在有效 recovery.json 时显示）
@@ -760,6 +777,15 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
+  if (view_ == View::Player) {
+    if (ctrlMuteRect_.expanded(4).contains(p)) { togglePlayerMute(true); return; }
+    if (ctrlVolumeRect_.expanded(6, 16).contains(p)) {
+      draggingVolume_ = true;
+      applyVolumeFromSliderX(p.x);
+      return;
+    }
+    draggingVolume_ = false;
+  }
   if (view_ == View::Welcome) {
     if (licenseLinkRect_.expanded(4).contains(p)) { openLicenseDialog(); return; }
     if (recoveryPosSec_ > 0.0 && recoveryPath_.isNotEmpty() && resumeRect_.expanded(4).contains(p)) {
@@ -801,6 +827,89 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
   } else if (topFullRect_.expanded(4).contains(p) || ctrlFullRect_.expanded(4).contains(p)) {
     enterPresentation();
   }
+}
+
+void MainComponent::mouseDrag(const juce::MouseEvent& e) {
+  if (!draggingVolume_) return;
+  if (!e.mods.isLeftButtonDown()) { // 仅按住鼠标左键拖动才改音量，忽略非按压鼠标移动
+    draggingVolume_ = false;
+    return;
+  }
+  if (!presentation_ && view_ == View::Player && !roomDlg_ && !engineDlg_ && !onboardDlg_) {
+    applyVolumeFromSliderX(e.getPosition().x);
+  }
+}
+
+void MainComponent::mouseUp(const juce::MouseEvent&) {
+  if (!draggingVolume_) return;
+  draggingVolume_ = false;
+  saveSettings();
+  appendLog(U8("播放"), U8("音量 ") + juce::String(lp::ui::volumePercent(volume_)) + U8("%") +
+                             (muted_ ? U8("（静音）") : juce::String()));
+  showPlayerToast(volumeStatusText());
+}
+
+bool MainComponent::isVolumeSliderFocused() {
+  auto targets = collectFocusTargets();
+  if (focusIdx_ < 0 || focusIdx_ >= static_cast<int>(targets.size())) return false;
+  return targets[static_cast<size_t>(focusIdx_)].rect == ctrlVolumeRect_.expanded(0, 10);
+}
+
+juce::String MainComponent::volumeStatusText() const {
+  if (muted_) return U8("已静音");
+  return U8("音量 ") + juce::String(lp::ui::volumePercent(volume_)) + "%";
+}
+
+void MainComponent::setPlayerVolume(float volume, bool unmuteIfRaised, bool persist) {
+  const float nv = lp::ui::clampVolume(volume);
+  const bool wasMuted = muted_;
+  if (unmuteIfRaised && nv > 0.0f && muted_) muted_ = false;
+  if (std::abs(nv - volume_) < 1e-6f && muted_ == wasMuted) {
+    if (persist) saveSettings();
+    return;
+  }
+  volume_ = nv;
+  engine_.setVolume(volume_);
+  engine_.setMuted(muted_);
+  if (persist) {
+    saveSettings();
+    appendLog(U8("播放"), volumeStatusText());
+  }
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
+  repaint();
+}
+
+void MainComponent::adjustPlayerVolume(float delta) {
+  const float next = lp::ui::stepVolume(volume_, delta);
+  const bool wasMuted = muted_;
+  if (std::abs(next - volume_) < 1e-6f && !(delta > 0.0f && wasMuted)) return;
+  volume_ = next;
+  if (delta > 0.0f && muted_) muted_ = false; // 调高音量时自然取消静音
+  engine_.setVolume(volume_);
+  engine_.setMuted(muted_);
+  saveSettings();
+  appendLog(U8("播放"), volumeStatusText());
+  showPlayerToast(volumeStatusText());
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
+  repaint();
+}
+
+void MainComponent::togglePlayerMute(bool persist) {
+  muted_ = !muted_;
+  engine_.setMuted(muted_);
+  if (persist) {
+    saveSettings();
+    appendLog(U8("播放"), muted_ ? U8("已静音") : U8("已取消静音"));
+  }
+  showPlayerToast(muted_ ? U8("已静音") : U8("已取消静音"));
+  if (auto* ah = getAccessibilityHandler()) ah->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
+  repaint();
+}
+
+void MainComponent::applyVolumeFromSliderX(int x) {
+  const float trackW = static_cast<float>(juce::jmax(1, ctrlVolumeRect_.getWidth()));
+  const float offset = static_cast<float>(x - ctrlVolumeRect_.getX());
+  setPlayerVolume(lp::ui::sliderOffsetToVolume(offset, trackW), true, false);
 }
 
 void MainComponent::seekBy(double deltaSec) {
@@ -1011,6 +1120,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key) {
   }
   if (view_ == View::Player) {
     if (cmdShiftE) { toggleEngineering(); return true; }
+    if (key.getKeyCode() == juce::KeyPress::upKey) { adjustPlayerVolume(0.05f); return true; }
+    if (key.getKeyCode() == juce::KeyPress::downKey) { adjustPlayerVolume(-0.05f); return true; }
+    if (isVolumeSliderFocused() && key.getKeyCode() == juce::KeyPress::leftKey) { adjustPlayerVolume(-0.05f); return true; }
+    if (isVolumeSliderFocused() && key.getKeyCode() == juce::KeyPress::rightKey) { adjustPlayerVolume(0.05f); return true; }
     if (key.getKeyCode() == juce::KeyPress::leftKey) { seekBy(-5.0); return true; }
     if (key.getKeyCode() == juce::KeyPress::rightKey) { seekBy(5.0); return true; }
     if (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V') { toggleVizMode(); return true; }
@@ -1492,6 +1605,8 @@ void MainComponent::saveSettings() const {
   const PlayerSnapshot snap = engine_.snapshot();
   o->setProperty("outputDeviceUid", juce::String::fromUTF8(snap.deviceUid.c_str()));
   o->setProperty("outputDevice", juce::String::fromUTF8(snap.deviceName.c_str()));
+  o->setProperty("volume", static_cast<double>(lp::ui::clampVolume(volume_)));
+  o->setProperty("muted", muted_);
   o->setProperty("firstRunDone", firstRunDone_);
   const auto file = settingsStoreFile();
   const auto dir = file.getParentDirectory();
@@ -1527,6 +1642,15 @@ void MainComponent::loadSettings() {
     }
     engine_.probeOutputDeviceForSetup();
   }
+  // A02 主音量/静音偏好（缺省 100% 单位增益、未静音）
+  if (o->hasProperty("volume")) {
+    const auto vvar = o->getProperty("volume");
+    if (vvar.isDouble() || vvar.isInt() || vvar.isInt64())
+      volume_ = lp::ui::clampVolume(static_cast<float>(static_cast<double>(vvar)));
+  }
+  if (o->hasProperty("muted")) muted_ = static_cast<bool>(o->getProperty("muted"));
+  engine_.setVolume(volume_);
+  engine_.setMuted(muted_);
   if (o->hasProperty("firstRunDone")) firstRunDone_ = static_cast<bool>(o->getProperty("firstRunDone"));
 }
 
@@ -2305,17 +2429,69 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(gold1);
     g.fillEllipse(hx - 5.0f, pr.getCentreY() - 5.0f, 10.0f, 10.0f);
 
-    // 音量 / 全屏图标
-    g.setColour(textMuted);
-    g.setFont(sans(15.0f));
-    g.drawText(U8("🔊"), juce::Rectangle<int>(progressRect_.getRight() + 84, transport_.getY(), 30, kTransportH),
-               juce::Justification::centred, false);
-    g.setColour(hairline);
-    g.drawLine(static_cast<float>(progressRect_.getRight() + 124), tr.getCentreY() - 10.0f,
-               static_cast<float>(progressRect_.getRight() + 124), tr.getCentreY() + 10.0f, 1.0f);
-    g.setColour(textMuted);
-    g.drawText(U8("⛶"), juce::Rectangle<int>(progressRect_.getRight() + 136, transport_.getY(), 30, kTransportH),
-               juce::Justification::centred, false);
+    // A02 音量 / 静音（矢量喇叭 + 120 px 滑杆 + 百分比 + 静音状态），全部真实控制主输出增益
+    {
+      const auto c = ctrlMuteRect_.toFloat().getCentre();
+      juce::Path sp;
+      sp.startNewSubPath(c.x - 10.0f, c.y - 4.0f);
+      sp.lineTo(c.x - 5.0f, c.y - 4.0f);
+      sp.lineTo(c.x + 1.0f, c.y - 9.0f);
+      sp.lineTo(c.x + 1.0f, c.y + 9.0f);
+      sp.lineTo(c.x - 5.0f, c.y + 4.0f);
+      sp.lineTo(c.x - 10.0f, c.y + 4.0f);
+      sp.closeSubPath();
+      g.setColour(muted_ ? textMuted : gold2);
+      g.fillPath(sp);
+      juce::Path marks;
+      if (muted_) {
+        marks.startNewSubPath(c.x + 5.0f, c.y - 4.0f);
+        marks.lineTo(c.x + 12.0f, c.y + 4.0f);
+        marks.startNewSubPath(c.x + 12.0f, c.y - 4.0f);
+        marks.lineTo(c.x + 5.0f, c.y + 4.0f);
+        g.setColour(textMuted);
+        g.strokePath(marks, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+      } else {
+        for (int k = 0; k < 2; ++k) {
+          const float rr = 5.0f + static_cast<float>(k) * 4.0f;
+          marks.addCentredArc(c.x + 3.0f, c.y, rr, rr, 0.0f, -0.9f, 0.9f, true);
+        }
+        g.setColour(gold3.withAlpha(0.9f));
+        g.strokePath(marks, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+      }
+
+      const auto vt = ctrlVolumeRect_.toFloat();
+      g.setColour(hairline);
+      g.fillRoundedRectangle(vt, 2.0f);
+      const float vv = lp::ui::clampVolume(volume_);
+      const float fillW = vt.getWidth() * vv;
+      if (fillW > 0.5f) {
+        g.setColour(muted_ ? gold4 : gold2);
+        g.fillRoundedRectangle(vt.withWidth(fillW), 2.0f);
+      }
+      const float hx = vt.getX() + fillW;
+      g.setColour(hex(0x0A0806, 0.92f));
+      g.fillEllipse(hx - 7.0f, vt.getCentreY() - 7.0f, 14.0f, 14.0f);
+      g.setColour(muted_ ? textMuted : gold1);
+      g.fillEllipse(hx - 5.0f, vt.getCentreY() - 5.0f, 10.0f, 10.0f);
+
+      if (muted_) {
+        g.setColour(gold2);
+        g.setFont(sans(11.0f, 0.05f));
+        g.drawText(U8("静音"), ctrlVolumePercentRect_, juce::Justification::centred, false);
+      } else {
+        g.setColour(textSecondary);
+        g.setFont(mono(11.0f));
+        g.drawText(juce::String(lp::ui::volumePercent(volume_)) + "%", ctrlVolumePercentRect_,
+                   juce::Justification::centred, false);
+      }
+
+      const float dx = static_cast<float>(ctrlFullRect_.getX() - 8);
+      g.setColour(hairline);
+      g.drawLine(dx, tr.getCentreY() - 10.0f, dx, tr.getCentreY() + 10.0f, 1.0f);
+      g.setColour(textMuted);
+      g.setFont(sans(15.0f));
+      g.drawText(U8("⛶"), ctrlFullRect_, juce::Justification::centred, false);
+    }
   }
 
   // ---- 状态条 30 ----

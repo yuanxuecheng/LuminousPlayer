@@ -31,6 +31,8 @@ public:
   void paint(juce::Graphics& g) override;
   void resized() override;
   void mouseDown(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
   bool keyPressed(const juce::KeyPress& key) override;
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
@@ -165,6 +167,13 @@ private:
   void toggleVizMode();
   void syncVizLayout();
   void seekBy(double deltaSec);
+  // A02 主音量/静音（滑杆、静音按钮、上下方向键；持久化到 settings.json）
+  void setPlayerVolume(float volume, bool unmuteIfRaised, bool persist);
+  void adjustPlayerVolume(float delta);
+  void togglePlayerMute(bool persist);
+  void applyVolumeFromSliderX(int x);
+  bool isVolumeSliderFocused();
+  juce::String volumeStatusText() const;
   void updatePresentationCursor();
 
   PlayerEngine engine_;
@@ -308,6 +317,10 @@ private:
   // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）
   juce::Rectangle<int> topBar_, leftBar_, rightBar_, center_, transport_, statusBar_;
   juce::Rectangle<int> logoRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
+  juce::Rectangle<int> ctrlMuteRect_, ctrlVolumeRect_, ctrlVolumePercentRect_;
+  float volume_ = 1.0f; // A02 主音量 0..1（线性数字增益；1.0 为单位增益）
+  bool muted_ = false;
+  bool draggingVolume_ = false;
   std::vector<RecentEntry> recent_;
   std::array<juce::Rectangle<int>, 3> recentRects_{};
   juce::Rectangle<int> vizToggleRect_, vizRect_;

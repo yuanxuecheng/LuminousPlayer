@@ -7,6 +7,7 @@ add_executable(lp_unit_tests
   test_m6_video.cpp
   test_m8_accessibility.cpp
   test_m9_project.cpp
+  test_m15_volume.cpp
 )
 target_include_directories(lp_unit_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}

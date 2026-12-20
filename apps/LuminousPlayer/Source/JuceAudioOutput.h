@@ -31,6 +31,9 @@ public:
   void close() override;
   int latencyFrames() const override;
   ic::OutputConfig config() const override { return cfg_; }
+  // A02 主音量：RT 安全原子增益（0..1，输出端衰减，不影响 Session/ISA 的源内容指标与试音电平）
+  void setMasterGain(float gain);
+  float masterGain() const;
 
   std::string deviceName() const { return info_.name; }
   std::string lastError() const { return err_; }
@@ -70,6 +73,8 @@ private:
   std::atomic<double> toneFreq_{880.0};
   std::atomic<double> toneRate_{48000.0};
   std::atomic<float> toneGain_{0.08f};
+  std::atomic<float> masterGain_{1.0f};
+  float appliedGain_ = 1.0f; // 仅音频线程读写，用于块内平滑防爆音
 };
 
 } // namespace lp
