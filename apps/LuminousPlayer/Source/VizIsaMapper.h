@@ -6,7 +6,7 @@
 //   * 光团亮度 energyA ← 总能量 P（非 LFE 通道 RMS² 之和）的 -60…0 dB → 0…1；
 //   * 扩散度 diffusion ← D = 1 - |E|/P；
 //   * 扬声器射线 speakerEnergy / LFE 光池 lfeEnergy ← 12 槽位 RMS 电平；
-//   * 相关系数 correlation ← 所有有信号通道对中的最小 r（用于反相红闪/收缩）。
+//   * 相关系数 correlation ← 所有有信号通道对中的最小 r（仅用于高相关时球簇轻微收缩；不再驱动房间红闪）。
 // 球簇（31 子带）仍由原 Luminous AudioAnalyzer 的频段分析驱动；这里只覆盖
 // 整体声场与逐通道电平，不伪造 ISA 不提供的子带信息。
 //

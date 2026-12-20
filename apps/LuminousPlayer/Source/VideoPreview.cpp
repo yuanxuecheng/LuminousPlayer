@@ -59,7 +59,7 @@ std::int64_t steadyNowMs() {
 
 struct VideoPreview::Impl {
   int size = 232;
-  int fps = 12;
+  int fps = 30;
   size_t frameBytes = 0;
   std::string path;
 
@@ -77,6 +77,9 @@ struct VideoPreview::Impl {
   // 流状态（解码线程写，UI 线程读以判断是否落后）
   std::atomic<double> streamBaseSec{0.0};
   std::atomic<std::int64_t> framesRead{0};
+  std::atomic<std::int64_t> framesShown{0};
+  std::atomic<std::int64_t> syncDropped{0};
+  std::atomic<std::int64_t> restarts{0};
   std::atomic<bool> streamEnded{false};
   // 每次重启/新建 ffmpeg 流的墙钟时刻：启动+Seek 首帧可能耗时数百毫秒到 2 秒，
   // 在这段宽限期内不用「流落后音频」判据反复重启，避免陷入永远等首帧的活锁。
@@ -127,7 +130,7 @@ struct VideoPreview::Impl {
     if (exe.empty()) exe = "ffmpeg";
     std::wstring wcmd = L"\"" + widenUtf8(exe) + L"\" -v error -nostdin -ss " +
                         widenUtf8(formatSec(startSec)) + L" -i \"" + widenUtf8(path) +
-                        L"\" -map 0:v:0 -an -sn -threads 1 -vf \"fps=" + std::to_wstring(fps) +
+                        L"\" -map 0:v:0 -an -sn -vf \"fps=" + std::to_wstring(fps) +
                         L",scale=" + std::to_wstring(size) + L":" + std::to_wstring(size) +
                         L":force_original_aspect_ratio=decrease,pad=" + std::to_wstring(size) + L":" +
                         std::to_wstring(size) + L":(ow-iw)/2:(oh-ih)/2:color=0x0B0908\" -f rawvideo -pix_fmt rgb24 pipe:1";
@@ -185,7 +188,7 @@ struct VideoPreview::Impl {
                              ":force_original_aspect_ratio=decrease,pad=" + sz + ":" + sz +
                              ":(ow-iw)/2:(oh-ih)/2:color=0x0B0908";
       execlp(exe.c_str(), exe.c_str(), "-v", "error", "-nostdin", "-ss", start.c_str(), "-i", path.c_str(),
-             "-map", "0:v:0", "-an", "-sn", "-threads", "1", "-vf", vf.c_str(), "-f", "rawvideo",
+             "-map", "0:v:0", "-an", "-sn", "-vf", vf.c_str(), "-f", "rawvideo",
              "-pix_fmt", "rgb24", "pipe:1", static_cast<char*>(nullptr));
       _exit(127);
     }
@@ -237,6 +240,7 @@ struct VideoPreview::Impl {
     while (!stop.load(std::memory_order_acquire)) {
       if (restartRequested.exchange(false, std::memory_order_acq_rel)) {
         if (haveProcess) {
+          restarts.fetch_add(1, std::memory_order_relaxed);
           closeProcess();
           haveProcess = false;
         }
@@ -269,6 +273,7 @@ struct VideoPreview::Impl {
 
       const double framePts = base + static_cast<double>(index) / static_cast<double>(fps);
       bool drop = false;
+      bool syncDrop = false;
       for (;;) {
         if (stop.load(std::memory_order_acquire)) {
           drop = true;
@@ -289,11 +294,14 @@ struct VideoPreview::Impl {
         // 视频落后音频 > 80 ms：丢帧追赶（播放中才丢；暂停时保留最近一帧方便定位）。
         if (playing && (pos - framePts) > 0.08) {
           drop = true;
+          syncDrop = true;
           break;
         }
         storeFrame(buf.data(), buf.size());
+        framesShown.fetch_add(1, std::memory_order_relaxed);
         break;
       }
+      if (syncDrop) syncDropped.fetch_add(1, std::memory_order_relaxed);
       (void)drop;
       ++index;
       framesRead.store(index, std::memory_order_relaxed);
@@ -317,6 +325,9 @@ bool VideoPreview::start(const std::string& utf8Path, int squareSize, int fps) {
   impl_->lastUiPosSec.store(-1.0);
   impl_->streamBaseSec.store(0.0);
   impl_->framesRead.store(0);
+  impl_->framesShown.store(0);
+  impl_->syncDropped.store(0);
+  impl_->restarts.store(0);
   impl_->streamEnded.store(false);
   impl_->streamResetWallMs.store(steadyNowMs());
   impl_->restartStartSec.store(0.0);
@@ -369,4 +380,16 @@ bool VideoPreview::copyFrameIfNew(std::uint64_t& seq, int& size, std::vector<std
   seq = impl_->seq;
   size = impl_->size;
   return true;
+}
+
+std::string VideoPreview::stats() const {
+  if (!impl_) return {};
+  const auto shown = impl_->framesShown.load(std::memory_order_relaxed);
+  const auto dropped = impl_->syncDropped.load(std::memory_order_relaxed);
+  const auto restarts = impl_->restarts.load(std::memory_order_relaxed);
+  if (shown == 0 && dropped == 0 && restarts == 0) return {};
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "视频预览 %d fps：显示 %lld 帧，同步丢帧 %lld，重开 %lld 次", impl_->fps,
+                static_cast<long long>(shown), static_cast<long long>(dropped), static_cast<long long>(restarts));
+  return buf;
 }

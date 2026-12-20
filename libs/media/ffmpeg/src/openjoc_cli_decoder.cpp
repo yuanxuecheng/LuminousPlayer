@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,6 +27,10 @@
 #include <windows.h>
 #else
 #include <sys/wait.h>
+#endif
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
 #endif
 
 namespace lp {
@@ -1003,6 +1008,99 @@ OpenJocCliDecoder::OpenJocCliDecoder(std::string openjocExe, std::string ffmpegE
 
 OpenJocCliDecoder::~OpenJocCliDecoder() { cancel(); }
 
+namespace {
+
+#ifdef _WIN32
+constexpr const char* kOpenJocExeName = "openjoc.exe";
+#else
+constexpr const char* kOpenJocExeName = "openjoc";
+#endif
+
+fs::path exeNamePath(const fs::path& dir) { return dir / kOpenJocExeName; }
+
+fs::path openJocInBinDir(const fs::path& binDir) {
+  // 直接放置：<binDir>/openjoc(.exe)
+  if (fileExists(exeNamePath(binDir))) return exeNamePath(binDir);
+  // 依赖目录结构：<binDir>/openjoc-<version>-<arch>/bin/openjoc(.exe)（仓库 _deps 布局）
+  std::error_code ec;
+  if (!fs::is_directory(binDir, ec)) return {};
+  std::vector<fs::path> versions;
+  for (const auto& ent : fs::directory_iterator(binDir, ec)) {
+    if (ec) break;
+    if (!ent.is_directory(ec)) continue;
+    const std::string name = ent.path().filename().string();
+    if (name.rfind("openjoc-", 0) == 0) versions.push_back(ent.path());
+  }
+  std::sort(versions.begin(), versions.end());
+  for (auto it = versions.rbegin(); it != versions.rend(); ++it) {
+    const fs::path cand = it->parent_path() / it->filename() / "bin" / kOpenJocExeName;
+    if (fileExists(cand)) return cand;
+    const fs::path candFlat = it->parent_path() / it->filename() / kOpenJocExeName;
+    if (fileExists(candFlat)) return candFlat;
+  }
+  return {};
+}
+
+// 在一个候选根目录（可执行文件祖先目录 / 当前工作目录祖先 / 仓库根）下查找开发与打包布局
+fs::path openJocUnderRoot(const fs::path& root) {
+  if (root.empty()) return {};
+  // 1) 与可执行文件同目录或 bin 子目录（打包布局）
+  if (auto p = openJocInBinDir(root); !p.empty()) return p;
+  if (auto p = openJocInBinDir(root / "bin"); !p.empty()) return p;
+  // 2) 仓库开发布局
+  static const char* kRelBins[] = {
+      "libs/third_party/_deps/openjoc/bin",
+      "third_party/_deps/openjoc/bin",
+      "build/third_party/openjoc/bin",
+      "openjoc/bin",
+  };
+  for (const char* rel : kRelBins) {
+    const fs::path binDir = root / fs::path(rel);
+    if (auto p = openJocInBinDir(binDir); !p.empty()) return p;
+  }
+  return {};
+}
+
+fs::path executableDirectory() {
+#ifdef _WIN32
+  std::vector<wchar_t> buf(32768);
+  const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+  if (n > 0 && n < buf.size()) return fs::path(std::wstring(buf.data(), n)).parent_path();
+#elif defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  if (size > 0) {
+    std::vector<char> buf(size + 1, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) == 0) {
+      std::error_code ec;
+      fs::path p = fs::weakly_canonical(pathFromUtf8(buf.data()), ec);
+      if (ec) p = pathFromUtf8(buf.data());
+      return p.parent_path();
+    }
+  }
+#else
+  std::error_code ec;
+  const fs::path p = fs::read_symlink("/proc/self/exe", ec);
+  if (!ec) return p.parent_path();
+#endif
+  return {};
+}
+
+std::vector<fs::path> ancestorRoots(const fs::path& start, int maxDepth) {
+  std::vector<fs::path> roots;
+  std::error_code ec;
+  fs::path cur = start;
+  for (int i = 0; i < maxDepth && !cur.empty(); ++i) {
+    roots.push_back(cur);
+    const fs::path parent = cur.parent_path();
+    if (parent == cur) break;
+    cur = parent;
+  }
+  return roots;
+}
+
+} // namespace
+
 std::string OpenJocCliDecoder::locateOpenJoc() {
   auto valid = [](const fs::path& p) { return fileExists(p); };
   if (const char* env = std::getenv("LP_OPENJOC"); env && *env) {
@@ -1017,6 +1115,27 @@ std::string OpenJocCliDecoder::locateOpenJoc() {
     }
     if (valid(p)) return pathToUtf8(p);
   }
+  // 1) 可执行文件所在目录及其祖先（打包布局 / 仓库内构建目录）
+  const fs::path exeDir = executableDirectory();
+  if (!exeDir.empty()) {
+    for (const auto& root : ancestorRoots(exeDir, 7)) {
+      if (auto p = openJocUnderRoot(root); !p.empty()) return pathToUtf8(p);
+    }
+  }
+  // 2) 当前工作目录及其祖先（例如从仓库根启动 exe 或运行测试）
+  {
+    std::error_code ec;
+    const fs::path cwd = fs::current_path(ec);
+    if (!ec) {
+      for (const auto& root : ancestorRoots(cwd, 7)) {
+        if (auto p = openJocUnderRoot(root); !p.empty()) return pathToUtf8(p);
+      }
+    }
+  }
+#ifdef LP_DEV_REPO_ROOT
+  // 3) 开发构建：CMake 配置时写入的仓库根（构建目录在仓库外，例如 D:\LPBuild）
+  if (auto p = openJocUnderRoot(pathFromUtf8(LP_DEV_REPO_ROOT)); !p.empty()) return pathToUtf8(p);
+#endif
 #ifdef _WIN32
   const char* exe = "openjoc.exe";
   const char sep = ';';
@@ -1064,7 +1183,7 @@ bool OpenJocCliDecoder::open(const ic::MediaInfo& info, const ic::TrackInfo& tra
     diag_->skippedAccessUnits = 0;
   }
   if (st_->openjocExe.empty()) {
-    st_->error = "OpenJOC executable not found (set LP_OPENJOC)";
+    st_->error = "OpenJOC executable not found (place openjoc next to app, set LP_OPENJOC, or add to PATH)";
     st_->phase = State::Phase::Failed;
     return false;
   }

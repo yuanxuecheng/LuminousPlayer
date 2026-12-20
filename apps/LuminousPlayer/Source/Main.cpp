@@ -48,8 +48,17 @@ private:
       setUsingNativeTitleBar(true);
       setContentOwned(new MainComponent(openPath, demo, classic, present, engineering), true);
       setResizable(true, false);
-      setResizeLimits(1200, 760, 3840, 2160);
-      centreWithSize(1440, 900); // A01/A02 画板尺寸
+      // 小屏适配：按系统工作区减去窗口边框/标题栏计算内容区，保证 1280×720 下顶栏、控制条、状态条都在屏内
+      setResizeLimits(1024, 600, 3840, 2160);
+      const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+      const juce::Rectangle<int> area = display ? display->userArea : juce::Rectangle<int>(0, 0, 1440, 900);
+      constexpr int frameW = 16, frameH = 39; // 原生边框 8×2 + 标题栏 39（setBounds 以内容区计）
+      const int contentW = juce::jlimit(1024, 1440, area.getWidth() - frameW - 4);
+      const int contentH = juce::jlimit(600, 900, area.getHeight() - frameH - 4);
+      const int outerW = contentW + frameW, outerH = contentH + frameH;
+      // setBounds 以内容区左上角定位：加上原生左边框 8 / 标题栏 31，保证外框完整落在工作区内
+      setBounds(area.getX() + (area.getWidth() - outerW) / 2 + frameW / 2,
+                area.getY() + (area.getHeight() - outerH) / 2 + 31, contentW, contentH);
       setVisible(true);
     }
     // 由命令行传入文件或 --demo 时直接进入播放页；否则保持欢迎页

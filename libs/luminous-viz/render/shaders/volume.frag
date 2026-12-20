@@ -840,14 +840,8 @@ void main() {
     vec4 cross = imageCross(ro, fwd, right, up, vUv * uRes);
     col = col * (1.0 - cross.a) + cross.rgb;
 
-    // PRD §6.9：反相告警（ISA 最小通道相关系数 r < -0.5）——暖红脉冲，
-    // 越靠画面边缘越明显，不遮挡中心球簇与声像十字。
-    float anti = smoothstep(-0.5, -0.9, clamp(uCorr, -1.0, 1.0));
-    if (anti > 0.0) {
-        float flash = 0.55 + 0.45 * sin(uTime * 12.0);
-        float edge = smoothstep(0.25, 0.95, length(uv));
-        col += vec3(0.50, 0.045, 0.015) * anti * flash * (0.35 + 0.65 * edge);
-    }
+    // 反相红闪告警已按用户反馈（2026-12-20）移除：房间环境保持暖黑金，不因相关系数整间染红。
+    // 相关系数仍参与上方通道压缩系数（uCorr 的平滑收缩），不再改变房间底色。
 
     fragColor = vec4(col, 1.0);
 }

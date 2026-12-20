@@ -15,10 +15,6 @@ using namespace lp::theme;
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
-constexpr int kTopBarH = 72;
-constexpr int kSideW = 272;
-constexpr int kTransportH = 92;
-constexpr int kStatusH = 30;
 
 // A05 布局预设与卡片文案（PRD 画板 A05）
 constexpr int kRoomPresetCount = 5;
@@ -91,7 +87,9 @@ const RayDir kRay[12] = {
     {-110, 0},  {110, 0},   {-150, 0},  {150, 0},    // Ls Rs Lb Rb
     {-45, 45},  {45, 45},   {-135, 45}, {135, 45},   // Ltf Rtf Ltr Rtr
 };
-const char* kChName[12] = {"L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"};
+// 界面显示采用 Dolby 7.1.4 常用称呼：Lss/Rss（侧环绕）、Lsr/Rsr（后环绕）、Ltf/Rtf/Ltr/Rtr（顶置）
+// 注意：内部布局/工程/OpenJOC 掩码仍用规范名 Ls/Rs/Lb/Rb，仅此处集中做显示名映射。
+const char* kChName[12] = {"L", "R", "C", "LFE", "Lss", "Rss", "Lsr", "Rsr", "Ltf", "Rtf", "Ltr", "Rtr"};
 
 void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radius, juce::Colour c) {
   juce::Path p;
@@ -101,6 +99,30 @@ void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radi
   juce::PathStrokeType(1.0f).createDashedStroke(dashed, p, dashes, 2);
   g.setColour(c);
   g.fillPath(dashed);
+}
+
+// 顶栏可见按钮：播放页「打开文件」与全页「关闭」（1280×720 下也保证可见可点）
+void drawOpenFileButton(juce::Graphics& g, juce::Rectangle<int> rect, bool compact) {
+  const auto r = rect.toFloat();
+  juce::ColourGradient grad(hex(0x1D1713), r.getX(), r.getY(), hex(0x120F0C), r.getX(), r.getBottom(), false);
+  g.setGradientFill(grad);
+  g.fillRoundedRectangle(r, 8.0f);
+  g.setColour(gold3.withAlpha(0.78f));
+  g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
+  g.setColour(textGold);
+  g.setFont(sans(compact ? 13.5f : 14.0f, 0.03f));
+  g.drawText(U8("打开文件"), r, juce::Justification::centred, false);
+}
+
+void drawTopCloseButton(juce::Graphics& g, juce::Rectangle<int> rect) {
+  const auto r = rect.toFloat();
+  g.setColour(hex(0x17120F, 0.92f));
+  g.fillRoundedRectangle(r, 8.0f);
+  g.setColour(gold3.withAlpha(0.55f));
+  g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
+  g.setColour(textSecondary);
+  g.setFont(sans(13.0f, 0.04f));
+  g.drawText(U8("关闭"), r, juce::Justification::centred, false);
 }
 
 } // namespace
@@ -456,6 +478,10 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
     add(ll, U8("开源许可与第三方组件"), [this] { openLicenseDialog(); });
     const auto cb = chooseBtn_;
     add(cb, U8("选择文件"), [this] { openChooser(); });
+    const auto cl = topCloseRect_;
+    add(cl, U8("关闭程序"), [] {
+      if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit();
+    });
     const int n = std::min<int>(static_cast<int>(recent_.size()), 3);
     for (int i = 0; i < n; ++i) {
       const auto rect = recentRects_[static_cast<size_t>(i)];
@@ -476,6 +502,12 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
   }
   const auto pb = playBtn_;
   add(pb, playing_ ? U8("暂停") : U8("播放"), [this] { engine_.togglePlay(); });
+  const auto of = openFileRect_;
+  add(of, U8("打开其他文件"), [this] { openChooser(); });
+  const auto cl = topCloseRect_;
+  add(cl, U8("关闭程序"), [] {
+    if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit();
+  });
   const auto mr = ctrlMuteRect_;
   add(mr, muted_ ? U8("取消静音，当前已静音") : U8("静音，当前音量 ") + juce::String(lp::ui::volumePercent(volume_)) + "%",
       [this] { togglePlayerMute(true); });
@@ -760,24 +792,40 @@ void MainComponent::layoutFor(int w, int h) {
     return;
   }
   if (engineering_) return; // 工程面板全窗自绘，不依赖 A02 子区域
-  topBar_ = {0, 0, w, kTopBarH};
-  statusBar_ = {0, h - kStatusH, w, kStatusH};
-  transport_ = {0, h - kStatusH - kTransportH, w, kTransportH};
-  const int bodyTop = kTopBarH;
-  const int bodyH = h - kTopBarH - kTransportH - kStatusH;
-  leftBar_ = {0, bodyTop, kSideW, bodyH};
-  rightBar_ = {w - kSideW, bodyTop, kSideW, bodyH};
-  center_ = {kSideW, bodyTop, w - 2 * kSideW, bodyH};
+  // 1280×720 等小窗口：切换紧凑尺寸，保证顶栏（含打开文件/关闭）、左右栏与底部状态条全部可见可点
+  compactUi_ = (w < 1400 || h < 860);
+  uiTopH_ = compactUi_ ? 54 : 72;
+  uiTransportH_ = compactUi_ ? 68 : 92;
+  uiStatusH_ = compactUi_ ? 26 : 30;
+  uiSideW_ = compactUi_ ? juce::jlimit(220, 248, w / 5) : 272;
+  uiCoverSize_ = compactUi_ ? juce::jlimit(150, 176, static_cast<int>(h * 0.27f)) : 232;
+  uiLeftPad_ = compactUi_ ? 14 : 20;
 
-  logoRect_ = {24, 20, 180, 32};
-  // 顶栏右侧「视图」切换开关（Luminous 体积渲染 / 经典金球·对照）
-  vizToggleRect_ = {topBar_.getRight() - 300, 22, 196, 28};
+  topBar_ = {0, 0, w, uiTopH_};
+  statusBar_ = {0, h - uiStatusH_, w, uiStatusH_};
+  transport_ = {0, h - uiStatusH_ - uiTransportH_, w, uiTransportH_};
+  const int bodyTop = uiTopH_;
+  const int bodyH = h - uiTopH_ - uiTransportH_ - uiStatusH_;
+  leftBar_ = {0, bodyTop, uiSideW_, bodyH};
+  rightBar_ = {w - uiSideW_, bodyTop, uiSideW_, bodyH};
+  center_ = {uiSideW_, bodyTop, w - 2 * uiSideW_, bodyH};
+
+  logoRect_ = {compactUi_ ? 16 : 24, (uiTopH_ - 32) / 2, 186, 32};
+  openFileRect_ = {logoRect_.getRight() + (compactUi_ ? 4 : 6), (uiTopH_ - 32) / 2, 108, 32};
+  // 顶栏右侧：关闭（显式按钮） / 全屏 / 播放方式 ⚙ / 视图切换
+  topCloseRect_ = {w - 16 - 64, (uiTopH_ - 32) / 2, 64, 32};
+  topFullRect_ = {topCloseRect_.getX() - 8 - 32, 0, 32, uiTopH_};
+  gearRect_ = {topFullRect_.getX() - 2 - 32, 0, 32, uiTopH_}; // A04 播放方式入口（顶栏 ⚙）
+  const int toggleW = compactUi_ ? 176 : 196;
+  const int toggleH = compactUi_ ? 26 : 28;
+  vizToggleRect_ = {gearRect_.getX() - 10 - toggleW, (uiTopH_ - toggleH) / 2, toggleW, toggleH};
   // 中区可视化区域：底部留 40px 给提示文字（GL 子组件不盖住它）
   vizRect_ = center_.withTrimmedBottom(40);
   if (viz_) viz_->setBounds(vizRect_);
   // 欢迎页：拖放区 600×190 居中偏下；按钮 140×38
-  const int dzW = 600, dzH = 190;
-  dropZone_ = {(w - dzW) / 2, static_cast<int>(h * 0.44), dzW, dzH};
+  const int dzW = juce::jmin(600, w - 40), dzH = compactUi_ ? 180 : 190;
+  const int dzY = compactUi_ ? std::max(static_cast<int>(h * 0.40f), 250) : static_cast<int>(h * 0.44f);
+  dropZone_ = {(w - dzW) / 2, dzY, dzW, dzH};
   chooseBtn_ = {w / 2 - 70, dropZone_.getBottom() - 56, 140, 38};
   // A01 最近播放三卡（286×116，与设计稿一致；按实际条数居中）
   for (auto& rr : recentRects_) rr = {};
@@ -786,29 +834,33 @@ void MainComponent::layoutFor(int w, int h) {
     constexpr int cardW = 286, cardH = 116, gap = 20;
     const int total = recentCount * cardW + (recentCount - 1) * gap;
     const int x0 = (w - total) / 2;
-    const int y = juce::jmax(dropZone_.getBottom() + 16, juce::jmin(dropZone_.getBottom() + 34, h - cardH - 76));
+    const int bottomReserve = compactUi_ ? 58 : 76;
+    const int y = juce::jmax(dropZone_.getBottom() + 12,
+                             juce::jmin(dropZone_.getBottom() + (compactUi_ ? 24 : 34), h - cardH - bottomReserve));
     for (int i = 0; i < recentCount; ++i) recentRects_[static_cast<size_t>(i)] = {x0 + i * (cardW + gap), y, cardW, cardH};
   }
-  // 控制条：播放键 52 居中偏左；进度条贯穿；右侧时间/静音/音量滑杆/百分比/分隔线/全屏
-  const int ty = transport_.getY() + (kTransportH - 52) / 2;
-  playBtn_ = {leftBar_.getRight() + 28, ty, 52, 52};
-  // 右侧集群（1440 宽时）：全屏 30 + 间隔 10 + 百分比 44 + 间隔 10 + 滑杆 120 + 间隔 8 + 静音 34
-  ctrlFullRect_ = {w - 48, transport_.getY(), 30, kTransportH};
+  // 控制条：播放键居中偏左；进度条贯穿；右侧时间/静音/音量滑杆/百分比/分隔线/全屏
+  const int playSize = compactUi_ ? 44 : 52;
+  const int ty = transport_.getY() + (uiTransportH_ - playSize) / 2;
+  playBtn_ = {leftBar_.getRight() + (compactUi_ ? 22 : 28), ty, playSize, playSize};
+  ctrlFullRect_ = {w - 46, transport_.getY(), 30, uiTransportH_};
   const int dividerX = ctrlFullRect_.getX() - 8;
-  ctrlVolumePercentRect_ = {dividerX - 10 - 44, transport_.getY(), 44, kTransportH};
-  ctrlVolumeRect_ = {ctrlVolumePercentRect_.getX() - 10 - 120, transport_.getY() + kTransportH / 2 - 2, 120, 4};
-  ctrlMuteRect_ = {ctrlVolumeRect_.getX() - 8 - 34, transport_.getY(), 34, kTransportH};
-  const int progX = playBtn_.getRight() + 110;
-  const int progressWidth = juce::jmax(120, ctrlMuteRect_.getX() - 80 - progX);
-  progressRect_ = {progX, transport_.getY() + kTransportH / 2 - 3, progressWidth, 6};
-  backRect_ = {0, 0, 220, kTopBarH};
-  topFullRect_ = {topBar_.getRight() - 60, 0, 36, kTopBarH};
-  gearRect_ = {topBar_.getRight() - 106, 0, 40, kTopBarH}; // A04 播放方式入口（顶栏 ⚙）
+  ctrlVolumePercentRect_ = {dividerX - 10 - 48, transport_.getY(), 48, uiTransportH_};
+  const int volW = compactUi_ ? 110 : 120;
+  ctrlVolumeRect_ = {ctrlVolumePercentRect_.getX() - 8 - volW, transport_.getY() + uiTransportH_ / 2 - 2, volW, 4};
+  ctrlMuteRect_ = {ctrlVolumeRect_.getX() - 6 - 34, transport_.getY(), 34, uiTransportH_};
+  const int progX = playBtn_.getRight() + (compactUi_ ? 98 : 110);
+  const int progressWidth = juce::jmax(120, ctrlMuteRect_.getX() - 78 - progX);
+  progressRect_ = {progX, transport_.getY() + uiTransportH_ / 2 - 3, progressWidth, 6};
+  backRect_ = {0, 0, 220, uiTopH_};
   // A05 入口：左栏底部固定按钮「声音从哪里出来」
-  roomBtnRect_ = {leftBar_.getX() + 20, leftBar_.getBottom() - 58, 232, 40};
+  const int roomBtnH = compactUi_ ? 36 : 40;
+  roomBtnRect_ = {leftBar_.getX() + uiLeftPad_, leftBar_.getBottom() - (compactUi_ ? 44 : 58),
+                  leftBar_.getWidth() - 2 * uiLeftPad_, roomBtnH};
   // M11 崩溃恢复：欢迎页右上角「继续上次播放」入口（仅存在有效 recovery.json 时显示）
-  resumeRect_ = {w - 480, 20, 452, 44};
-  licenseLinkRect_ = {w - 136, h - 48, 112, 24};
+  const int resumeW = std::min(452, w - 100 - 260);
+  resumeRect_ = {w - 88 - resumeW, (uiTopH_ - 44) / 2, resumeW, 44};
+  licenseLinkRect_ = {w - 136, h - (compactUi_ ? 42 : 48), 112, 24};
   const int lcw = std::min(900, w - 60), lch = std::min(680, h - 60);
   licenseCloseRect_ = {(w + lcw) / 2 - 172, (h + lch) / 2 - 70, 132, 42};
 }
@@ -829,6 +881,15 @@ void MainComponent::mouseDown(const juce::MouseEvent& e) {
   if (engineDlg_) { handleEngineDialogClick(p); return; }
   if (roomDlg_) { handleRoomDialogClick(p); return; }
   if (engineering_) { handleEngineeringClick(p); return; }
+  // 顶栏显式「关闭」与播放页「打开文件」：两个主视图都直接可点
+  if (topCloseRect_.expanded(4).contains(p)) {
+    if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit();
+    return;
+  }
+  if (view_ == View::Player && openFileRect_.expanded(4).contains(p)) {
+    openChooser();
+    return;
+  }
   if (view_ == View::Player) {
     if (ctrlMuteRect_.expanded(4).contains(p)) { togglePlayerMute(true); return; }
     if (ctrlVolumeRect_.expanded(6, 16).contains(p)) {
@@ -1234,7 +1295,11 @@ void MainComponent::goWelcome() {
   if (presentation_) exitPresentation();
   if (engineering_) exitEngineering();
   engine_.close();
-  if (videoPreview_) videoPreview_->stop();
+  if (videoPreview_) {
+    const auto vs = videoPreview_->stats();
+    if (!vs.empty()) appendLog(U8("视频"), juce::String::fromUTF8(vs.c_str()));
+    videoPreview_->stop();
+  }
   videoFrame_ = {};
   videoSeq_ = 0;
   view_ = View::Welcome;
@@ -1279,7 +1344,11 @@ void MainComponent::loadFile(const juce::File& f) {
   if (videoPreview_) {
     videoFrame_ = {};
     videoSeq_ = 0;
-    if (snap.hasVideo) videoPreview_->start(f.getFullPathName().toStdString(), 232, 12);
+    if (videoPreview_) {
+      const auto vs = videoPreview_->stats();
+      if (!vs.empty()) appendLog(U8("视频"), juce::String::fromUTF8(vs.c_str()));
+    }
+    if (snap.hasVideo) videoPreview_->start(f.getFullPathName().toStdString(), 232, 30);
     else videoPreview_->stop();
   }
   syncVizLayout();
@@ -2057,11 +2126,16 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
     g.drawEllipse(cx - rr * 0.72f, cy - rr * 0.72f, rr * 1.44f, rr * 1.44f, 1.0f);
   }
 
-  // 顶部品牌（左上角名称：Luminous Player，金色圆点为品牌标记）
-  g.setColour(gold1);
-  g.fillEllipse(24.0f, 33.5f, 5.0f, 5.0f);
-  g.setFont(sans(16.0f, 0.05f));
-  g.drawText("Luminous Player", juce::Rectangle<int>(36, 20, 260, 32), juce::Justification::centredLeft, false);
+  // 顶部品牌（左上角名称：Luminous Player，金色圆点为品牌标记；小窗口按顶栏高度居中）
+  {
+    const float topCy = topBar_.getCentreY();
+    g.setColour(gold1);
+    g.fillEllipse(logoRect_.getX() + 0.5f, topCy - 2.5f, 5.0f, 5.0f);
+    g.setFont(sans(16.0f, 0.05f));
+    g.drawText("Luminous Player", juce::Rectangle<int>(logoRect_.getX() + 12, static_cast<int>(topCy - 16.0f), 220, 32),
+               juce::Justification::centredLeft, false);
+  }
+  drawTopCloseButton(g, topCloseRect_);
 
   // 主标题（宋体 42，字距 0.08）
   g.setColour(textPrimary);
@@ -2182,27 +2256,40 @@ void MainComponent::paintWelcome(juce::Graphics& g) {
 void MainComponent::paintPlayer(juce::Graphics& g) {
   const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
 
-  // ---- 顶栏 72 ----
+  // ---- 顶栏（标准 72 / 紧凑 54）----
   {
     const auto r = topBar_.toFloat();
+    const float topCy = topBar_.getCentreY();
     g.setColour(bgDeep.withAlpha(0.85f));
     g.fillRect(r);
     g.setColour(hairline);
     g.drawLine(0.0f, r.getBottom() - 0.5f, w, r.getBottom() - 0.5f, 1.0f);
     g.setColour(gold1);
-    g.fillEllipse(24.0f, 33.5f, 5.0f, 5.0f);
+    g.fillEllipse(logoRect_.getX() + 0.5f, topCy - 2.5f, 5.0f, 5.0f);
     g.setFont(sans(16.0f, 0.05f));
-    g.drawText("Luminous Player", juce::Rectangle<int>(36, 20, 260, 32), juce::Justification::centredLeft, false);
-    // 文件名（等宽 11，两侧细金线）
-    const auto nameFont = mono(11.0f, 0.06f);
-    g.setFont(nameFont);
-    const float tw = juce::GlyphArrangement::getStringWidth(nameFont, trackName_) + 16.0f;
-    const float cx = w * 0.5f, cy = r.getCentreY();
-    g.setColour(textSecondary);
-    g.drawText(trackName_, juce::Rectangle<float>(cx - w * 0.3f, r.getY(), w * 0.6f, r.getHeight()), juce::Justification::centred, false);
-    g.setColour(gold3.withAlpha(0.7f));
-    g.drawLine(cx - w * 0.3f, cy, cx - tw * 0.5f - w * 0.15f, cy, 1.0f);
-    g.drawLine(cx + tw * 0.5f + w * 0.15f, cy, cx + w * 0.3f, cy, 1.0f);
+    g.drawText("Luminous Player", juce::Rectangle<int>(logoRect_.getX() + 12, static_cast<int>(topCy - 16.0f), 200, 32),
+               juce::Justification::centredLeft, false);
+    // 播放页显式「打开文件」入口（不需要先返回欢迎页）
+    drawOpenFileButton(g, openFileRect_, compactUi_);
+    // 文件名（等宽，位于打开文件按钮与视图开关之间；过长自动省略）
+    {
+      const float nameL = static_cast<float>(openFileRect_.getRight() + 16);
+      const float nameR = static_cast<float>(vizToggleRect_.getX() - 12);
+      if (nameR - nameL > 120.0f) {
+        const auto nameFont = mono(compactUi_ ? 11.5f : 12.5f, 0.05f);
+        const juce::Rectangle<float> nameArea(nameL, r.getY(), nameR - nameL, r.getHeight());
+        g.setColour(textSecondary);
+        g.setFont(nameFont);
+        const float tw = juce::GlyphArrangement::getStringWidth(nameFont, trackName_) + 16.0f;
+        g.drawFittedText(trackName_, nameArea.toNearestInt(), juce::Justification::centred, 1, 0.85f);
+        if (tw + 72.0f < nameArea.getWidth()) {
+          g.setColour(gold3.withAlpha(0.7f));
+          const float cx = nameArea.getCentreX();
+          g.drawLine(nameArea.getX(), topCy, cx - tw * 0.5f - 12.0f, topCy, 1.0f);
+          g.drawLine(cx + tw * 0.5f + 12.0f, topCy, nameArea.getRight(), topCy, 1.0f);
+        }
+      }
+    }
     // 视图切换开关：体积渲染（原 Luminous 成型渲染器）⇄ 经典金球（M2 2D 射线）
     {
       const auto vr = vizToggleRect_.toFloat();
@@ -2211,29 +2298,32 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.setColour(volumeViz_ ? gold3.withAlpha(0.8f) : hairline);
       g.drawRoundedRectangle(vr.reduced(0.5f), 14.0f, 1.0f);
       g.setColour(volumeViz_ ? textGold : textSecondary);
-      g.setFont(sans(11.0f, 0.04f));
+      g.setFont(sans(compactUi_ ? 12.0f : 12.5f, 0.03f));
       g.drawText(volumeViz_ ? U8("视图：体积渲染 ⇄") : U8("视图：经典金球·对照 ⇄"), vr,
                  juce::Justification::centred, false);
     }
-    // 右侧图标
+    // 右侧图标：⚙ 播放方式 / ⛶ 演示全屏 / 显式「关闭」
     g.setColour(textMuted);
-    g.setFont(sans(17.0f));
-    g.drawText(U8("⚙"), juce::Rectangle<int>(topBar_.getRight() - 104, 0, 36, kTopBarH), juce::Justification::centred, false);
-    g.drawText(U8("⛶"), juce::Rectangle<int>(topBar_.getRight() - 60, 0, 36, kTopBarH), juce::Justification::centred, false);
+    g.setFont(sans(18.0f));
+    g.drawText(U8("⚙"), gearRect_, juce::Justification::centred, false);
+    g.drawText(U8("⛶"), topFullRect_, juce::Justification::centred, false);
+    drawTopCloseButton(g, topCloseRect_);
   }
 
-  // ---- 左栏 272：封面 232 + 标题 + 4 行元数据 + 徽章 ----
+  // ---- 左栏：封面 + 标题 + 4 行元数据 + 徽章 + JOC 状态卡 + A05 入口 ----
   {
     const auto lr = leftBar_.toFloat();
     g.setColour(bgBase.withAlpha(0.55f));
     g.fillRect(lr);
     g.setColour(hairline2);
     g.drawLine(lr.getRight() - 0.5f, lr.getY() + 16.0f, lr.getRight() - 0.5f, lr.getBottom() - 16.0f, 1.0f);
-    const float pad = 20.0f;
-    juce::Rectangle<float> cover(lr.getX() + pad, lr.getY() + 20.0f, 232.0f, 232.0f);
+    const float pad = static_cast<float>(uiLeftPad_);
+    const float coverSize = static_cast<float>(uiCoverSize_);
+    const float coverX = lr.getX() + (lr.getWidth() - coverSize) * 0.5f;
+    juce::Rectangle<float> cover(coverX, lr.getY() + (compactUi_ ? 12.0f : 20.0f), coverSize, coverSize);
     {
       if (videoFrame_.isValid()) {
-        // M6：有视频轨时左栏封面显示与音频主时钟同步的真实画面（232×232 RGB）
+        // M6：有视频轨时左栏封面显示与音频主时钟同步的真实画面（232×232 RGB，按封面尺寸缩放）
         g.saveState();
         juce::Path clip;
         clip.addRoundedRectangle(cover, 14.0f);
@@ -2246,49 +2336,60 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
         g.fillRoundedRectangle(cover, 14.0f);
         // 封面装饰：同心圆 + 光点（无视频轨时）
         const auto cc = cover.getCentre();
+        const float sc = coverSize / 232.0f;
         for (int i = 0; i < 4; ++i) {
-          const float rr = 24.0f + static_cast<float>(i) * 22.0f;
+          const float rr = (24.0f + static_cast<float>(i) * 22.0f) * sc;
           g.setColour((i % 2 == 0 ? gold3 : gold4).withAlpha(0.55f - 0.1f * static_cast<float>(i)));
           g.drawEllipse(cc.x - rr, cc.y - rr, rr * 2, rr * 2, 1.0f);
         }
-        juce::ColourGradient dot(gold1, cc.x, cc.y, gold2.withAlpha(0.0f), cc.x + 18.0f, cc.y, true);
+        const float dotR = 18.0f * sc;
+        juce::ColourGradient dot(gold1, cc.x, cc.y, gold2.withAlpha(0.0f), cc.x + dotR, cc.y, true);
         g.setGradientFill(dot);
-        g.fillEllipse(cc.x - 18.0f, cc.y - 18.0f, 36.0f, 36.0f);
+        g.fillEllipse(cc.x - dotR, cc.y - dotR, dotR * 2, dotR * 2);
       }
       g.setColour(gold3.withAlpha(0.55f));
       g.drawRoundedRectangle(cover.reduced(0.5f), 14.0f, 1.0f);
     }
-    float y = cover.getBottom() + 20.0f;
+    const float metaX = lr.getX() + pad;
+    const float metaW = lr.getWidth() - 2.0f * pad;
+    float y = cover.getBottom() + (compactUi_ ? 8.0f : 20.0f);
     g.setColour(textPrimary);
-    g.setFont(serif(20.0f, 0.03f));
-    g.drawText(trackName_, juce::Rectangle<float>(lr.getX() + pad, y, 232.0f, 28.0f), juce::Justification::centredLeft, true);
-    y += 32.0f;
+    g.setFont(serif(compactUi_ ? 18.0f : 20.0f, 0.03f));
+    g.drawText(trackName_, juce::Rectangle<float>(metaX, y, metaW, compactUi_ ? 24.0f : 28.0f),
+               juce::Justification::centredLeft, true);
+    y += compactUi_ ? 26.0f : 32.0f;
     g.setColour(textSecondary);
-    g.setFont(sans(13.0f));
-    g.drawText(trackSub_, juce::Rectangle<float>(lr.getX() + pad, y, 232.0f, 20.0f), juce::Justification::centredLeft, true);
-    y += 34.0f;
+    g.setFont(sans(compactUi_ ? 12.5f : 13.0f));
+    g.drawText(trackSub_, juce::Rectangle<float>(metaX, y, metaW, compactUi_ ? 16.0f : 20.0f),
+               juce::Justification::centredLeft, true);
+    y += compactUi_ ? 20.0f : 34.0f;
     const juce::String keys[4] = {U8("容器"), U8("音频"), U8("时长"), U8("采样率")};
     const juce::String vals[4] = {containerText_, codecText_, fmtTime(durSec_), sampleRateText_};
+    const float rowH = compactUi_ ? 18.5f : 24.0f;
+    const float valOff = compactUi_ ? 54.0f : 64.0f;
     for (int i = 0; i < 4; ++i) {
       g.setColour(textMuted);
-      g.setFont(sans(11.0f));
-      g.drawText(keys[i], juce::Rectangle<float>(lr.getX() + pad, y, 60.0f, 18.0f), juce::Justification::centredLeft, false);
+      g.setFont(sans(compactUi_ ? 11.5f : 12.0f));
+      g.drawText(keys[i], juce::Rectangle<float>(metaX, y, valOff, compactUi_ ? 16.0f : 18.0f),
+                 juce::Justification::centredLeft, false);
       g.setColour(textPrimary);
-      g.setFont(mono(11.0f));
-      g.drawText(vals[i], juce::Rectangle<float>(lr.getX() + pad + 64.0f, y, 168.0f, 18.0f), juce::Justification::centredLeft, true);
-      y += 24.0f;
+      g.setFont(mono(compactUi_ ? 11.5f : 12.0f));
+      g.drawText(vals[i], juce::Rectangle<float>(metaX + valOff, y, metaW - valOff, compactUi_ ? 16.0f : 18.0f),
+                 juce::Justification::centredLeft, true);
+      y += rowH;
     }
-    y += 10.0f;
+    y += compactUi_ ? 4.0f : 10.0f;
     // 空间音频徽章（描边胶囊）
     const juce::String badge = badgeText_;
-    const auto bf = sans(11.0f, 0.04f);
+    const auto bf = sans(compactUi_ ? 11.5f : 12.0f, 0.04f);
     g.setFont(bf);
     const float bw = juce::GlyphArrangement::getStringWidth(bf, badge) + 26.0f;
-    juce::Rectangle<float> pill(lr.getX() + pad, y, bw, 22.0f);
+    juce::Rectangle<float> pill(metaX, y, bw, 22.0f);
     g.setColour(gold2.withAlpha(0.9f));
     g.drawRoundedRectangle(pill.reduced(0.5f), 11.0f, 1.0f);
     g.setColour(textGold);
     g.drawText(badge, pill, juce::Justification::centred, false);
+    const float afterBadge = y + 22.0f;
 
     // M3 JOC 状态卡：按 OpenJOC 实际声像模式如实区分 OAMD 对象渲染 / 兼容渲染 / bed 降级 / 准备中
     if (jocMode_.isNotEmpty()) {
@@ -2299,46 +2400,50 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       const bool objects = (jocMode_ == "openjoc" && !failed && !preparing && jocRenderMode_ == "objects");
       const auto accent = fallback ? juce::Colour(0xffE0B050u)
                                    : (failed ? danger : (preparing ? gold2 : (objects ? sage : gold2)));
-      const float cardH = (fallback || failed || compat) ? 132.0f : 112.0f;
-      const juce::Rectangle<float> card(lr.getX() + pad, y + 34.0f, 232.0f, cardH);
-      g.setColour(accent.withAlpha(0.10f));
-      g.fillRoundedRectangle(card, 10.0f);
-      g.setColour(accent.withAlpha(0.70f));
-      g.drawRoundedRectangle(card.reduced(0.5f), 10.0f, 1.0f);
-      g.setColour(accent);
-      g.setFont(sans(12.0f, 0.04f));
-      const juce::String title =
-          fallback ? U8("JOC 对象流 · bed 降级")
-                   : (failed ? U8("Atmos JOC · 渲染失败")
-                             : (preparing ? U8("Atmos JOC · 正在渲染…")
-                                          : (objects ? U8("Atmos JOC · 对象渲染")
-                                                     : (jocRenderMode_ == "compatibility" ? U8("Atmos JOC · 兼容渲染")
-                                                                                          : U8("Atmos JOC · 渲染完成")))));
-      g.drawText(title, card.reduced(12.0f, 8.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
-      g.setColour((fallback || compat) ? juce::Colour(0xffE7D3A6u) : textSecondary);
-      g.setFont(sans(10.5f));
-      juce::String body;
-      if (fallback) {
-        body = jocMessage_.isNotEmpty()
-                   ? jocMessage_
-                   : U8("检测到 JOC 对象流，但 OpenJOC 不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感");
-      } else if (failed) {
-        body = jocError_;
-      } else if (preparing) {
-        body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : (U8("OpenJOC 正在渲染 ") + layoutText_ + U8("（首次约 30 秒，之后有缓存）…"));
-      } else if (compat) {
-        body = U8("OpenJOC 兼容渲染器（对象绑定未准入）\n输出 ") + layoutText_ + U8("；顶部声道有无信号取决于文件内容");
-        if (jocSanitized_ && jocSkippedAUs_ > 0)
-          body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
-      } else if (objects) {
-        body = jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 ") + layoutText_ + U8(" 扬声器布局");
-        if (jocSanitized_ && jocSkippedAUs_ > 0)
-          body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
-      } else {
-        body = U8("OpenJOC 已输出 ") + layoutText_ + U8(" 声道\n渲染模式未记录（旧缓存或摘要缺失）");
+      const float cardTop = afterBadge + (compactUi_ ? 8.0f : 12.0f);
+      const float cardBottom = static_cast<float>(roomBtnRect_.getY()) - 8.0f;
+      const float cardH = juce::jmin(compactUi_ ? 124.0f : 152.0f, cardBottom - cardTop);
+      if (cardH >= 44.0f) {
+        const juce::Rectangle<float> card(metaX, cardTop, metaW, cardH);
+        g.setColour(accent.withAlpha(0.10f));
+        g.fillRoundedRectangle(card, 10.0f);
+        g.setColour(accent.withAlpha(0.70f));
+        g.drawRoundedRectangle(card.reduced(0.5f), 10.0f, 1.0f);
+        g.setColour(accent);
+        g.setFont(sans(compactUi_ ? 12.0f : 13.0f, 0.04f));
+        const juce::String title =
+            fallback ? U8("JOC 对象流 · bed 降级")
+                     : (failed ? U8("Atmos JOC · 渲染失败")
+                               : (preparing ? U8("Atmos JOC · 正在渲染…")
+                                            : (objects ? U8("Atmos JOC · 对象渲染")
+                                                       : (jocRenderMode_ == "compatibility" ? U8("Atmos JOC · 兼容渲染")
+                                                                                            : U8("Atmos JOC · 渲染完成")))));
+        g.drawText(title, card.reduced(12.0f, 7.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
+        g.setColour((fallback || compat) ? juce::Colour(0xffE7D3A6u) : textSecondary);
+        g.setFont(sans(compactUi_ ? 11.0f : 12.0f));
+        juce::String body;
+        if (fallback) {
+          body = jocMessage_.isNotEmpty()
+                     ? jocMessage_
+                     : U8("OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感");
+        } else if (failed) {
+          body = jocError_;
+        } else if (preparing) {
+          body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : (U8("OpenJOC 正在渲染 ") + layoutText_ + U8("（首次约 30 秒，之后有缓存）…"));
+        } else if (compat) {
+          body = U8("OpenJOC 兼容渲染器（对象绑定未准入）\n输出 ") + layoutText_ + U8("；顶部声道有无信号取决于文件内容");
+          if (jocSanitized_ && jocSkippedAUs_ > 0)
+            body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
+        } else if (objects) {
+          body = jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 ") + layoutText_ + U8(" 扬声器布局");
+          if (jocSanitized_ && jocSkippedAUs_ > 0)
+            body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
+        } else {
+          body = U8("OpenJOC 已输出 ") + layoutText_ + U8(" 声道\n渲染模式未记录（旧缓存或摘要缺失）");
+        }
+        g.drawFittedText(body, card.reduced(12.0f, 6.0f).withTrimmedTop(24.0f).toNearestInt(),
+                         juce::Justification::topLeft, 5, 0.88f);
       }
-      g.drawFittedText(body, card.reduced(12.0f, 6.0f).withTrimmedTop(24.0f).toNearestInt(),
-                       juce::Justification::topLeft, 5, 0.92f);
     }
 
     // A05 入口按钮：声音从哪里出来（设备与房间）
@@ -2349,7 +2454,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.fillRoundedRectangle(rb, 10.0f);
       g.setColour(gold3.withAlpha(0.72f));
       g.drawRoundedRectangle(rb.reduced(0.5f), 10.0f, 1.0f);
-      const float icx = rb.getX() + 24.0f, icy = rb.getCentreY();
+      const float icx = rb.getX() + 22.0f, icy = rb.getCentreY();
       g.setColour(gold1);
       juce::Path sp;
       sp.addRectangle(icx - 8.0f, icy - 4.0f, 4.0f, 8.0f);
@@ -2361,8 +2466,8 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.strokePath(wave1, juce::PathStrokeType(1.4f));
       g.strokePath(wave2, juce::PathStrokeType(1.1f));
       g.setColour(textGold);
-      g.setFont(sans(14.0f, 0.03f));
-      g.drawText(U8("声音从哪里出来"), rb.withTrimmedLeft(44.0f), juce::Justification::centredLeft, false);
+      g.setFont(sans(compactUi_ ? 13.5f : 14.0f, 0.03f));
+      g.drawText(U8("声音从哪里出来"), rb.withTrimmedLeft(42.0f), juce::Justification::centredLeft, false);
     }
   }
 
@@ -2384,56 +2489,63 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
                juce::Justification::centred, false);
   }
 
-  // ---- 右栏 272：LUFS / 12 通道电平 / 扩散度环 ----
+  // ---- 右栏：LUFS / 12 通道电平 / 扩散度环 ----
   {
     const auto rr = rightBar_.toFloat();
     g.setColour(bgBase.withAlpha(0.55f));
     g.fillRect(rr);
     g.setColour(hairline2);
     g.drawLine(rr.getX() + 0.5f, rr.getY() + 16.0f, rr.getX() + 0.5f, rr.getBottom() - 16.0f, 1.0f);
-    const float pad = 24.0f;
+    const float pad = compactUi_ ? 16.0f : 24.0f;
     const float x0 = rr.getX() + pad;
-    float y = rr.getY() + 20.0f;
+    float y = rr.getY() + (compactUi_ ? 10.0f : 20.0f);
     g.setColour(textMuted);
-    g.setFont(mono(9.0f, 0.2f));
-    g.drawText("LOUDNESS", juce::Rectangle<float>(x0, y, 180.0f, 14.0f), juce::Justification::centredLeft, false);
-    y += 16.0f;
+    g.setFont(mono(10.0f, 0.18f));
+    g.drawText("LOUDNESS", juce::Rectangle<float>(x0, y, 180.0f, 12.0f), juce::Justification::centredLeft, false);
+    y += compactUi_ ? 14.0f : 16.0f;
     g.setColour(textPrimary);
-    g.setFont(mono(44.0f, -0.02f));
+    const float lufsSize = compactUi_ ? 36.0f : 44.0f;
+    const float lufsH = compactUi_ ? 40.0f : 52.0f;
+    g.setFont(mono(lufsSize, -0.02f));
     char buf[48];
     if (hasLufs_) std::snprintf(buf, sizeof buf, "%.1f", static_cast<double>(lufs_));
     else std::snprintf(buf, sizeof buf, "--");
-    g.drawText(buf, juce::Rectangle<float>(x0, y, 170.0f, 52.0f), juce::Justification::centredLeft, false);
+    g.drawText(buf, juce::Rectangle<float>(x0, y, 140.0f, lufsH), juce::Justification::centredLeft, false);
     g.setColour(textMuted);
-    g.setFont(mono(9.0f, 0.2f));
-    g.drawText("LUFS", juce::Rectangle<float>(x0 + 132.0f, y + 30.0f, 60.0f, 14.0f), juce::Justification::centredLeft, false);
-    y += 66.0f;
+    g.setFont(mono(9.5f, 0.18f));
+    g.drawText("LUFS", juce::Rectangle<float>(x0 + (compactUi_ ? 104.0f : 132.0f), y + lufsH - 17.0f, 60.0f, 14.0f),
+               juce::Justification::centredLeft, false);
+    y += compactUi_ ? 46.0f : 66.0f;
 
     g.setColour(textMuted);
-    g.setFont(mono(9.0f, 0.2f));
-    g.drawText("CHANNELS", juce::Rectangle<float>(x0, y, 180.0f, 14.0f), juce::Justification::centredLeft, false);
-    y += 20.0f;
+    g.setFont(mono(10.0f, 0.18f));
+    g.drawText("CHANNELS", juce::Rectangle<float>(x0, y, 180.0f, 12.0f), juce::Justification::centredLeft, false);
+    y += compactUi_ ? 14.0f : 20.0f;
+    const float rowH = compactUi_ ? 13.5f : 15.5f;
+    const float nameW = compactUi_ ? 34.0f : 38.0f;
+    const float trackX = x0 + nameW + 4.0f;
+    const float trackW = rr.getRight() - pad - trackX;
     for (int i = 0; i < 12; ++i) {
       const float norm = juce::jlimit(0.0f, 1.0f, (rmsDb_[static_cast<size_t>(i)] + 60.0f) / 60.0f);
       const float holdNorm = juce::jlimit(0.0f, 1.0f, (peakHold_[static_cast<size_t>(i)] + 60.0f) / 60.0f);
       g.setColour(textMuted);
-      g.setFont(mono(9.0f));
-      g.drawText(kChName[i], juce::Rectangle<float>(x0, y, 30.0f, 12.0f), juce::Justification::centredLeft, false);
-      juce::Rectangle<float> track(x0 + 34.0f, y + 5.0f, 168.0f, 2.0f);
+      g.setFont(mono(compactUi_ ? 10.5f : 11.0f));
+      g.drawText(kChName[i], juce::Rectangle<float>(x0, y, nameW, 12.0f), juce::Justification::centredLeft, false);
+      juce::Rectangle<float> track(trackX, y + 4.5f, trackW, 3.0f);
       g.setColour(hairline2);
       g.fillRect(track);
       g.setColour(channelColour(i).withAlpha(0.92f));
       g.fillRect(track.withWidth(track.getWidth() * norm));
       g.setColour(gold1.withAlpha(0.9f));
-      g.fillRect(juce::Rectangle<float>(track.getX() + track.getWidth() * holdNorm - 1.0f, y + 3.0f, 2.0f, 6.0f));
-      y += 15.0f;
+      g.fillRect(juce::Rectangle<float>(track.getX() + track.getWidth() * holdNorm - 1.0f, y + 2.5f, 2.0f, 6.0f));
+      y += rowH;
     }
-    y += 10.0f;
+    y += compactUi_ ? 4.0f : 10.0f;
     g.setColour(textMuted);
-    g.setFont(mono(9.0f, 0.2f));
-    g.drawText("DIFFUSION", juce::Rectangle<float>(x0, y, 180.0f, 14.0f), juce::Justification::centredLeft, false);
-    y += 18.0f;
-    const float ringR = 34.0f;
+    g.setFont(mono(10.0f, 0.18f));
+    g.drawText("DIFFUSION", juce::Rectangle<float>(x0, y, 180.0f, 12.0f), juce::Justification::centredLeft, false);
+    y += compactUi_ ? 12.0f : 18.0f;
+    const float ringR = compactUi_ ? 24.0f : 34.0f;
     const juce::Point<float> rc(x0 + ringR, y + ringR);
     juce::Path ring;
     ring.addCentredArc(rc.x, rc.y, ringR, ringR, 0.0f, -kPi * 0.5f, -kPi * 0.5f + kPi * 2.0f * juce::jlimit(0.0f, 1.0f, diffusion_), true);
@@ -2442,37 +2554,39 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(gold2);
     g.strokePath(ring, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour(textPrimary);
-    g.setFont(mono(13.0f));
+    g.setFont(mono(compactUi_ ? 13.5f : 14.0f));
     std::snprintf(buf, sizeof buf, "%.2f", static_cast<double>(diffusion_));
-    g.drawText(buf, juce::Rectangle<float>(x0 + 96.0f, y + ringR - 16.0f, 100.0f, 20.0f), juce::Justification::centredLeft, false);
+    const float numX = x0 + ringR * 2.0f + 14.0f;
+    g.drawText(buf, juce::Rectangle<float>(numX, y + ringR - 15.0f, 90.0f, 18.0f), juce::Justification::centredLeft, false);
     g.setColour(textMuted);
-    g.setFont(sans(11.0f));
-    g.drawText(U8("声场扩散度"), juce::Rectangle<float>(x0 + 96.0f, y + ringR + 4.0f, 110.0f, 18.0f), juce::Justification::centredLeft, false);
+    g.setFont(sans(compactUi_ ? 11.0f : 11.5f));
+    g.drawText(U8("声场扩散度"), juce::Rectangle<float>(numX, y + ringR + 3.0f, 100.0f, 16.0f), juce::Justification::centredLeft, false);
+    y += ringR * 2.0f + (compactUi_ ? 6.0f : 18.0f);
 
     // M8：可视化文字摘要（PRD §7.9：如「能量集中在左前方，扩散度 0.42」，同时供 VoiceOver 朗读）
     {
-      const float cardX = rr.getX() + 16.0f;
-      const float cardW = rr.getWidth() - 32.0f;
-      const float cardY = y + ringR * 2.0f + 18.0f;
-      const float cardH = juce::jmin(118.0f, rr.getBottom() - 18.0f - cardY);
-      if (cardH >= 60.0f) {
+      const float cardX = rr.getX() + (compactUi_ ? 12.0f : 16.0f);
+      const float cardW = rr.getWidth() - 2.0f * (compactUi_ ? 12.0f : 16.0f);
+      const float cardY = y;
+      const float cardH = juce::jmin(compactUi_ ? 120.0f : 118.0f, rr.getBottom() - 10.0f - cardY);
+      if (cardH >= 56.0f) {
         const juce::Rectangle<float> cr(cardX, cardY, cardW, cardH);
         g.setColour(hex(0x120F0C, 0.88f));
         g.fillRoundedRectangle(cr, 12.0f);
         g.setColour(hairline);
         g.drawRoundedRectangle(cr.reduced(0.5f), 12.0f, 1.0f);
         g.setColour(gold2);
-        g.setFont(sans(12.5f, 0.12f));
-        g.drawText(U8("声场一句话"), cr.reduced(14.0f, 10.0f).withHeight(20.0f), juce::Justification::centredLeft, false);
+        g.setFont(sans(compactUi_ ? 11.5f : 12.5f, 0.12f));
+        g.drawText(U8("声场一句话"), cr.reduced(14.0f, 9.0f).withHeight(18.0f), juce::Justification::centredLeft, false);
         g.setColour(textPrimary);
-        g.setFont(sans(15.5f, 0.03f));
-        g.drawFittedText(spatialSummary_, cr.reduced(14.0f, 10.0f).withTrimmedTop(26.0f).toNearestInt(),
-                         juce::Justification::topLeft, 4, 0.95f);
+        g.setFont(sans(compactUi_ ? 14.0f : 15.5f, 0.03f));
+        g.drawFittedText(spatialSummary_, cr.reduced(14.0f, 9.0f).withTrimmedTop(26.0f).toNearestInt(),
+                         juce::Justification::topLeft, 4, 0.92f);
       }
     }
   }
 
-  // ---- 控制条 92 ----
+  // ---- 控制条 ----
   {
     const auto tr = transport_.toFloat();
     g.setColour(bgDeep.withAlpha(0.92f));
@@ -2480,35 +2594,40 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.setColour(hairline);
     g.drawLine(0.0f, tr.getY() + 0.5f, w, tr.getY() + 0.5f, 1.0f);
 
-    // 播放键 52：金色径向渐变 + 内阴影环
+    // 播放键：金色径向渐变 + 内阴影环（标准 52 / 紧凑 44）
     const auto pb = playBtn_.toFloat();
     const auto pc = pb.getCentre();
-    juce::ColourGradient halo(gold2.withAlpha(0.30f), pc.x, pc.y, gold2.withAlpha(0.0f), pc.x, pc.y + 40.0f, true);
+    const float haloR = pb.getWidth() * 0.78f;
+    const float sc = pb.getWidth() / 52.0f;
+    juce::ColourGradient halo(gold2.withAlpha(0.30f), pc.x, pc.y, gold2.withAlpha(0.0f), pc.x, pc.y + haloR, true);
     g.setGradientFill(halo);
-    g.fillEllipse(pc.x - 40.0f, pc.y - 40.0f, 80.0f, 80.0f);
-    juce::ColourGradient pg(gold1, pc.x - 18.0f, pc.y - 20.0f, gold3, pc.x + 18.0f, pc.y + 20.0f, true);
+    g.fillEllipse(pc.x - haloR, pc.y - haloR, haloR * 2.0f, haloR * 2.0f);
+    juce::ColourGradient pg(gold1, pc.x - 18.0f * sc, pc.y - 20.0f * sc, gold3, pc.x + 18.0f * sc, pc.y + 20.0f * sc, true);
     g.setGradientFill(pg);
     g.fillEllipse(pb);
     g.setColour(gold4.withAlpha(0.9f));
     g.drawEllipse(pb.reduced(0.5f), 1.0f);
     g.setColour(hex(0x1A1208));
     if (playing_) {
-      g.fillRect(juce::Rectangle<float>(pc.x - 9.0f, pc.y - 10.0f, 6.0f, 20.0f));
-      g.fillRect(juce::Rectangle<float>(pc.x + 3.0f, pc.y - 10.0f, 6.0f, 20.0f));
+      g.fillRect(juce::Rectangle<float>(pc.x - 9.0f * sc, pc.y - 10.0f * sc, 6.0f * sc, 20.0f * sc));
+      g.fillRect(juce::Rectangle<float>(pc.x + 3.0f * sc, pc.y - 10.0f * sc, 6.0f * sc, 20.0f * sc));
     } else {
       juce::Path tri;
-      tri.addTriangle(pc.x - 7.0f, pc.y - 10.0f, pc.x - 7.0f, pc.y + 10.0f, pc.x + 11.0f, pc.y);
+      tri.addTriangle(pc.x - 7.0f * sc, pc.y - 10.0f * sc, pc.x - 7.0f * sc, pc.y + 10.0f * sc,
+                      pc.x + 11.0f * sc, pc.y);
       g.fillPath(tri);
     }
 
     // 时间码
+    const int trH = transport_.getHeight();
     g.setColour(textSecondary);
-    g.setFont(mono(13.0f));
-    g.drawText(fmtTime(posSec_), juce::Rectangle<int>(playBtn_.getRight() + 20, transport_.getY(), 60, kTransportH),
+    g.setFont(mono(compactUi_ ? 12.5f : 13.0f));
+    g.drawText(fmtTime(posSec_), juce::Rectangle<int>(playBtn_.getRight() + 18, transport_.getY(), compactUi_ ? 54 : 60, trH),
                juce::Justification::centredLeft, false);
     g.setColour(textMuted);
-    g.setFont(mono(10.0f));
-    g.drawText(fmtTime(durSec_), juce::Rectangle<int>(progressRect_.getRight() + 16, transport_.getY(), 60, kTransportH),
+    g.setFont(mono(compactUi_ ? 11.0f : 10.5f));
+    g.drawText(fmtTime(durSec_), juce::Rectangle<int>(progressRect_.getRight() + (compactUi_ ? 12 : 16), transport_.getY(),
+                                                     compactUi_ ? 54 : 60, trH),
                juce::Justification::centredLeft, false);
 
     // 进度条 h3：细金线 + 发光把手
@@ -2590,7 +2709,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     }
   }
 
-  // ---- 状态条 30 ----
+  // ---- 状态条 ----
   {
     const auto sr = statusBar_.toFloat();
     g.setColour(bgDeep);
@@ -2601,15 +2720,17 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     const bool hasProjWarn = !hasErr && projectWarning_.isNotEmpty();
     const bool hasHint = !hasErr && !hasProjWarn && hintText_.isNotEmpty();
     g.setColour(hasErr ? danger : ((hasProjWarn || hasHint) ? gold2 : sage));
-    g.fillEllipse(sr.getX() + 24.0f, sr.getCentreY() - 3.0f, 6.0f, 6.0f);
+    g.fillEllipse(sr.getX() + 18.0f, sr.getCentreY() - 3.0f, 6.0f, 6.0f);
     g.setColour(hasErr ? danger : ((hasProjWarn || hasHint) ? textGold : textSecondary));
-    g.setFont(sans(11.0f, 0.02f));
+    g.setFont(sans(compactUi_ ? 11.5f : 11.5f, 0.02f));
+    const float rightW = juce::jmin(440.0f, w * 0.38f);
+    const float leftW = juce::jmax(120.0f, w - rightW - 26.0f);
     g.drawText(hasErr ? errorText_ : (hasProjWarn ? projectWarning_ : (hasHint ? hintText_ : statusLeft_)),
-               juce::Rectangle<float>(38.0f, sr.getY(), w * 0.62f, sr.getHeight()),
+               juce::Rectangle<float>(30.0f, sr.getY(), leftW, sr.getHeight()),
                juce::Justification::centredLeft, true);
     g.setColour(textMuted);
-    g.setFont(mono(10.0f, 0.02f));
-    g.drawText(statusRight_, juce::Rectangle<float>(w - 440.0f, sr.getY(), 416.0f, sr.getHeight()),
+    g.setFont(mono(compactUi_ ? 10.0f : 10.5f, 0.02f));
+    g.drawText(statusRight_, juce::Rectangle<float>(w - rightW - 12.0f, sr.getY(), rightW, sr.getHeight()),
                juce::Justification::centredRight, true);
   }
 }

@@ -389,7 +389,7 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
     } else {
       session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
       jocMode = "bed-fallback";
-      jocMessage = "检测到 JOC 对象流，但 OpenJOC 不可用，当前为 bed 声道床模式，不代表 Atmos 最终听感";
+      jocMessage = "OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感";
     }
   } else {
     session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());

@@ -335,9 +335,17 @@ private:
   bool jocPreparing_ = false;
   bool demo_ = false;
 
-  // 布局（A02 像素级：顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30）
+  // 布局（A02 像素级：标准 1440×900 顶栏 72 / 左右栏 272 / 控制条 92 / 状态条 30；
+  // 小屏/1280×720 走 compactUi_：顶栏 54 / 左右栏 224–248 / 控制条 68 / 状态条 26，全部控件保持可见）
+  bool compactUi_ = false;
+  int uiTopH_ = 72;
+  int uiSideW_ = 272;
+  int uiTransportH_ = 92;
+  int uiStatusH_ = 30;
+  int uiCoverSize_ = 232;
+  int uiLeftPad_ = 20;
   juce::Rectangle<int> topBar_, leftBar_, rightBar_, center_, transport_, statusBar_;
-  juce::Rectangle<int> logoRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
+  juce::Rectangle<int> logoRect_, openFileRect_, topCloseRect_, dropZone_, chooseBtn_, playBtn_, backRect_, progressRect_;
   juce::Rectangle<int> ctrlMuteRect_, ctrlVolumeRect_, ctrlVolumePercentRect_;
   float volume_ = 1.0f; // A02 主音量 0..1（线性数字增益；1.0 为单位增益）
   bool muted_ = false;
