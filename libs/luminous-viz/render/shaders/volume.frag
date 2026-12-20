@@ -97,10 +97,22 @@ uniform int         uVideoEnabled;
 uniform sampler2D   uVideoTex;
 uniform float       uVideoAspect;
 
+// M21：新可视化风格路由与数据（均为 0 / 空时等价于原 Luminous 多球）
+//   0 = 体积多球（M5/M19 原样）  1 = 声波池  2 = 金丝声弦  3 = 声幕极光
+uniform int   uVizStyle;
+// 逐扬声器谱质心（0..1，低→高），用于新视图里的色温/脉冲速度微调。
+uniform float uSpeakerFreq[16];
+// 声波池：逐扬声器历史电平（每槽 32 点，0 最旧 → 31 最新，12 Hz 重采样）。
+uniform float uSpeakerHist[16 * 32];
+uniform float uHistWindow;
+// 金丝声弦的线段由独立的 strings.vert/frag 几何 pass 叠加（避免逐像素 96 段循环），
+// 这里只画声弦视图的池面/听音珠/声像珠等解析部分。
+
 const int MAX_SPEAKERS = 16;
 const int MAX_BEADS = 64;
 const int MAX_LFE_PULSES = 8;
 const int WAVE_POINTS = 16;
+const int HIST_SAMPLES = 32;
 
 // ---------------------------------------------------------------- 分区色系
 // 前置 / 环绕 / 顶置各用一套色系，组内仍保留 6 段由深到浅的离散色阶：
@@ -118,6 +130,18 @@ vec3 familyColor(int family) {
     if (family == 0) return vec3(0.10, 0.55, 1.00);  // 青蓝
     if (family == 2) return vec3(0.72, 0.30, 1.00);  // 紫品红
     return vec3(1.00, 0.62, 0.12);                   // 暖橙黄
+}
+
+// M21 新视图专用暖黑金分区色（只在 uVizStyle 1/2/3 下使用；原体积多球保持上面三色）。
+// 前置=香槟金，环绕=琥珀铜，顶置=浅象牙；同样保留分区归属，但统一在暖金体系里。
+vec3 vizFamilyColor(int family) {
+    if (family == 0) return vec3(1.00, 0.70, 0.32);
+    if (family == 2) return vec3(0.82, 0.72, 0.50);
+    return vec3(0.98, 0.46, 0.13);
+}
+
+vec3 vizWarmWhite() {
+    return vec3(1.00, 0.91, 0.74);
 }
 
 // 频率色带：同一分区内 6 段离散色阶（低 → 高 = 深 → 浅）。
@@ -585,13 +609,13 @@ vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
         sPx *= mix(0.90, 1.15, activity);
 
         int fam = familyOf(uSpeakers[s]);
-        vec3 famCol = familyColor(fam);
+        vec3 famCol = (uVizStyle == 0) ? familyColor(fam) : vizFamilyColor(fam);
         // 箱体正面朝向房间中心（监听位 / rE 球心），而不是面向相机。
         vec2 icon = speakerIcon(px, uSpeakers[s], ro, fwd, right, up, sPx);
         float lit = mix(0.30, 1.0, activity);
         acc += famCol * lit * (icon.x * 0.80 + icon.y * 0.85);
 
-        if (uJetStyle != 0 && hasSrc && level > 0.01) {
+        if (uVizStyle == 0 && uJetStyle != 0 && hasSrc && level > 0.01) {
             // 喷射物由用户选择：关闭 / 粒子束 / 波形体。后两者共用同一条
             // 扬声器 → 声像连线，颜色跟随该扬声器所属分区。
             float jet = (uJetStyle == 2)
@@ -856,6 +880,361 @@ vec3 airGlow(vec3 ro, vec3 rd) {
     return col;
 }
 
+// ============================================================================
+// M21 新可视化（暖黑金体系；uVizStyle = 1 声波池 / 2 金丝声弦 / 3 声幕极光）
+// 三者都只读真实分析数据：逐扬声器 RMS 包络（含 2.58 s 历史）、LFE 脉冲、
+// 谱质心、扩散度、相关度。可视化的波前/光脉冲是“慢动作隐喻”，不是物理声速。
+// ============================================================================
+
+float speakerHistAt(int s, float ageSec) {
+    float win = max(uHistWindow, 0.02);
+    float x = (1.0 - clamp(ageSec / win, 0.0, 1.0)) * float(HIST_SAMPLES - 1);
+    int i0 = int(floor(x));
+    int i1 = min(i0 + 1, HIST_SAMPLES - 1);
+    float f = x - float(i0);
+    int base = s * HIST_SAMPLES;
+    return mix(uSpeakerHist[base + i0], uSpeakerHist[base + i1], f);
+}
+
+// ---------------------------------------------------------------- 声波池
+// 深色池面位于地板；每只音箱的包络历史按“发声时刻”延迟到 r/c_viz 后才抵达池面
+// 某点，从而出现真实因果顺序的同心波前。相干时波前平滑相加/相消；扩散度高时
+// 各槽位加相位抖动，规则波前碎成细雾；反相时奇偶槽位反相，亮脊和暗槽交替。
+struct WaveSample {
+    float h;
+    vec3 col;
+};
+
+WaveSample sampleWater(vec2 p, float time) {
+    WaveSample w;
+    w.h = 0.0;
+    w.col = vec3(0.0);
+    const float cViz = 2.15;
+    const float lambda = 0.58;
+    float diffusion = clamp(uDiffusion, 0.0, 1.0);
+    float coh = 1.0 - diffusion;
+    float activeNow = 0.0;
+
+    for (int s = 0; s < MAX_SPEAKERS; ++s) {
+        if (s >= uSpeakerCount) break;
+        activeNow += smoothstep(0.02, 0.55, clamp(uSpeakerEnergy[s], 0.0, 1.0));
+        vec3 sp = uSpeakers[s];
+        vec2 dv = p - sp.xz;
+        float r = length(dv);
+        float age = r / cViz;
+        float env = speakerHistAt(s, age);
+        env = clamp(env, 0.0, 1.0);
+        if (env < 0.008) continue;
+        float atten = 1.0 / (1.0 + 0.26 * r);
+        float jitter = diffusion * (float(s) * 1.93 + 0.35 * sin(time * 0.9 + float(s) * 1.1));
+        float anti = (uCorr < -0.08 && (s & 1) == 1) ? 3.14159265 : 0.0;
+        float phase = 6.2831853 * (r / lambda - (cViz / lambda) * time)
+                    + jitter + anti + float(s) * 0.719;
+        float wave = sin(phase);
+        w.h += env * atten * wave;
+        w.col += vizFamilyColor(familyOf(sp)) * env * atten * (0.12 + 0.88 * max(wave, 0.0)) * 0.33;
+    }
+    // 多声道同时发声时按活跃声道数做软归一，防止 7.1.4 全开把池面叠成奶白色；
+    // 单只扬声器的测试音完全不受影响（norm = 1）。
+    float mixNorm = 1.0 / (1.0 + 0.14 * max(activeNow - 1.0, 0.0));
+    w.h *= mixNorm;
+    w.col *= mixNorm;
+
+    // LFE：整池缓慢起伏 + 从低音音箱脚下向外扩散的波包（真实脉冲年龄驱动）
+    vec2 lfec = lfePoolCenter();
+    float rl = length(p - lfec);
+    float lfe = clamp(uLfeEnergy, 0.0, 1.0);
+    float slowPhase = 6.2831853 * (rl / 2.6 - time * 0.22);
+    w.h += lfe * 0.42 * sin(slowPhase) * exp(-rl * 0.18);
+    w.col += vec3(0.85, 0.42, 0.12) * lfe * 0.15 * exp(-rl * 0.25) * (0.6 + 0.4 * sin(slowPhase));
+    for (int i = 0; i < MAX_LFE_PULSES; ++i) {
+        if (i >= uLfePulseCount) break;
+        float age = max(uLfePulseAge[i], 0.0);
+        float amp = clamp(uLfePulseAmp[i], 0.0, 1.0);
+        float radius = age * 2.2;
+        float sig = 0.26 + age * 0.05;
+        float dr = (rl - radius) / sig;
+        float ring = exp(-dr * dr) * exp(-age * 1.1) * smoothstep(0.0, 0.04, age);
+        w.h += amp * ring * 0.70 * sin((rl - radius) * 12.0);
+        w.col += vec3(1.0, 0.56, 0.20) * amp * ring * 0.34;
+    }
+
+    // 扩散度：把规则波前打碎成细碎微光（与上面的相位抖动叠加）
+    if (diffusion > 0.04) {
+        float n = sin(p.x * 13.0 + time * 1.3) * sin(p.y * 17.0 - time * 0.9)
+                * sin((p.x + p.y) * 7.3 + time * 0.6);
+        w.h += diffusion * n * 0.085;
+        w.col += vec3(0.85, 0.72, 0.55) * max(n, 0.0) * diffusion * 0.14;
+    }
+    return w;
+}
+
+vec3 wavePoolScene(vec3 ro, vec3 rd, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
+    vec3 col = vec3(0.0);
+
+    // 池面 = 房间地板；仅在视线击中有界池面时绘制
+    if (rd.y < -0.001) {
+        float tFloor = -(ro.y + uRoom.y) / rd.y;
+        if (tFloor > 0.0) {
+            vec3 p = ro + rd * tFloor;
+            if (abs(p.x) <= uRoom.x && abs(p.z) <= uRoom.z) {
+                WaveSample w0 = sampleWater(p.xz, uTime);
+                const float eps = 0.065;
+                WaveSample wx = sampleWater(p.xz + vec2(eps, 0.0), uTime);
+                WaveSample wz = sampleWater(p.xz + vec2(0.0, eps), uTime);
+
+                // 高度场梯度 → 水面法线（把波峰/波谷变成可见的明暗起伏；限幅避免多声道叠加后过曝）
+                float nx = clamp(-(wx.h - w0.h) / eps, -2.6, 2.6);
+                float nz = clamp(-(wz.h - w0.h) / eps, -2.6, 2.6);
+                vec3 n = normalize(vec3(nx * 0.48, 1.0, nz * 0.48));
+                vec3 vdir = -rd;
+                vec3 ldir = normalize(vec3(0.15, 1.0, 0.35));
+                vec3 hv = normalize(ldir + vdir);
+                float spec = pow(max(dot(n, hv), 0.0), 46.0);
+                float fres = pow(1.0 - max(dot(n, vdir), 0.0), 3.0);
+
+                float poolMask = smoothstep(uRoom.x + 0.02, uRoom.x - 0.22, abs(p.x))
+                               * smoothstep(uRoom.z + 0.02, uRoom.z - 0.22, abs(p.z));
+                vec3 water = vec3(0.009, 0.007, 0.005) * (0.55 + 0.45 * poolMask);
+                // 池底细砖缝（很淡，给池面一点空间参照）
+                vec2 g = abs(fract(p.xz) - 0.5);
+                float tileLine = smoothstep(0.03, 0.06, min(g.x, g.y));
+                water += vec3(0.045, 0.030, 0.016) * tileLine * 0.16 * poolMask;
+
+                float hClamped = clamp(w0.h, -1.5, 2.2);
+                float crest = smoothstep(0.10, 1.25, hClamped);
+                vec3 waveCol = w0.col / (1.0 + 0.80 * w0.col);
+                col += water * poolMask;
+                col += waveCol * (0.12 + 0.90 * crest) * 0.70;
+                col += vizWarmWhite() * spec * (0.22 + 0.85 * crest) * 0.52;
+                col += vec3(0.20, 0.12, 0.05) * fres * 0.10;
+
+                // 池沿一圈极细铜金边
+                float edge = 1.0 - smoothstep(0.0, 0.035,
+                    min(uRoom.x - abs(p.x), uRoom.z - abs(p.z)));
+                col += vec3(0.36, 0.25, 0.12) * edge * 0.32;
+
+                // 中央听音环：环心随能量/周围波高轻微呼吸
+                float rr = length(p.xz);
+                float ring = exp(-pow((rr - 0.72) / 0.022, 2.0));
+                float ringGlow = exp(-pow((rr - 0.72) / 0.13, 2.0)) * 0.16;
+                float here = clamp(0.25 + uEnergyA * 0.55 + w0.h * 0.45, 0.0, 1.0);
+                col += vec3(0.95, 0.72, 0.36) * (ring * 0.85 + ringGlow) * (0.30 + 0.70 * here);
+            }
+        }
+    }
+
+    // 顶置扬声器向下投出的香槟色光柱（屏幕空间解析投影；真实包络驱动）
+    for (int s = 0; s < MAX_SPEAKERS; ++s) {
+        if (s >= uSpeakerCount) break;
+        vec3 sp = uSpeakers[s];
+        if (sp.y < 0.55) continue;
+        float lvl = clamp(uSpeakerEnergy[s], 0.0, 1.0);
+        if (lvl < 0.02) continue;
+        vec3 foot = vec3(sp.x, -uRoom.y, sp.z);
+        vec2 a, b;
+        if (!projectPx(sp, ro, fwd, right, up, a)) continue;
+        if (!projectPx(foot, ro, fwd, right, up, b)) continue;
+        float d = segDistPx(px, a, b);
+        float w = mix(1.2, 3.0, lvl);
+        float beam = exp(-pow(d / w, 2.0));
+        float halo = exp(-pow(d / (w * 3.2), 2.0)) * 0.11;
+        vec2 ab = b - a;
+        float along = clamp(dot(px - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+        float flow = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(along * 18.0 + uTime * 3.0 + float(s) * 1.3), 2.0);
+        col += vec3(0.82, 0.70, 0.50) * (beam * 0.30 + halo) * lvl * flow * 0.52;
+
+        vec2 fp;
+        if (projectPx(foot, ro, fwd, right, up, fp)) {
+            float fr = length(px - fp);
+            col += vec3(1.0, 0.74, 0.38) * exp(-pow(fr / (4.0 + 5.0 * lvl), 2.0)) * lvl * 0.32;
+        }
+    }
+
+    return col * T;
+}
+
+// ---------------------------------------------------------------- 金丝声弦
+// 地板参照：暗网格 + 听音环（极轻微，不抢主体）
+vec3 stringsFloor(vec3 ro, vec3 rd) {
+    if (rd.y > -0.001) return vec3(0.0);
+    float t = -(ro.y + uRoom.y) / rd.y;
+    if (t <= 0.0) return vec3(0.0);
+    vec3 p = ro + rd * t;
+    if (abs(p.x) > uRoom.x || abs(p.z) > uRoom.z) return vec3(0.0);
+    vec3 col = floorGrid(ro, rd) * 0.85;
+    float rr = length(p.xz);
+    float ring = exp(-pow((rr - 0.72) / 0.025, 2.0));
+    float glow = exp(-pow((rr - 0.72) / 0.22, 2.0)) * 0.10;
+    float e = clamp(uEnergyA, 0.0, 1.0);
+    col += vec3(0.85, 0.62, 0.30) * (ring * 0.55 + glow) * (0.22 + 0.65 * e);
+    return col;
+}
+
+vec3 stringsScene(vec3 ro, vec3 rd, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
+    vec3 col = stringsFloor(ro, rd);
+    // 光弦本体由 VolumeRenderer 的 strings 几何 pass 叠加（GL_LINES 风格四边形，仅覆盖弦周围几十像素）。
+
+    // 中央“听音珠”：声场总能量越高越亮、光晕越大；高正相关时外圈出现三股麻花光结
+    vec2 pc;
+    if (projectPx(vec3(0.0, 0.02, 0.0), ro, fwd, right, up, pc)) {
+        float r = length(px - pc);
+        float e = clamp(uEnergyA, 0.0, 1.0);
+        float core = exp(-pow(r / (4.5 + 7.5 * e), 2.0));
+        float glow = exp(-r / (22.0 + 24.0 * e)) * 0.30;
+        col += vec3(1.0, 0.84, 0.58) * (core * (0.42 + 0.55 * e) + glow * (0.16 + 0.42 * e));
+
+        float ang = atan(px.y - pc.y, px.x - pc.x);
+        float corrPos = smoothstep(0.10, 0.80, max(uCorr, 0.0));
+        float ringR = 21.0 + 5.0 * sin(uTime * 0.8);
+        float braid = pow(0.5 + 0.5 * sin(ang * 3.0 + r * 0.16 - uTime * 2.0), 4.0);
+        float braidMask = exp(-pow((r - ringR) / 5.0, 2.0)) * braid * corrPos * (0.25 + 0.75 * e);
+        col += vec3(1.0, 0.70, 0.32) * braidMask * 0.80;
+
+        float haze = exp(-pow((r - ringR) / 12.0, 2.0)) * clamp(uDiffusion, 0.0, 1.0)
+                   * (0.20 + 0.45 * e);
+        col += vec3(0.80, 0.68, 0.48) * haze * 0.32;
+    }
+
+    // 整体声像标记：暖白小珠 + 极小的翡翠色核心（与旧绿色十字语义一致，但收成一颗）
+    if (uEnergyA > 0.02) {
+        vec2 ip;
+        if (projectPx(uPosA, ro, fwd, right, up, ip)) {
+            float r = length(px - ip);
+            float e = clamp(uEnergyA, 0.0, 1.0);
+            float core = exp(-pow(r / (2.0 + 2.8 * e), 2.0));
+            float halo = exp(-r / (7.5 + 9.0 * e)) * 0.38;
+            vec3 pc2 = mix(vec3(0.35, 0.95, 0.55), vec3(1.0, 0.88, 0.66), smoothstep(0.0, 4.5, r));
+            col += pc2 * (core * 0.88 + halo * 0.42) * (0.35 + 0.65 * e);
+        }
+    }
+    return col * T;
+}
+
+// ---------------------------------------------------------------- 声幕极光
+bool boxExitPoint(vec3 ro, vec3 rd, out vec3 p, out vec3 n, out float tExit) {
+    vec3 inv = 1.0 / (rd + vec3(1e-5));
+    vec3 t0 = (-uRoom - ro) * inv;
+    vec3 t1 = ( uRoom - ro) * inv;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    float tf = min(min(tmax.x, tmax.y), tmax.z);
+    if (tf <= max(tn, 0.0)) return false;
+    p = ro + rd * tf;
+    if (tmax.x <= tmax.y && tmax.x <= tmax.z) {
+        n = vec3(rd.x > 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+    } else if (tmax.y <= tmax.z) {
+        n = vec3(0.0, rd.y > 0.0 ? 1.0 : -1.0, 0.0);
+    } else {
+        n = vec3(0.0, 0.0, rd.z > 0.0 ? 1.0 : -1.0);
+    }
+    tExit = tf;
+    return true;
+}
+
+vec3 auroraScene(vec3 ro, vec3 rd, float T) {
+    vec3 col = vec3(0.0);
+    float diffusion = clamp(uDiffusion, 0.0, 1.0);
+
+    // 地板：深色抛光台面 + 中央听音环（LFE 让环与地面光池缓慢呼吸）
+    float floorT = 1e9;
+    if (rd.y < -0.001) {
+        floorT = -(ro.y + uRoom.y) / rd.y;
+        if (floorT > 0.0) {
+            vec3 pf = ro + rd * floorT;
+            if (abs(pf.x) <= uRoom.x && abs(pf.z) <= uRoom.z) {
+                float r = length(pf.xz);
+                float e = clamp(uEnergyA, 0.0, 1.0);
+                float lfe = clamp(uLfeEnergy, 0.0, 1.0);
+                float breath = 0.45 + 0.25 * sin(uTime * 1.1);
+                vec3 fcol = vec3(0.008, 0.006, 0.005);
+                vec2 g = abs(fract(pf.xz) - 0.5);
+                float tileLine = smoothstep(0.03, 0.06, min(g.x, g.y));
+                fcol += vec3(0.040, 0.028, 0.015) * tileLine * 0.15;
+                float ring = exp(-pow((r - 0.95) / 0.035, 2.0));
+                float ringGlow = exp(-pow((r - 0.95) / 0.35, 2.0)) * 0.11;
+                fcol += vec3(0.95, 0.68, 0.34) * (ring * 0.85 + ringGlow) * (0.30 + 0.55 * e + 0.30 * lfe);
+                fcol += vec3(0.30, 0.17, 0.07) * exp(-r * 0.85) * (0.16 + 0.55 * lfe * breath) * 0.60;
+                col += fcol;
+            } else {
+                floorT = 1e9;
+            }
+        }
+    }
+
+    // 墙面 / 天花：每个扬声器按其方向展开一束暖金帷幕；光幕叠加在远侧表面上
+    vec3 p, n;
+    float tExit;
+    if (boxExitPoint(ro, rd, p, n, tExit)) {
+        bool blockedByFloor = (floorT < 1e8 && floorT < tExit);
+        bool isFloor = n.y < -0.5;
+        if (!blockedByFloor && !isFloor) {
+            vec3 d = normalize(p);
+            vec3 veil = vec3(0.0);
+            float veilAcc = 0.0;
+            float activeCount = 0.0;
+
+            for (int s = 0; s < MAX_SPEAKERS; ++s) {
+                if (s >= uSpeakerCount) break;
+                float lvl = clamp(uSpeakerEnergy[s], 0.0, 1.0);
+                if (lvl < 0.02) continue;
+                activeCount += smoothstep(0.02, 0.50, lvl);
+                vec3 sd = normalize(uSpeakers[s]);
+                float ang = acos(clamp(dot(d, sd), -1.0, 1.0));
+                float sigma = mix(0.55, 0.85, diffusion);
+                float lobe = exp(-0.5 * (ang / sigma) * (ang / sigma));
+                float dist = length(p - uSpeakers[s]);
+                float reach = mix(2.40, 3.40, lvl) * (0.85 + 0.35 * diffusion);
+                float fall = 0.55 * exp(-pow(dist / reach, 2.0)) + 0.45 * exp(-dist / (reach * 1.2));
+                float mask = lobe * fall * smoothstep(0.02, 0.60, lvl);
+                if (mask <= 0.002) continue;
+
+                float foldPhase;
+                if (n.y > 0.5) {
+                    // 天花：以扬声器水平投影为中心的垂落褶皱
+                    foldPhase = p.x * 2.7 + p.z * 2.1
+                              + sin(p.x - p.z + uTime * 0.5) * 0.8 + float(s) * 0.9;
+                } else {
+                    // 墙面：竖向帷幔 + 随时间轻摆的褶皱
+                    float wallCoord = (abs(n.x) > 0.5) ? p.z : p.x;
+                    foldPhase = wallCoord * 5.2
+                              + sin(p.y * 2.3 + uTime * 0.55 + float(s) * 0.7) * 1.1
+                              + float(s) * 0.83;
+                }
+                float foldA = 0.5 + 0.5 * sin(foldPhase);
+                float foldB = 0.5 + 0.5 * sin(foldPhase * 1.9 + p.y * 1.4 - uTime * 0.8 + float(s) * 1.7);
+                float sharp = mix(3.0, 1.1, diffusion);
+                float drape = pow(foldA, sharp) * (0.45 + 0.55 * foldB);
+                float flow = 0.65 + 0.35 * sin(p.y * 3.2 - uTime * 1.6 + p.x * 2.0 + float(s) * 1.1);
+                float curtain = drape * flow;
+
+                vec3 sc = vizFamilyColor(familyOf(uSpeakers[s]));
+                sc = mix(sc, vec3(0.95, 0.88, 0.74), clamp(uSpeakerFreq[s], 0.0, 1.0) * 0.25);
+                veil += sc * mask * (0.16 + 1.00 * curtain);
+                veilAcc += mask * (0.10 + 0.70 * curtain);
+            }
+
+            // 扩散度：整圈柔光墙洗（不含方向，表现声场铺满包围）
+            float wash = diffusion * clamp(uEnergyA, 0.0, 1.0) * 0.045;
+            veil += vec3(0.55, 0.38, 0.20) * wash
+                  * (0.55 + 0.45 * sin(p.y * 2.0 + p.x * 1.3 + uTime * 0.4));
+            // 细闪薄雾
+            float grain = sin(p.x * 8.0 + uTime * 0.7) * sin(p.y * 7.0 - uTime * 0.6)
+                        * sin(p.z * 6.0 + uTime * 0.5);
+            veil += vec3(0.55, 0.42, 0.25) * max(grain, 0.0) * veilAcc * 0.06;
+            // 有前墙视频时，压暗前墙极光让屏幕更清晰
+            if (uVideoEnabled != 0 && p.z > uRoom.z - 0.2) veil *= 0.45;
+            // 天花的褶皱整体更收一点，防止顶置声道把整片天花铺成亮板
+            if (n.y > 0.5) veil *= 0.72;
+            // 声道越多越归一，避免 7.1.4 全开时 12 层极光叠成一片奶白；单声道测试音保持全亮度
+            float bloomNorm = 1.0 / (1.0 + 0.24 * max(activeCount - 1.0, 0.0));
+            col += veil * 0.95 * bloomNorm;
+        }
+    }
+    return col * T;
+}
+
 void main() {
     vec2 uv = (vUv - 0.5) * 2.0;
     uv.x *= uRes.x / uRes.y;
@@ -874,28 +1253,45 @@ void main() {
     vec3 col = vec3(0.0);
     float T = 1.0;
 
-    vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + airGlow(ro, rd) + videoWallColor(ro, rd);
+    if (uVizStyle == 0) {
+        vec3 bg = floorGrid(ro, rd) + lfePool(ro, rd) + airGlow(ro, rd) + videoWallColor(ro, rd);
 
-    // 体积步进已整体移除：它此前只剩独立事件的一团橙色雾，在中央会被
-    // 误读成「声像亮核」。房间、扬声器、球簇都是解析绘制，不再需要雾遮挡。
+        // 体积步进已整体移除：它此前只剩独立事件的一团橙色雾，在中央会被
+        // 误读成「声像亮核」。房间、扬声器、球簇都是解析绘制，不再需要雾遮挡。
 
-    // 房间框线与扬声器始终可见（用户需要随时看到房间和发声位置），
-    // 正在发声的扬声器还会画出 → 能量体的连线。
-    col += sceneOverlay(ro, fwd, right, up, vUv * uRes, T);
+        // 房间框线与扬声器始终可见（用户需要随时看到房间和发声位置），
+        // 正在发声的扬声器还会画出 → 能量体的连线。
+        col += sceneOverlay(ro, fwd, right, up, vUv * uRes, T);
 
-    // 信号驱动的球簇
-    col += beadLayer(ro, rd, T, uDiffusion, uTime);
+        // 信号驱动的球簇
+        col += beadLayer(ro, rd, T, uDiffusion, uTime);
 
-    col += bg * T;
+        col += bg * T;
 
-    // 虚拟声像十字画在最上层：它是一个定位标记，必须始终可读，
-    // 不能因为雾或球簇的遮挡而消失。用 alpha 合成而不是加法，
-    // 绿色才会盖住底下的暖色，而不是混成黄白。
-    vec4 cross = imageCross(ro, fwd, right, up, vUv * uRes);
-    col = col * (1.0 - cross.a) + cross.rgb;
+        // 虚拟声像十字画在最上层：它是一个定位标记，必须始终可读，
+        // 不能因为雾或球簇的遮挡而消失。用 alpha 合成而不是加法，
+        // 绿色才会盖住底下的暖色，而不是混成黄白。
+        vec4 cross = imageCross(ro, fwd, right, up, vUv * uRes);
+        col = col * (1.0 - cross.a) + cross.rgb;
+    } else {
+        vec2 px = vUv * uRes;
+        if (uVizStyle == 1) {
+            col = wavePoolScene(ro, rd, fwd, right, up, px, T);
+        } else if (uVizStyle == 2) {
+            col = stringsScene(ro, rd, fwd, right, up, px, T);
+        } else {
+            col = auroraScene(ro, rd, T);
+        }
+        col += airGlow(ro, rd) * (uVizStyle == 1 ? 0.55 : 0.75);
+        // 前墙视频始终可用；各视图已按需要为屏幕让位/压暗背景
+        col += videoWallColor(ro, rd);
+        // 房间框线、暖金扬声器图标、FRONT 字样与低音音箱
+        col += sceneOverlay(ro, fwd, right, up, px, T);
+    }
 
     // 反相红闪告警已按用户反馈（2026-12-20）移除：房间环境保持暖黑金，不因相关系数整间染红。
-    // 相关系数仍参与上方通道压缩系数（uCorr 的平滑收缩），不再改变房间底色。
+    // 相关系数仍参与上方通道压缩系数（uCorr 的平滑收缩）以及声波池的反相相位/声弦麻花，
+    // 不再改变房间底色。
 
     fragColor = vec4(col, 1.0);
 }

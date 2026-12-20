@@ -17,6 +17,12 @@
 
 struct VideoFrameMailbox;
 
+// M21：声波池用的逐扬声器电平历史样本（GL 线程独占）
+struct VizSpeakerHistoryEntry {
+  double t = 0.0;
+  std::array<float, luminous::render::kMaxSpeakers> level{};
+};
+
 // Luminous 体积渲染视图 —— 直接复用原有 Luminous 项目反复调试过的成型方案：
 //   AudioAnalyzer（core，31 子带 / rE / 扩散度 / NCC）→ FeatureMapper → VolumeRenderer
 //   （GL 3.3 core，RGBA16F HDR，volume.frag 112 步光线步进 + ACES 色调映射）
@@ -36,6 +42,10 @@ public:
   // 设置扬声器布局（消息线程；必须与 PlayerEngine 喂给分析器的布局一致）
   void setLayout(const luminous::SpeakerLayout& layout);
   void setJetStyle(luminous::render::JetStyle style);
+  // M21：可视化风格（音量多球 / 声波池 / 金丝声弦 / 声幕极光），消息线程写、GL 线程读。
+  void setVizStyle(luminous::render::VizStyle style) noexcept {
+    vizStyle_.store(static_cast<int>(style), std::memory_order_relaxed);
+  }
   void resetCamera();
 
   // M20：前墙视频画面。mailbox 由 VideoPreview 解码线程发布最新帧、这里在 GL 线程上传为纹理；
@@ -112,6 +122,10 @@ private:
 
   // GL 线程独占：球簇逐帧平滑（渲染时钟驱动）
   luminous::render::BeadSmoother smoother_;
+
+  // M21：可视化风格 + 声波池用的音频电平历史（GL 线程独占）
+  std::atomic<int> vizStyle_{0};
+  std::vector<VizSpeakerHistoryEntry> speakerHistoryEntries_;
 
   // M20：前墙视频（mailbox 受 paramsLock_ 保护；纹理资源仅 GL 线程访问）
   std::shared_ptr<VideoFrameMailbox> videoMailbox_;

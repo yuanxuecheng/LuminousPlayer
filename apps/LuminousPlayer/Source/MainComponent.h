@@ -194,6 +194,8 @@ private:
   uint64_t videoSeq_ = 0;
   std::unique_ptr<PresentationOverlay> overlay_;
   bool volumeViz_ = true;
+  // M21：GL 可视化风格（0=体积多球 1=声波池 2=金丝声弦 3=声幕极光）；volumeViz_=false 时为经典金球对照
+  int vizStyle_ = 0;
   bool videoWall_ = true; // M20：前墙视频投影像素默认开启（仅在有视频画面时出现）
   juce::String vizLayoutKey_;
   // A03 演示全屏状态（隐藏全部控件，仅可视化 + 巨型时间码 + 标题；3 s 无鼠标移动隐藏光标）

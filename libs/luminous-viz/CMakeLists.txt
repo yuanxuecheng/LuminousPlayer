@@ -23,6 +23,8 @@ juce_add_binary_data(LuminousShaders
         render/shaders/fullscreen.vert
         render/shaders/volume.frag
         render/shaders/tonemap.frag
+        render/shaders/strings.vert
+        render/shaders/strings.frag
 )
 
 add_library(luminous_render STATIC

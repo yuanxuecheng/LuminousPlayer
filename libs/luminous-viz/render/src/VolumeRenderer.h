@@ -65,15 +65,20 @@ public:
 private:
     bool buildPrograms();
     void pollShaderReload(double nowSeconds);
+    void drawStringsPass(double timeSeconds, const VolumeParams& params,
+                         int targetWidth, int targetHeight);
     bool createTarget(int width, int height);
     void destroyTarget();
 
     std::unique_ptr<GlProgram> volumeProgram_;
     std::unique_ptr<GlProgram> tonemapProgram_;
+    std::unique_ptr<GlProgram> stringsProgram_;
 
     /// core profile 要求必须绑定 VAO 才能 drawArrays；内容为空即可
     /// （顶点由 gl_VertexID 生成，不需要任何顶点缓冲）。
     unsigned int vao_ = 0;
+    unsigned int stringsVao_ = 0;
+    unsigned int stringsVbo_ = 0;
     unsigned int fbo_ = 0;
     unsigned int sceneTexture_ = 0;
 
@@ -87,7 +92,7 @@ private:
     // ---- 开发期热重载 ----
     juce::File shaderDir_;                       ///< 空 = 用内嵌资源
     juce::String shaderDirOverride_;             ///< SDK 显式指定；空 = 默认规则
-    juce::int64 shaderMtimes_[3] = {0, 0, 0};    ///< vert / volume / tonemap
+    juce::int64 shaderMtimes_[5] = {0, 0, 0, 0, 0}; ///< vert / volume / tonemap / strings.vert / strings.frag
     double lastReloadCheck_ = -1.0;
     bool hotReload_ = true;
     int reloadCount_ = 0;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,8 @@ namespace {
 constexpr const char* kVertexFile = "fullscreen.vert";
 constexpr const char* kVolumeFile = "volume.frag";
 constexpr const char* kTonemapFile = "tonemap.frag";
+constexpr const char* kStringsVertFile = "strings.vert";
+constexpr const char* kStringsFragFile = "strings.frag";
 
 /// 找出可热重载的 shader 目录；返回空 File 表示使用内嵌资源。
 juce::File resolveShaderDirectory() {
@@ -91,8 +94,21 @@ bool VolumeRenderer::buildPrograms() {
         return false;
     }
 
+    const juce::String stringsVertSource =
+        readShaderFile(shaderDir_, kStringsVertFile, luminous_shaders::strings_vert,
+                       luminous_shaders::strings_vertSize);
+    const juce::String stringsFragSource =
+        readShaderFile(shaderDir_, kStringsFragFile, luminous_shaders::strings_frag,
+                       luminous_shaders::strings_fragSize);
+    auto strings = std::make_unique<GlProgram>();
+    if (!strings->build(stringsVertSource.toRawUTF8(), stringsFragSource.toRawUTF8(), error)) {
+        lastError_ = juce::String("strings program: ") + juce::String(error);
+        return false;
+    }
+
     volumeProgram_ = std::move(volume);
     tonemapProgram_ = std::move(tonemap);
+    stringsProgram_ = std::move(strings);
     lastError_.clear();
     return true;
 }
@@ -104,22 +120,24 @@ void VolumeRenderer::pollShaderReload(double nowSeconds) {
     if (lastReloadCheck_ >= 0.0 && nowSeconds - lastReloadCheck_ < 0.4) return;
     lastReloadCheck_ = nowSeconds;
 
-    const juce::int64 vertexTime = modificationTime(shaderDir_, kVertexFile);
-    const juce::int64 volumeTime = modificationTime(shaderDir_, kVolumeFile);
-    const juce::int64 tonemapTime = modificationTime(shaderDir_, kTonemapFile);
+    const juce::int64 times[5] = {
+        modificationTime(shaderDir_, kVertexFile),
+        modificationTime(shaderDir_, kVolumeFile),
+        modificationTime(shaderDir_, kTonemapFile),
+        modificationTime(shaderDir_, kStringsVertFile),
+        modificationTime(shaderDir_, kStringsFragFile),
+    };
 
     // 第一次只建立基准，不触发重编译。
-    if (shaderMtimes_[0] == 0 && shaderMtimes_[1] == 0 && shaderMtimes_[2] == 0) {
-        shaderMtimes_[0] = vertexTime;
-        shaderMtimes_[1] = volumeTime;
-        shaderMtimes_[2] = tonemapTime;
+    if (shaderMtimes_[0] == 0 && shaderMtimes_[1] == 0 && shaderMtimes_[2] == 0 &&
+        shaderMtimes_[3] == 0 && shaderMtimes_[4] == 0) {
+        for (int i = 0; i < 5; ++i) shaderMtimes_[i] = times[i];
         return;
     }
 
-    if (vertexTime == shaderMtimes_[0] && volumeTime == shaderMtimes_[1] &&
-        tonemapTime == shaderMtimes_[2]) {
-        return;
-    }
+    bool changed = false;
+    for (int i = 0; i < 5; ++i) changed = changed || (times[i] != shaderMtimes_[i]);
+    if (!changed) return;
 
     juce::Logger::writeToLog("shader: change detected, rebuilding");
 
@@ -130,9 +148,7 @@ void VolumeRenderer::pollShaderReload(double nowSeconds) {
         return;
     }
 
-    shaderMtimes_[0] = vertexTime;
-    shaderMtimes_[1] = volumeTime;
-    shaderMtimes_[2] = tonemapTime;
+    for (int i = 0; i < 5; ++i) shaderMtimes_[i] = times[i];
     ++reloadCount_;
     juce::Logger::writeToLog("shader: rebuild ok (" + juce::String(reloadCount_) + ')');
 }
@@ -164,6 +180,12 @@ bool VolumeRenderer::initialise() {
     glBindVertexArray(vao_);
     glBindVertexArray(0);
 
+    // M21 声弦几何 pass 的 VAO/VBO（属性在每次绘制时绑定）
+    glGenVertexArrays(1, &stringsVao_);
+    glGenBuffers(1, &stringsVbo_);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
     ready_ = true;
     return true;
 }
@@ -175,18 +197,28 @@ void VolumeRenderer::release() {
         glDeleteVertexArrays(1, &vao_);
         vao_ = 0;
     }
+    if (stringsVao_ != 0) {
+        glDeleteVertexArrays(1, &stringsVao_);
+        stringsVao_ = 0;
+    }
+    if (stringsVbo_ != 0) {
+        glDeleteBuffers(1, &stringsVbo_);
+        stringsVbo_ = 0;
+    }
 
     if (volumeProgram_) volumeProgram_->release();
     if (tonemapProgram_) tonemapProgram_->release();
+    if (stringsProgram_) stringsProgram_->release();
     volumeProgram_.reset();
     tonemapProgram_.reset();
+    stringsProgram_.reset();
 
     ready_ = false;
     targetWidth_ = 0;
     targetHeight_ = 0;
 
     shaderDir_ = juce::File();
-    shaderMtimes_[0] = shaderMtimes_[1] = shaderMtimes_[2] = 0;
+    for (auto& t : shaderMtimes_) t = 0;
     lastReloadCheck_ = -1.0;
 }
 
@@ -249,6 +281,73 @@ bool VolumeRenderer::createTarget(int width, int height) {
 
     lastError_ = "framebuffer incomplete (RGBA16F 与 RGBA8 均失败)";
     return false;
+}
+
+// M21 金丝声弦：只覆盖线段周围的细长四边形，fragment 按像素到线段距离算高斯线核 + 光晕。
+// 这样 96 段光弦的开销与覆盖像素成正比，而不是每像素循环 96 段（Intel 核显也能实时）。
+void VolumeRenderer::drawStringsPass(double timeSeconds, const VolumeParams& params,
+                                     int targetWidth, int targetHeight) {
+    if (!stringsProgram_ || !stringsProgram_->isValid()) return;
+    if (params.vizStyle != VizStyle::Strings) return;
+    const int segCount = std::clamp(params.stringSegCount, 0, kMaxStringSegments);
+    if (segCount <= 0) return;
+
+    struct StringVertex {
+        float seg[4];
+        float corner[2];
+        float meta[4];  // slot, family, u0, u1
+    };
+    static constexpr float kCorners[6][2] = {
+        {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f},
+        {0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f},
+    };
+    std::vector<StringVertex> verts;
+    verts.reserve(static_cast<std::size_t>(segCount) * 6);
+    for (int i = 0; i < segCount; ++i) {
+        const auto& sg = params.stringSegments[static_cast<std::size_t>(i)];
+        for (const auto& c : kCorners) {
+            StringVertex v{};
+            v.seg[0] = sg.x0; v.seg[1] = sg.y0; v.seg[2] = sg.x1; v.seg[3] = sg.y1;
+            v.corner[0] = c[0]; v.corner[1] = c[1];
+            v.meta[0] = sg.speaker; v.meta[1] = sg.family; v.meta[2] = sg.u0; v.meta[3] = sg.u1;
+            verts.push_back(v);
+        }
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glViewport(0, 0, targetWidth, targetHeight);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+
+    stringsProgram_->use();
+    stringsProgram_->set2f("uRes", static_cast<float>(targetWidth), static_cast<float>(targetHeight));
+    stringsProgram_->set1f("uTime", static_cast<float>(timeSeconds));
+    stringsProgram_->set1fv("uSpeakerEnergy", kMaxSpeakers, params.speakerEnergy.data());
+    stringsProgram_->set1fv("uSpeakerFreq", kMaxSpeakers, params.speakerFreq.data());
+
+    glBindVertexArray(stringsVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, stringsVbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(StringVertex)),
+                 verts.data(), GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(StringVertex),
+                          reinterpret_cast<const void*>(offsetof(StringVertex, seg)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(StringVertex),
+                          reinterpret_cast<const void*>(offsetof(StringVertex, corner)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(StringVertex),
+                          reinterpret_cast<const void*>(offsetof(StringVertex, meta)));
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(verts.size()));
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisable(GL_BLEND);
+    glBindVertexArray(vao_);  // 恢复全屏三角形 VAO，供 pass 2 tonemap 使用
 }
 
 void VolumeRenderer::render(int width, int height, double timeSeconds,
@@ -389,12 +488,30 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     glBindTexture(GL_TEXTURE_2D, videoOn ? static_cast<GLuint>(params.videoTexture) : 0);
     glActiveTexture(GL_TEXTURE0);
 
+    // M21 新视图：风格路由 + 逐扬声器谱质心 + 声波池历史 + 金丝声弦线段。
+    volumeProgram_->set1i("uVizStyle", static_cast<int>(params.vizStyle));
+    volumeProgram_->set1fv("uSpeakerFreq", kMaxSpeakers, params.speakerFreq.data());
+
+    std::array<GLfloat, kMaxSpeakers * kSpeakerHistorySamples> histData{};
+    for (int i = 0; i < kMaxSpeakers; ++i) {
+        for (int h = 0; h < kSpeakerHistorySamples; ++h) {
+            histData[static_cast<std::size_t>(i * kSpeakerHistorySamples + h)] =
+                params.speakerHistory[static_cast<std::size_t>(i)][static_cast<std::size_t>(h)];
+        }
+    }
+    volumeProgram_->set1fv("uSpeakerHist", kMaxSpeakers * kSpeakerHistorySamples,
+                          histData.data());
+    volumeProgram_->set1f("uHistWindow", params.historyWindowSec);
+
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     // 解绑视频纹理单元，避免污染后续调用方状态
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
+
+    // M21 金丝声弦：叠加独立的屏幕空间几何 pass（只覆盖线段周围的细四边形）
+    drawStringsPass(timeSeconds, params, targetWidth_, targetHeight_);
 
     // ---- pass 2: 色调映射 ----
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));

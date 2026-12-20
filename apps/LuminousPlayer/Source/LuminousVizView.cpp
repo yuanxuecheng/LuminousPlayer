@@ -50,6 +50,199 @@ void fillSpeakerIsaSlots(const luminous::SpeakerLayout& layout,
   }
 }
 
+// ---- M21：逐扬声器谱质心（真实 31 子带能量 × 通道占比）----
+std::array<float, luminous::render::kMaxSpeakers> computeSpeakerFreq(
+    const luminous::AudioVisualData& frame, const luminous::render::VolumeParams& params) {
+  std::array<float, luminous::render::kMaxSpeakers> out{};
+  out.fill(juce::jlimit(0.0f, 1.0f, params.freq));
+  constexpr float kFreqLo = 40.0f;
+  constexpr float kFreqHi = 16000.0f;
+  const float denom = std::log2(kFreqHi / kFreqLo);
+  for (int i = 0; i < params.speakerCount && i < luminous::render::kMaxSpeakers; ++i) {
+    const int ch = params.speakerChannel[static_cast<std::size_t>(i)];
+    if (ch < 0 || ch >= luminous::kMaxChannels) continue;
+    double wSum = 0.0, fSum = 0.0;
+    for (int b = 0; b < luminous::kNumSubBands; ++b) {
+      const float e = frame.subBands[b].energy;
+      const float share = frame.subBandChannelShare[b][ch];
+      const float hz = frame.subBands[b].centerHz;
+      if (!(e > 0.0f) || !(share > 0.0f) || !(hz > 1.0f)) continue;
+      const float w = static_cast<double>(e) * static_cast<double>(share);
+      const float f = std::log2(hz / kFreqLo) / denom;
+      wSum += w;
+      fSum += w * static_cast<double>(juce::jlimit(0.0f, 1.0f, f));
+    }
+    if (wSum > 1e-7) {
+      out[static_cast<std::size_t>(i)] =
+          juce::jlimit(0.0f, 1.0f, static_cast<float>(fSum / wSum));
+    }
+  }
+  return out;
+}
+
+// ---- M21：声波池用的 12 Hz 逐扬声器电平历史（GL 线程，保留约 4.5 s 原始样本）----
+using SpeakerLevels = std::array<float, luminous::render::kMaxSpeakers>;
+using SpeakerHistoryEntry = VizSpeakerHistoryEntry;
+
+void appendSpeakerHistory(std::vector<SpeakerHistoryEntry>& entries, double t,
+                          const SpeakerLevels& levels) {
+  SpeakerLevels clean{};
+  for (int i = 0; i < luminous::render::kMaxSpeakers; ++i) {
+    clean[static_cast<std::size_t>(i)] =
+        juce::jlimit(0.0f, 1.0f, levels[static_cast<std::size_t>(i)]);
+  }
+  if (!entries.empty() && t - entries.back().t < 0.004) {
+    entries.back().level = clean;
+    entries.back().t = t;
+  } else {
+    entries.push_back({t, clean});
+  }
+  while (entries.size() > 2 && entries.front().t < t - 4.5) entries.erase(entries.begin());
+}
+
+void fillSpeakerHistory(const std::vector<SpeakerHistoryEntry>& entries, double t,
+                        luminous::render::VolumeParams& params) {
+  constexpr double kRateHz = 12.0;
+  constexpr int kN = luminous::render::kSpeakerHistorySamples;
+  const double window = static_cast<double>(kN - 1) / kRateHz;
+  params.historyWindowSec = static_cast<float>(window);
+  for (int k = 0; k < kN; ++k) {
+    const double target = t - static_cast<double>(kN - 1 - k) / kRateHz;
+    for (int s = 0; s < luminous::render::kMaxSpeakers; ++s) {
+      float value = 0.0f;
+      if (!entries.empty() && target >= entries.front().t) {
+        if (target >= entries.back().t) {
+          value = entries.back().level[static_cast<std::size_t>(s)];
+        } else {
+          // 采样点很少（<150），线性扫描足够且逻辑简单
+          for (std::size_t i = 0; i + 1 < entries.size(); ++i) {
+            const auto& a = entries[i];
+            const auto& b = entries[i + 1];
+            if (target >= a.t && target <= b.t) {
+              const double span = std::max(1e-6, b.t - a.t);
+              const float f = static_cast<float>((target - a.t) / span);
+              value = a.level[static_cast<std::size_t>(s)] * (1.0f - f) +
+                      b.level[static_cast<std::size_t>(s)] * f;
+              break;
+            }
+          }
+        }
+      }
+      params.speakerHistory[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)] = value;
+    }
+  }
+}
+
+// ---- M21：金丝声弦 CPU 投影（与 volume.frag 的相机/投影公式严格同构）----
+struct VizVec3 {
+  float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+VizVec3 vAdd(const VizVec3& a, const VizVec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+VizVec3 vSub(const VizVec3& a, const VizVec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+VizVec3 vMul(const VizVec3& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+float vDot(const VizVec3& a, const VizVec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+VizVec3 vCross(const VizVec3& a, const VizVec3& b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+VizVec3 vNorm(const VizVec3& a) {
+  const float len = std::sqrt(std::max(1e-12f, vDot(a, a)));
+  return vMul(a, 1.0f / len);
+}
+
+bool projectVizPoint(const VizVec3& wp, const VizVec3& ro, const VizVec3& fwd,
+                     const VizVec3& right, const VizVec3& up, float aspect,
+                     float& outX, float& outY) {
+  const VizVec3 v = vSub(wp, ro);
+  const float z = vDot(v, fwd);
+  if (z <= 0.02f) return false;
+  const float ux = vDot(v, right) / (z * 0.55f * aspect);
+  const float uy = vDot(v, up) / (z * 0.55f);
+  outX = ux * 0.5f + 0.5f;
+  outY = uy * 0.5f + 0.5f;
+  return true;
+}
+
+void buildStringSegments(luminous::render::VolumeParams& params, float aspect, double time) {
+  params.stringSegCount = 0;
+  if (params.vizStyle != luminous::render::VizStyle::Strings) return;
+  const int speakerCount = juce::jlimit(0, luminous::render::kMaxSpeakers, params.speakerCount);
+  if (speakerCount <= 0) return;
+  const int segsPerString = 16;  // 最多 16 只 × 16 段 = 256 段（几何 pass，无逐像素循环）
+
+  const float cp = std::cos(params.cameraPitch);
+  const float camDirX = std::sin(params.cameraYaw) * cp;
+  const float camDirY = std::sin(params.cameraPitch);
+  const float camDirZ = -std::cos(params.cameraYaw) * cp;
+  const VizVec3 ro = vMul({camDirX, camDirY, camDirZ}, params.cameraDistance);
+  const VizVec3 fwd = vNorm(vMul(ro, -1.0f));
+  const VizVec3 right = vNorm(vCross({0.0f, 1.0f, 0.0f}, fwd));
+  const VizVec3 up = vCross(fwd, right);
+  const VizVec3 pearlTarget{0.0f, 0.02f, 0.0f};
+
+  for (int s = 0; s < speakerCount; ++s) {
+    const float lvl = juce::jlimit(0.0f, 1.0f, params.speakerEnergy[static_cast<std::size_t>(s)]);
+    if (lvl < 0.012f) continue;
+    const auto& sp = params.speakers[static_cast<std::size_t>(s)];
+    const VizVec3 p0{sp.x, sp.y, sp.z};
+    const VizVec3 p3 = pearlTarget;
+    // 用真实 PCM 波形片段求 RMS，作为弦上细微抖动的强度（避免 15fps 下逐点采样 50Hz 相位产生抖动）
+    float sum2 = 0.0f;
+    for (int k = 0; k < luminous::kWaveformPoints; ++k) {
+      const float w = params.speakerWaveform[static_cast<std::size_t>(s)]
+                                          [static_cast<std::size_t>(k)];
+      sum2 += w * w;
+    }
+    const float shim = juce::jlimit(0.0f, 1.0f,
+                                    std::sqrt(sum2 / static_cast<float>(luminous::kWaveformPoints)) * 3.5f);
+    const float lift = (p0.y < 1.0f) ? 0.42f : 0.10f;
+    const VizVec3 p1{p0.x * 0.66f, p0.y * 0.66f + lift, p0.z * 0.66f};
+    const VizVec3 p2{p0.x * 0.24f, p0.y * 0.24f + lift * 0.55f, p0.z * 0.24f};
+
+    bool prevValid = false;
+    float prevX = 0.0f, prevY = 0.0f, prevU = 0.0f;
+    for (int k = 0; k <= segsPerString; ++k) {
+      const float u = static_cast<float>(k) / static_cast<float>(segsPerString);
+      const float m = 1.0f - u;
+      const float b0 = m * m * m;
+      const float b1 = 3.0f * m * m * u;
+      const float b2 = 3.0f * m * u * u;
+      const float b3 = u * u * u;
+      VizVec3 b = vAdd(vAdd(vMul(p0, b0), vMul(p1, b1)), vAdd(vMul(p2, b2), vMul(p3, b3)));
+      const float env = std::sin(juce::MathConstants<float>::pi * u);
+      const float wob = env * (0.008f + 0.045f * lvl) *
+                        std::sin(juce::MathConstants<float>::twoPi *
+                                 (u * 1.8f - static_cast<float>(time) * 1.15f + static_cast<float>(s) * 0.27f));
+      b.y += wob + env * 0.018f * shim *
+                       std::sin(juce::MathConstants<float>::twoPi *
+                                (u * 2.5f - static_cast<float>(time) * 1.9f + static_cast<float>(s) * 0.31f));
+      b.x += env * 0.008f * lvl *
+             std::sin(juce::MathConstants<float>::twoPi *
+                      (u * 1.5f + static_cast<float>(time) * 0.8f + static_cast<float>(s) * 0.43f));
+
+      float x = 0.0f, y = 0.0f;
+      const bool valid = projectVizPoint(b, ro, fwd, right, up, aspect, x, y);
+      if (valid && prevValid && params.stringSegCount < luminous::render::kMaxStringSegments) {
+        auto& seg = params.stringSegments[static_cast<std::size_t>(params.stringSegCount++)];
+        seg.x0 = prevX;
+        seg.y0 = prevY;
+        seg.x1 = x;
+        seg.y1 = y;
+        seg.speaker = static_cast<float>(s);
+        seg.u = 0.5f * (prevU + u);
+        seg.u0 = prevU;
+        seg.u1 = u;
+        // 与 volume.frag 的 familyOf / vizFamilyColor 同口径（0 前置 / 1 环绕 / 2 顶置）
+        const VizVec3 sd = vNorm(p0);
+        seg.family = (sd.y > 0.30f) ? 2.0f : (sd.z > 0.20f ? 0.0f : 1.0f);
+      }
+      prevValid = valid;
+      prevX = x;
+      prevY = y;
+      prevU = u;
+    }
+  }
+}
+
 // ---- A03 文字叠加层：GL 330 core 全屏三角形 + 预乘 alpha 文字纹理 ----
 // 顶点着色器用 gl_VertexID 生成覆盖视口的单个三角形，不需要顶点缓冲。
 constexpr const char* kOverlayVert = R"GLSL(#version 330 core
@@ -273,6 +466,7 @@ void LuminousVizView::newOpenGLContextCreated() {
   videoTexW_ = videoTexH_ = 0;
   videoSeenSeq_ = 0;
   videoWallActive_ = false;
+  speakerHistoryEntries_.clear();
   initOverlayGl();
   ready_.store(true);
 }
@@ -505,6 +699,18 @@ void LuminousVizView::renderOpenGL() {
   params.videoTexture = videoWallEnabled_.load(std::memory_order_relaxed) ? videoTexture_ : 0;
   params.videoWidth = videoTexW_;
   params.videoHeight = videoTexH_;
+
+  // M21：路由到当前可视化风格，并准备各风格需要的真实音频派生数据
+  const auto style = static_cast<luminous::render::VizStyle>(
+      vizStyle_.load(std::memory_order_relaxed));
+  params.vizStyle = style;
+  params.speakerFreq = computeSpeakerFreq(frame, params);
+  appendSpeakerHistory(speakerHistoryEntries_, t, params.speakerEnergy);
+  if (style == luminous::render::VizStyle::WavePool) {
+    fillSpeakerHistory(speakerHistoryEntries_, t, params);
+  } else if (style == luminous::render::VizStyle::Strings) {
+    buildStringSegments(params, static_cast<float>(pixelWidth) / static_cast<float>(pixelHeight), t);
+  }
 
   renderer_.render(pixelWidth, pixelHeight, t, params);
 

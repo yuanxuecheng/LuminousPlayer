@@ -132,6 +132,24 @@ void drawTopCloseButton(juce::Graphics& g, juce::Rectangle<int> rect) {
   g.drawText(U8("关闭"), r, juce::Justification::centred, false);
 }
 
+juce::String vizStyleLabel(int style) {
+  switch (style) {
+    case 1: return U8("声波池");
+    case 2: return U8("金丝声弦");
+    case 3: return U8("声幕极光");
+    default: return U8("体积多球");
+  }
+}
+
+juce::String vizStyleHint(int style) {
+  switch (style) {
+    case 1: return U8("播放中 · 声波池：波前从发声音箱向外传播并相干叠加 · 低频整池起伏 · 拖动环绕/缩放");
+    case 2: return U8("播放中 · 金丝声弦：一弦一音箱 · 光脉冲沿弦汇向听音珠 · 拖动环绕/缩放");
+    case 3: return U8("播放中 · 声幕极光：按扬声器方向展开的暖金声幕 · 扩散度=包围范围 · 拖动环绕/缩放");
+    default: return U8("播放中 · 绿十字=全部输出声道的能量重心 · 光点=各声道→重心连线 · 拖动环绕/缩放");
+  }
+}
+
 } // namespace
 
 MainComponent::PresentationOverlay::PresentationOverlay(MainComponent& owner) : owner_(owner) {
@@ -154,8 +172,17 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   setWantsKeyboardFocus(true);
   for (int i = 0; i < 12; ++i) { rmsDb_[static_cast<size_t>(i)] = -60.0f; peakHold_[static_cast<size_t>(i)] = -60.0f; }
   volumeViz_ = !classicViz;
+  // M21：支持用 LP_VIZ_STYLE 选初始可视化（自动化截图/验证方便：volume|wavepool|strings|aurora）
+  {
+    const auto envStyle = juce::SystemStats::getEnvironmentVariable("LP_VIZ_STYLE", {});
+    if (envStyle == "wavepool" || envStyle == "pool" || envStyle == "1") vizStyle_ = 1;
+    else if (envStyle == "strings" || envStyle == "string" || envStyle == "2") vizStyle_ = 2;
+    else if (envStyle == "aurora" || envStyle == "veil" || envStyle == "3") vizStyle_ = 3;
+    else vizStyle_ = 0;
+  }
   // 原有 Luminous 体积渲染视图（OpenGL 子组件，覆盖中区；欢迎页隐藏）
   viz_ = std::make_unique<LuminousVizView>(engine_);
+  viz_->setVizStyle(static_cast<luminous::render::VizStyle>(vizStyle_));
   addChildComponent(*viz_);
   viz_->setVisible(false);
   videoPreview_ = std::make_unique<VideoPreview>();
@@ -555,7 +582,7 @@ std::vector<MainComponent::FocusTarget> MainComponent::collectFocusTargets() {
               U8("，左右方向键调整，回车静音"),
       [this] { togglePlayerMute(true); });
   const auto vt = vizToggleRect_;
-  add(vt, U8("切换可视化：Luminous 多球 / 经典金球"), [this] { toggleVizMode(); });
+  add(vt, U8("切换可视化：体积多球 / 声波池 / 金丝声弦 / 声幕极光"), [this] { toggleVizMode(); });
   const auto gr = gearRect_;
   add(gr, U8("播放方式"), [this] { openEngineDialog(); });
   const auto rb = roomBtnRect_;
@@ -814,7 +841,8 @@ void MainComponent::publishPresentationModel() {
   presentationModel_.trackName = trackName_;
   presentationModel_.trackSub = trackSub_;
   presentationModel_.layoutText = layoutText_;
-  presentationModel_.engineLabel = engineLabel_;
+  presentationModel_.engineLabel = engineLabel_ +
+      U8(" · ") + (volumeViz_ ? vizStyleLabel(vizStyle_) : U8("经典金球"));
 }
 
 void MainComponent::updatePresentationCursor() {
@@ -1991,12 +2019,22 @@ void MainComponent::syncVizLayout() {
 }
 
 void MainComponent::toggleVizMode() {
-  volumeViz_ = !volumeViz_;
+  if (!volumeViz_) {
+    // 从 --classic 对照回到 GL 默认多球；之后 V 键/按钮在 4 种 GL 风格间循环
+    volumeViz_ = true;
+    vizStyle_ = 0;
+  } else {
+    vizStyle_ = (vizStyle_ + 1) % 4;  // 体积多球 → 声波池 → 金丝声弦 → 声幕极光 → 体积多球
+  }
+  const juce::String label = volumeViz_ ? vizStyleLabel(vizStyle_) : U8("经典金球·对照");
   if (viz_) {
     if (volumeViz_) syncVizLayout();
+    viz_->setVizStyle(static_cast<luminous::render::VizStyle>(vizStyle_));
     viz_->setVisible(volumeViz_ && view_ == View::Player);
   }
   updatePresentationOverlayMode();
+  appendLog(U8("视图"), U8("可视化：") + label);
+  showPlayerToast(U8("视图：") + label);
   repaint();
 }
 
@@ -2377,7 +2415,7 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
       g.drawRoundedRectangle(vr.reduced(0.5f), 14.0f, 1.0f);
       g.setColour(volumeViz_ ? textGold : textSecondary);
       g.setFont(sans(compactUi_ ? 12.0f : 12.5f, 0.03f));
-      g.drawText(volumeViz_ ? U8("视图：体积渲染 ⇄") : U8("视图：经典金球·对照 ⇄"), vr,
+      g.drawText(U8("视图：") + (volumeViz_ ? vizStyleLabel(vizStyle_) : U8("经典金球·对照")) + U8(" ⇄"), vr,
                  juce::Justification::centred, false);
     }
     // 右侧图标：⚙ 播放方式 / ⛶ 演示全屏 / 显式「关闭」
@@ -2561,8 +2599,8 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
   if (!volumeViz_) {
     paintSphere(g, center_.toFloat());
   } else {
-    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · 位置=声道方位 · 亮度=电平 · 颜色=频段"))
-                                                : U8("播放中 · 绿十字=全部输出声道的能量重心 · 光点=各声道→重心连线 · 拖动环绕/缩放"))
+    const juce::String hint = playing_ ? (demo_ ? (U8("Mock ") + layoutText_ + U8(" · ") + vizStyleLabel(vizStyle_) + U8(" · 真实分析数据驱动"))
+                                                : vizStyleHint(vizStyle_))
                                        : (stateText_ == "ENDED" ? U8("播放完毕 · 按 ▶ 重播")
                                                                 : (durSec_ > 0.0 ? U8("已暂停 · 按 ▶ 继续") : U8("已停止")));
     g.setColour(textMuted);

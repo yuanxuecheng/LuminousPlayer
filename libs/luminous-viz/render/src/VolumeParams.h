@@ -65,6 +65,21 @@ struct ChannelLink {
 ///   Waveform = 真实 PCM 波形撑开的半透明带
 enum class JetStyle : int { Off = 0, Particles = 1, Waveform = 2 };
 
+/// M21：播放页可视化风格（顶栏按钮 / V 键循环；默认 Volume = 原 Luminous 多球）。
+///   Volume = 原 Luminous 体积多球（M5/M19 口径，默认）
+///   WavePool = 声波池：各声道包络历史按距离延迟在池面激发出传播/干涉波前
+///   Strings = 金丝声弦：每个活动音箱一根真实波形抖动的光弦，汇聚到听音珠
+///   Aurora = 声幕极光：房间墙面/天花按扬声器方向展开暖金帷幔，表现包围与扩散
+enum class VizStyle : int { Volume = 0, WavePool = 1, Strings = 2, Aurora = 3 };
+
+/// 声波池使用的逐扬声器电平历史（按 12 Hz 重采样，覆盖约 2.58 s，足够 4~6 m 的
+/// 慢动作声波传播延迟；渲染层只读，不反向依赖分析线程）。
+inline constexpr int kSpeakerHistorySamples = 32;
+
+/// 金丝声弦的屏幕线段上限：最多 16 只扬声器 × 每根 16 段 = 256 段。
+/// （M21 改为独立几何 pass 后不再占 fragment uniform，曲线可以足够平滑。）
+inline constexpr int kMaxStringSegments = 256;
+
 /// 一帧体积渲染所需的全部输入。
 struct VolumeParams {
     // ---- 主体声源 A ----
@@ -134,6 +149,28 @@ struct VolumeParams {
     unsigned int videoTexture = 0; ///< GL_TEXTURE_2D 名称（0 = 无）
     int videoWidth = 0;
     int videoHeight = 0;
+
+    // ---- M21：新可视化路由与数据 ----
+    VizStyle vizStyle = VizStyle::Volume;
+
+    /// 逐扬声器谱质心（0..1，由 31 子带能量 × 逐声道占比推得；无效槽位回退全局 freq）。
+    std::array<float, kMaxSpeakers> speakerFreq{};
+
+    /// 声波池：逐扬声器历史电平（每个槽位 32 点，索引 0 最旧 → 31 最新）。
+    std::array<std::array<float, kSpeakerHistorySamples>, kMaxSpeakers> speakerHistory{};
+    float historyWindowSec = 31.0f / 12.0f;
+
+    /// 金丝声弦：在 CPU 端按当前相机投影好的屏幕空间线段（x0,y0,x1,y1 为 0..1 的 vUv）。
+    struct StringSegment {
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+        float speaker = 0.0f;  ///< 扬声器槽位（0..15）
+        float u = 0.0f;        ///< 线段中点沿声弦的参数 0..1（0=音箱，1=听音珠）
+        float u0 = 0.0f;       ///< 线段起点 u
+        float u1 = 0.0f;       ///< 线段终点 u
+        float family = 0.0f;   ///< 分区（0 前置 / 1 环绕 / 2 顶置）
+    };
+    std::array<StringSegment, kMaxStringSegments> stringSegments{};
+    int stringSegCount = 0;
 };
 
 /// 扬声器相对墙面 / 天花板的统一内缩（米）。
