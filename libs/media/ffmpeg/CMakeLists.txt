@@ -45,6 +45,17 @@ if(LP_OPENJOC_CAPI_ROOT AND EXISTS "${LP_OPENJOC_CAPI_ROOT}/include/openjoc.h")
     file(GLOB _libs "${LP_OPENJOC_CAPI_ROOT}/lib/*openjoc_capi*.dylib")
     if(_libs)
       list(GET _libs 0 _lp_oj_implib)
+      # Rust 构建的 dylib 默认 LC_ID_DYLIB 是构建机临时绝对路径（/var/folders/...），
+      # 直接链接会让所有可执行文件在运行时去不存在的临时路径找库。这里改为 @rpath，
+      # 构建期由 CMake 的构建 rpath 找到原目录，打包期由 finalize_bundle.sh 放入 Frameworks。
+      get_filename_component(_lp_oj_dylib_name "${_lp_oj_implib}" NAME)
+      execute_process(
+        COMMAND /usr/bin/install_name_tool -id "@rpath/${_lp_oj_dylib_name}" "${_lp_oj_implib}"
+        RESULT_VARIABLE _lp_oj_fix_rc
+        ERROR_QUIET)
+      if(NOT _lp_oj_fix_rc EQUAL 0)
+        message(WARNING "Failed to normalize OpenJOC dylib install name: ${_lp_oj_implib}")
+      endif()
       set(_lp_oj_runtime "${_lp_oj_implib}")
     endif()
   else()
