@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <unordered_map>
+
 // Luminous Player 设计 token（唯一真源 Docs/mastergo-design-pack/mastergo/tokens.json，v1.2 黑金）
 namespace lp::theme {
 
@@ -67,26 +69,67 @@ inline constexpr float kUiFontBoost = 1.06f; // 整体轻微放大，优先保�
 inline float readablePx(float size, float minimum) { return juce::jmax(size * kUiFontBoost, minimum); }
 inline juce::Font serif(float size, float kerning = 0.08f) {
   size = readablePx(size, kMinReadableTitlePx);
-  juce::FontOptions opts("Source Han Serif SC", size, juce::Font::plain);
-  // 部分系统以 Noto Serif CJK SC 名称注册
-  juce::Font f(opts);
-  if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
-    f = juce::Font(juce::FontOptions("Noto Serif CJK SC", size, juce::Font::plain));
-  return f.withExtraKerningFactor(kerning);
+  // 字体对象缓存：paintVizAnalysisOverlay 等 30~60 Hz 软件绘制路径每帧会创建上百个同规格字体，
+  // 每次走 FontOptions 构造 + getTypefaceName() 查询字体库非常昂贵；按 (size, kerning) 缓存后复用。
+  static thread_local std::unordered_map<int, juce::Font> cache;
+  const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
+  if (auto it = cache.find(key); it != cache.end()) return it->second;
+  static const juce::String family = [] {
+#if JUCE_MAC
+    // macOS 原生中文字体：宋体标题（Songti SC）与黑体正文（PingFang SC）随系统内置，
+    // 避免未安装思源字体系列时回退到无衬线导致标题/正文层次丢失。
+    return juce::String("Songti SC");
+#else
+    juce::Font f(juce::FontOptions("Source Han Serif SC", readablePx(14.0f, 14.0f), juce::Font::plain));
+    if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
+      return juce::String("Noto Serif CJK SC");
+    return juce::String("Source Han Serif SC");
+#endif
+  }();
+  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
+  f = f.withExtraKerningFactor(kerning);
+  cache.emplace(key, f);
+  return f;
 }
 inline juce::Font sans(float size, float kerning = 0.0f) {
   size = readablePx(size, kMinReadableBodyPx);
-  juce::Font f(juce::FontOptions("Source Han Sans SC", size, juce::Font::plain));
-  if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
-    f = juce::Font(juce::FontOptions("Noto Sans CJK SC", size, juce::Font::plain));
-  return f.withExtraKerningFactor(kerning);
+  static thread_local std::unordered_map<int, juce::Font> cache;
+  const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
+  if (auto it = cache.find(key); it != cache.end()) return it->second;
+  static const juce::String family = [] {
+#if JUCE_MAC
+    return juce::String("PingFang SC");
+#else
+    juce::Font f(juce::FontOptions("Source Han Sans SC", readablePx(14.0f, 14.0f), juce::Font::plain));
+    if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
+      return juce::String("Noto Sans CJK SC");
+    return juce::String("Source Han Sans SC");
+#endif
+  }();
+  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
+  f = f.withExtraKerningFactor(kerning);
+  cache.emplace(key, f);
+  return f;
 }
 inline juce::Font mono(float size, float kerning = 0.0f) {
   size = readablePx(size, kMinReadableBodyPx);
-  juce::Font f(juce::FontOptions("JetBrains Mono", size, juce::Font::plain));
-  if (!f.getTypefaceName().containsIgnoreCase("JetBrains"))
-    f = juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), size, juce::Font::plain));
-  return f.withExtraKerningFactor(kerning);
+  static thread_local std::unordered_map<int, juce::Font> cache;
+  const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
+  if (auto it = cache.find(key); it != cache.end()) return it->second;
+  static const juce::String family = [] {
+#if JUCE_MAC
+    return juce::String("Menlo");
+#else
+    juce::Font f(juce::FontOptions("JetBrains Mono", readablePx(14.0f, 14.0f), juce::Font::plain));
+    if (!f.getTypefaceName().containsIgnoreCase("JetBrains"))
+      return juce::String(juce::Font::getDefaultMonospacedFontName());
+    return juce::String("JetBrains Mono");
+#endif
+  }();
+  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
+  f = f.withExtraKerningFactor(kerning);
+  cache.emplace(key, f);
+  return f;
 }
 
 // 黄金垂直渐变面板 + 1px 金铜描边 + 顶部高光

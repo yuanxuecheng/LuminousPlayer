@@ -1,0 +1,39 @@
+diff --git a/modules/juce_opengl/native/juce_OpenGL_windows.h b/modules/juce_opengl/native/juce_OpenGL_windows.h
+index 47faf71..18e7cb5 100644
+--- a/modules/juce_opengl/native/juce_OpenGL_windows.h
++++ b/modules/juce_opengl/native/juce_OpenGL_windows.h
+@@ -198,7 +198,17 @@ private:
+     //==============================================================================
+     void handleAsyncUpdate() override
+     {
+-        nativeWindow->setVisible (true);
++        // LuminousPlayer 本地补丁（v3 性能）：原实现每次 swapBuffers() 后的异步回调都会重复调用
++        // nativeWindow->setVisible(true)，即无条件 ShowWindow(SW_SHOWNA)+InvalidateRect。对非重绘的
++        // GL 子窗，InvalidateRect 会立刻产生 WM_PAINT → HWNDComponentPeer::handlePaintMessage →
++        // handleCommandMessage(0) → OpenGLContext::triggerRepaint → SwapBuffers → 再次触发本回调，
++        // 形成 ~60 Hz 自激循环：即使 renderOpenGL 因限帧闸门提前返回，lp-gl 线程仍被 SwapBuffers
++        // 忙等吃掉约 60% 单核（播放和暂停时都一样）。隐藏窗口在首帧上屏时显示一次即可。
++        if (nativeWindow != nullptr && !hasShownWindow)
++        {
++            hasShownWindow = true;
++            nativeWindow->setVisible (true);
++        }
+     }
+ 
+     static void initialiseWGLExtensions (HDC dcIn)
+@@ -330,6 +340,7 @@ private:
+ 
+             ScopedThreadDPIAwarenessSetter setter { parentHWND };
+             nativeWindow.reset (createNonRepaintingEmbeddedWindowsPeer (*placeholderComponent, topComp));
++            hasShownWindow = false;
+         }
+ 
+         if (auto* peer = topComp->getPeer())
+@@ -425,6 +436,7 @@ private:
+     OpenGLContext* context = nullptr;
+     void* sharedContext = nullptr;
+     double nativeScaleFactor = 1.0;
++    bool hasShownWindow = false;
+ 
+     //==============================================================================
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NativeContext)

@@ -7,6 +7,7 @@
 #include "ic/session.h"
 #include "lp/ffmpeg_cli_decoder.h"
 #include "lp/ffprobe_probe.h"
+#include "lp/lpjoc_cache_decoder.h"
 #include "lp/mock_audio_output.h"
 #include "lp/mock_signal_decoder.h"
 #include "lp/openjoc_cli_decoder.h"
@@ -70,6 +71,34 @@ luminous::SpeakerLayout makeVizLayout(const ic::LayoutTarget& t) {
   return luminous::SpeakerLayout(t.name.empty() ? std::string("custom") : t.name, std::move(chs));
 }
 
+struct DownmixCfg {
+  int target = 0; // 0=关闭 1=L 2=R 3=L+R
+  float attenuationDb = 0.0f;
+};
+
+std::vector<std::string> defaultDownmixChannelNames() {
+  return {"L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"};
+}
+
+DownmixCfg defaultDownmixCfgFor(const std::string& name) {
+  if (name == "L") return {1, 0.0f};
+  if (name == "R") return {2, 0.0f};
+  if (name == "C") return {3, 3.0f};
+  if (name == "LFE" || name == "LFE1" || name == "LFE2") return {3, 10.0f};
+  if (name == "Ls" || name == "SL" || name == "Lb" || name == "BL" || name == "Ltf" || name == "TFL" ||
+      name == "Ltr" || name == "TBL" || name == "Lw" || name == "Ltm")
+    return {1, 3.0f};
+  if (name == "Rs" || name == "SR" || name == "Rb" || name == "BR" || name == "Rtf" || name == "TFR" ||
+      name == "Rtr" || name == "TBR" || name == "Rw" || name == "Rtm")
+    return {2, 3.0f};
+  if (!name.empty()) {
+    const char c = name[0];
+    if (c == 'L' || c == 'l') return {1, 3.0f};
+    if (c == 'R' || c == 'r') return {2, 3.0f};
+  }
+  return {3, 3.0f};
+}
+
 // 探针结果缓存：open 时用 FfprobeCliProbe 跑一次，Session 内直接返回同一份 MediaInfo
 struct CachedProbe final : ic::IMediaProbe {
   ic::MediaInfo info;
@@ -110,6 +139,7 @@ struct PlayerEngine::Impl {
   float diff = 0.0f;
   std::array<float, 3> energy{};
   ic::MeterFrame slotMeter; // 12 槽位重排后的最近一帧（A07 工程模式）
+  lp::JocSourceMeterFrame jocSource; // DD+JOC 声床/对象电平最近一帧（LP-JOC 进程内解码线程回调写入）
   bool ended = false;
   std::string err;
   std::string hint;
@@ -134,6 +164,9 @@ struct PlayerEngine::Impl {
   int renderChannels = 0, deviceChannels = 0, deviceSampleRate = 0;
   bool demo = false;
   bool allRouted = true;
+  std::string routeHint;
+  bool downmixEnabled = false;
+  std::vector<std::pair<std::string, DownmixCfg>> downmixCfgs;
   std::vector<std::string> renderChNames, isaChNames, deviceChNames;
   std::vector<int> renderToIsa, isaToDevice;
 
@@ -164,6 +197,7 @@ struct PlayerEngine::Impl {
     energy = {0.0f, 0.0f, 0.0f};
     slotMeter = ic::MeterFrame{};
     slotMeter.resizeChannels(kSlots);
+    jocSource = lp::JocSourceMeterFrame{};
     ended = false;
     err.clear();
     hint.clear();
@@ -184,6 +218,67 @@ struct PlayerEngine::Impl {
     vizName.clear();
   }
 
+  DownmixCfg downmixCfgLocked(const std::string& name) const {
+    for (const auto& kv : downmixCfgs)
+      if (kv.first == name) return kv.second;
+    return defaultDownmixCfgFor(name);
+  }
+
+  void setDownmixCfgLocked(const std::string& name, DownmixCfg cfg) {
+    for (auto& kv : downmixCfgs)
+      if (kv.first == name) { kv.second = cfg; return; }
+    downmixCfgs.emplace_back(name, cfg);
+  }
+
+  // 根据当前渲染声道与 Downmix 配置计算 ST 增益并推送给 Session（调用方持锁；setStereoDownmix 仅写原子量）
+  void applyDownmixLocked() {
+    if (!session) return;
+    std::vector<float> gl(renderNames.size(), 0.0f), gr(renderNames.size(), 0.0f);
+    if (downmixEnabled) {
+      for (size_t i = 0; i < renderNames.size(); ++i) {
+        const DownmixCfg cfg = downmixCfgLocked(renderNames[i]);
+        if (cfg.target == 0) continue;
+        const float gain = cfg.attenuationDb <= 0.0f ? 1.0f : std::pow(10.0f, -cfg.attenuationDb / 20.0f);
+        if (cfg.target == 1 || cfg.target == 3) gl[i] = gain;
+        if (cfg.target == 2 || cfg.target == 3) gr[i] = gain;
+      }
+    }
+    session->setStereoDownmix(downmixEnabled, gl, gr);
+  }
+
+  void updateRoutingStateLocked() {
+    routeHint.clear();
+    if (downmixEnabled) {
+      int off = 0, total = 0;
+      for (const auto& nm : renderNames) {
+        ++total;
+        if (downmixCfgLocked(nm).target == 0) ++off;
+      }
+      allRouted = off == 0 || total == 0;
+      if (off > 0) {
+        routeHint = "Downmix To ST 已开启：" + std::to_string(off) + " 个渲染声道已关闭，不会混入 ST";
+      }
+      return;
+    }
+    if (renderToIsa.empty()) {
+      allRouted = true;
+      return;
+    }
+    int unmapped = 0;
+    for (size_t i = 0; i < renderToIsa.size(); ++i) {
+      const int isa = renderToIsa[i];
+      const int dev = (isa >= 0 && isa < static_cast<int>(isaToDevice.size())) ? isaToDevice[static_cast<size_t>(isa)] : -1;
+      if (dev < 0) ++unmapped;
+    }
+    allRouted = unmapped == 0;
+    if (!allRouted) {
+      char buf[220];
+      std::snprintf(buf, sizeof buf, "设备 %s（%d ch）仅覆盖部分声道：渲染布局 %s（%d ch）有通道未输出",
+                    deviceLayout.c_str(), deviceChannels, renderLayout.c_str(), renderChannels);
+      routeHint = buf;
+    }
+  }
+
   // Session 分析线程回调：渲染布局 planar PCM → luminous::AudioAnalyzer
   void onVizTap(const float* const* chans, int ch, int frames, int sr, double ts) {
     std::shared_ptr<luminous::AudioAnalyzer> an;
@@ -197,6 +292,10 @@ struct PlayerEngine::Impl {
     if (!vizPrepared || vizRate != sr || vizName != lay->name()) {
       luminous::AnalyzerConfig cfg;
       cfg.sampleRate = static_cast<double>(sr);
+      // M22 性能：可视化渲染约 13 fps，没必要按默认 512 跳（≈10 ms、94 Hz）做 16 声道 FFT
+      // 与 31 子带互谱。改为 20 ms 跳（48 kHz → 960）：50 Hz 更新对视觉仍绰绰有余，
+      // AudioAnalyzer 内部平滑系数按 hopSeconds 计算，真实时间常数不变；CPU 约减半。
+      cfg.hopSize = std::max(256, static_cast<int>(static_cast<double>(sr) * 0.020 + 0.5));
       cfg.layout = *lay;
       an->prepare(cfg);
       vizPrepared = an->isPrepared();
@@ -326,13 +425,8 @@ struct PlayerEngine::Impl {
                    : std::string("-");
     engineText = ic::toString(s->activeEngine());
     engineReason = ic::reasonTextZh(s->decision().reasonKey);
-    allRouted = cm.allRenderChannelsRouted();
-    if (!allRouted) {
-      char buf[200];
-      std::snprintf(buf, sizeof buf, "设备 %s（%d ch）仅覆盖部分声道：渲染布局 %s（%d ch）有通道未输出", devLayout.name.c_str(),
-                    devLayout.channelCount(), cm.renderLayout.name.c_str(), cm.renderLayout.channelCount());
-      hint = buf;
-    }
+    updateRoutingStateLocked();
+    applyDownmixLocked();
   }
 };
 
@@ -381,7 +475,26 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   std::string jocMode, jocMessage;
   std::shared_ptr<lp::OpenJocDiagnostics> jocDiagLocal;
   if (at->hasJOC) {
-    if (lp::OpenJocStreamDecoder::supported()) {
+    bool jocSelected = false;
+    // 7.1.4：优先自研 LP-JOC 逐声道独立渲染，避免 OpenJOC 兼容渲染器把
+    // Lb/Ltr→Ls、Rb/Rtr→Rs、Ltf→L、Rtf→R 以约 -1.6 dB 复制叠加。
+    if (preset == "7.1.4") {
+      if (auto lj = std::make_unique<lp::LpJocCacheDecoder>(); lj->available()) {
+        jocDiagLocal = lj->diagnostics();
+        PlayerEngine::Impl* implPtr = impl_.get();
+        lj->setJocMeterCallback([implPtr](const lp::JocSourceMeterFrame& frame) {
+          std::lock_guard<std::mutex> g(implPtr->m);
+          implPtr->jocSource = frame;
+        });
+        session->setDecoder(std::move(lj));
+        jocMode = "lpjoc";
+        jocMessage = "Dolby Atmos · 自研 LP-JOC 逐声道独立渲染（非 Dolby 认证）· " + preset;
+        if (at->jocComplexityIndex > 0)
+          jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
+        jocSelected = true;
+      }
+    }
+    if (!jocSelected && lp::OpenJocStreamDecoder::supported()) {
       // M19：OpenJOC C ABI 流式实时解码——ffmpeg 只抽裸流，不整段预渲染；打开文件后首帧几十毫秒内产出。
       auto oj = std::make_unique<lp::OpenJocStreamDecoder>();
       jocDiagLocal = oj->diagnostics();
@@ -390,18 +503,20 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
       jocMessage = "Dolby Atmos · JOC 实时流式渲染（OpenJOC C ABI）· " + preset;
       if (at->jocComplexityIndex > 0)
         jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
-    } else if (auto oj = std::make_unique<lp::OpenJocCliDecoder>(); oj->available()) {
-      // 兜底：构建未带 OpenJOC C ABI 动态库时才退回旧 CLI 整段渲染
-      jocDiagLocal = oj->diagnostics();
-      session->setDecoder(std::move(oj));
-      jocMode = "openjoc";
-      jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC CLI）· " + preset;
-      if (at->jocComplexityIndex > 0)
-        jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
-    } else {
-      session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
-      jocMode = "bed-fallback";
-      jocMessage = "OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感";
+    } else if (!jocSelected && !lp::OpenJocStreamDecoder::supported()) {
+      if (auto oj = std::make_unique<lp::OpenJocCliDecoder>(); oj->available()) {
+        // 兜底：构建未带 OpenJOC C ABI 动态库时才退回旧 CLI 整段渲染
+        jocDiagLocal = oj->diagnostics();
+        session->setDecoder(std::move(oj));
+        jocMode = "openjoc";
+        jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC CLI）· " + preset;
+        if (at->jocComplexityIndex > 0)
+          jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
+      } else {
+        session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
+        jocMode = "bed-fallback";
+        jocMessage = "OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感";
+      }
     }
   } else {
     session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
@@ -803,6 +918,40 @@ bool PlayerEngine::setOutputDevice(const std::string& uid, std::string* message)
   return reopened || !hadSession;
 }
 
+bool PlayerEngine::setStereoDownmixEnabled(bool enabled, std::string* message) {
+  if (!impl_) return false;
+  std::lock_guard<std::mutex> g(impl_->m);
+  impl_->downmixEnabled = enabled;
+  impl_->updateRoutingStateLocked();
+  impl_->applyDownmixLocked();
+  if (message) *message = enabled ? "Downmix To ST 已开启" : "Downmix To ST 已关闭";
+  return true;
+}
+
+bool PlayerEngine::setStereoDownmixTarget(const std::string& channelName, int target) {
+  if (!impl_ || channelName.empty()) return false;
+  if (target < 0 || target > 3) return false;
+  std::lock_guard<std::mutex> g(impl_->m);
+  DownmixCfg cfg = impl_->downmixCfgLocked(channelName);
+  cfg.target = target;
+  impl_->setDownmixCfgLocked(channelName, cfg);
+  impl_->updateRoutingStateLocked();
+  impl_->applyDownmixLocked();
+  return true;
+}
+
+bool PlayerEngine::setStereoDownmixAttenuationDb(const std::string& channelName, float attenuationDb) {
+  if (!impl_ || channelName.empty()) return false;
+  if (!std::isfinite(attenuationDb)) return false;
+  const float clamped = std::clamp(attenuationDb, 0.0f, 60.0f);
+  std::lock_guard<std::mutex> g(impl_->m);
+  DownmixCfg cfg = impl_->downmixCfgLocked(channelName);
+  cfg.attenuationDb = clamped;
+  impl_->setDownmixCfgLocked(channelName, cfg);
+  impl_->applyDownmixLocked();
+  return true;
+}
+
 bool PlayerEngine::canTestSpeakerSlot(int slot, std::string* reason) const {
   if (!impl_ || slot < 0 || slot >= kSlots) {
     if (reason) *reason = "无效的声道";
@@ -926,6 +1075,11 @@ luminous::SpeakerLayout PlayerEngine::vizLayout() const {
   return impl_->vizLayoutPtr ? *impl_->vizLayoutPtr : luminous::SpeakerLayout{};
 }
 
+lp::JocSourceMeterFrame PlayerEngine::jocSourceMeters() const {
+  std::lock_guard<std::mutex> g(impl_->m);
+  return impl_->jocSource;
+}
+
 ic::MeterFrame PlayerEngine::latestSlotMeter() const {
   if (!impl_) return {};
   std::lock_guard<std::mutex> g(impl_->m);
@@ -1012,6 +1166,10 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.ended = impl_->ended;
   s.error = impl_->err;
   s.hint = impl_->hint;
+  if (!impl_->routeHint.empty()) {
+    if (!s.hint.empty()) s.hint += "；";
+    s.hint += impl_->routeHint;
+  }
   s.allRouted = impl_->allRouted;
   s.jocMode = impl_->jocMode;
   s.jocMessage = impl_->jocMessage;
@@ -1053,12 +1211,29 @@ PlayerSnapshot PlayerEngine::snapshot() const {
   s.deviceChNames = impl_->deviceChNames;
   s.renderToIsa = impl_->renderToIsa;
   s.isaToDevice = impl_->isaToDevice;
+  s.downmixEnabled = impl_->downmixEnabled;
+  s.downmixAvailable = true;
+  s.downmixRoutes.clear();
+  {
+    const std::vector<std::string> defNames = defaultDownmixChannelNames();
+    const std::vector<std::string>& dnames = impl_->renderChNames.empty() ? defNames : impl_->renderChNames;
+    s.downmixRoutes.reserve(dnames.size());
+    for (const auto& nm : dnames) {
+      const DownmixCfg cfg = impl_->downmixCfgLocked(nm);
+      StereoDownmixRowSnapshot row;
+      row.channel = nm;
+      row.target = cfg.target;
+      row.attenuationDb = cfg.attenuationDb;
+      s.downmixRoutes.push_back(std::move(row));
+    }
+  }
   if (impl_->out) {
     s.latencyFrames = impl_->out->latencyFrames();
     const ic::OutputConfig oc = impl_->out->config();
     if (oc.sampleRate > 0) s.deviceSampleRate = oc.sampleRate;
     if (oc.channels > 0) s.deviceChannels = oc.channels;
   }
+  s.downmixAvailable = !(s.deviceChannels > 0 && s.deviceChannels < 2);
   if (se) {
     s.playing = se->state() == ic::SessionState::Playing;
     s.stateText = ic::toString(se->state());
@@ -1069,7 +1244,7 @@ PlayerSnapshot PlayerEngine::snapshot() const {
     if (s.jocPreparing) {
       s.jocPreparingStatus = se->decoderPreparingStatus();
       s.stateText = "PREPARING";
-    } else if (s.jocMode == "openjoc") {
+    } else if (s.jocMode == "openjoc" || s.jocMode == "lpjoc") {
       s.jocError = se->decoderError();
       if (!s.jocError.empty()) {
         s.stateText = "ERROR";

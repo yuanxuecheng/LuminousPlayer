@@ -2,6 +2,7 @@
 
 #include "ic/layout.h"
 #include "ic/types.h"
+#include "lp/executable_path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -99,6 +100,8 @@ std::string FfmpegCliDecoder::locateFfmpeg() {
   const char* exe = "ffmpeg";
   const char sep = ':';
 #endif
+  // macOS .app / 打包布局：优先使用与可执行文件同目录的内置工具（Finder 启动时 PATH 很有限）。
+  if (const std::string bundled = lp::findAdjacentExecutable(exe); !bundled.empty()) return bundled;
   if (const char* pathEnv = std::getenv("PATH")) {
     std::string all(pathEnv);
     size_t start = 0;

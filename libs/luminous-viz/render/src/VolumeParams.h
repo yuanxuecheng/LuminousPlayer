@@ -65,12 +65,11 @@ struct ChannelLink {
 ///   Waveform = 真实 PCM 波形撑开的半透明带
 enum class JetStyle : int { Off = 0, Particles = 1, Waveform = 2 };
 
-/// M21：播放页可视化风格（顶栏按钮 / V 键循环；默认 Volume = 原 Luminous 多球）。
-///   Volume = 原 Luminous 体积多球（M5/M19 口径，默认）
-///   WavePool = 声波池：各声道包络历史按距离延迟在池面激发出传播/干涉波前
-///   Strings = 金丝声弦：每个活动音箱一根真实波形抖动的光弦，汇聚到听音珠
-///   Aurora = 声幕极光：房间墙面/天花按扬声器方向展开暖金帷幔，表现包围与扩散
-enum class VizStyle : int { Volume = 0, WavePool = 1, Strings = 2, Aurora = 3 };
+/// 可视化风格（顶栏按钮 / V 键循环）。
+///   Volume = 体积多球（原 Luminous 多球，默认）
+///   Analysis = 声场分析（真实声道能量、31 子带、俯视位置与整体定位；由 2D 叠加仪表盘绘制）
+/// 说明：Strings / Aurora 枚举仅保留给底层旧的未启用几何 pass 代码，不再从界面或启动参数进入。
+enum class VizStyle : int { Volume = 0, Analysis = 1, Strings = 2, Aurora = 3 };
 
 /// 声波池使用的逐扬声器电平历史（按 12 Hz 重采样，覆盖约 2.58 s，足够 4~6 m 的
 /// 慢动作声波传播延迟；渲染层只读，不反向依赖分析线程）。
@@ -99,6 +98,9 @@ struct VolumeParams {
     // ---- 渲染 ----
     float exposure = 1.0f;
     JetStyle jetStyle = JetStyle::Particles;
+    /// 内部 3D 渲染缩放（0.25..1.0；1 = 全分辨率）。降低它只减少体积 pass 的像素数，
+    /// 最终 tonemap 仍线性放大到完整视口、叠加层仍按全分辨率合成，降低核显/CPU 占用。
+    float renderScale = 1.0f;
 
     // ---- 相机（绕房间中心的球坐标，弧度 / 米）----
     // yaw = 0 在房间正前方（-Z），pitch 向上为正。默认值与原固定机位一致。

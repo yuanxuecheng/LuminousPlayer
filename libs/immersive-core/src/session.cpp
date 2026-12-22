@@ -7,8 +7,10 @@
 #include "analysis/analyzer.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -21,9 +23,30 @@
 #endif
 #include <windows.h>
 #endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <xmmintrin.h>
+#elif (defined(__x86_64__) || defined(__i386__))
+#include <xmmintrin.h>
+#endif
 
 namespace ic {
 namespace {
+
+// 静音/极安静段落里，IIR 滤波器（可视化三段分频、响度滤波等）的状态会衰减到
+// float 非规格化数（subnormal，1e-38 以下）。x86 处理非规格化乘法有上百周期惩罚，
+// 实测会让分析线程从 2ms/跳 暴涨到 24ms/跳，进而可视化追不上音频。
+// MXCSR 的 FTZ/DAZ 把这些极小数直接当 0 处理，数值上无损，性能上彻底消除。
+inline void enableFlushDenormalsForThread() noexcept {
+#if (defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))) || defined(__x86_64__) || defined(__i386__)
+  _mm_setcsr(_mm_getcsr() | 0x8040u);  // bit15 FTZ + bit6 DAZ
+#elif defined(__aarch64__) && defined(__GNUC__)
+  // Apple Silicon / ARMv8：FPCR bit24 FZ (flush-to-zero) + bit25 DN (default NaN)。
+  std::uint64_t fpcr = 0;
+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+  fpcr |= (1ull << 24) | (1ull << 25);
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+#endif
+}
 
 #ifdef _WIN32
 // 兼容旧 SDK：动态取 SetThreadDescription，给解码/分析线程起可读名便于诊断页与性能采样辨认
@@ -32,6 +55,20 @@ void setCurrentThreadDescription(const wchar_t* name) {
   static Fn fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(
       GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
   if (fn) fn(GetCurrentThread(), name);
+  if (std::getenv("LP_THREAD_LOG")) {
+    const char* tmp = std::getenv("TEMP");
+    if (tmp) {
+      std::string p = std::string(tmp) + "\\lp_thread_ids.log";
+      if (FILE* f = std::fopen(p.c_str(), "a")) {
+        char narrow[64];
+        size_t i = 0;
+        for (; name[i] && i < sizeof(narrow) - 1; ++i) narrow[i] = static_cast<char>(name[i]);
+        narrow[i] = 0;
+        std::fprintf(f, "%s %lu\n", narrow, static_cast<unsigned long>(GetCurrentThreadId()));
+        std::fclose(f);
+      }
+    }
+  }
 }
 #endif
 
@@ -160,6 +197,8 @@ struct Session::Impl {
   std::function<void(const MeterFrame&)> meterCb;
   PcmTapCallback pcmTapCb;
   double tapSeconds = 0.0; // 仅分析线程读写
+  // 解码线程在队列满时丢弃的块采样数；分析线程下一块前把可视化时钟补上，避免丢弃后时间戳永久性落后。
+  std::atomic<uint64_t> tapSkippedSamples{0};
   MeterFrame lastFrame;
   SessionStats statsData;
 
@@ -172,6 +211,8 @@ struct Session::Impl {
       cb = pcmTapCb;
     }
     const int sr = sampleRate > 0 ? sampleRate : 48000;
+    const uint64_t skipped = tapSkippedSamples.exchange(0, std::memory_order_acq_rel);
+    if (skipped > 0) tapSeconds += static_cast<double>(skipped) / static_cast<double>(sr);
     if (cb) cb(channels, ch, frames, sr, tapSeconds);
     tapSeconds += static_cast<double>(frames) / static_cast<double>(sr);
   }
@@ -194,6 +235,18 @@ struct Session::Impl {
   Decision decision;
   EngineId activeEngine = EngineId::None;
   std::vector<int> devToRender; // 输出通道 d <- 渲染通道 r（-1 静音）
+  // 播放端 Downmix To ST（RT 线程无锁读取 atomics）
+  std::atomic<bool> downmixEnabled{false};
+  std::array<std::atomic<float>, kMaxChannels> downmixGainL{};
+  std::array<std::atomic<float>, kMaxChannels> downmixGainR{};
+  int downmixDevL = -1, downmixDevR = -1;
+
+  Impl() {
+    for (int i = 0; i < kMaxChannels; ++i) {
+      downmixGainL[static_cast<size_t>(i)].store(0.0f, std::memory_order_relaxed);
+      downmixGainR[static_cast<size_t>(i)].store(0.0f, std::memory_order_relaxed);
+    }
+  }
 
   // ---- 音频链路 ----
   SpscRing ring;
@@ -271,10 +324,26 @@ struct Session::Impl {
           self->underruns.fetch_add(static_cast<uint64_t>(frames - done), std::memory_order_relaxed);
         break;
       }
-      for (int d = 0; d < channels; ++d) {
-        if (!planar[d]) continue;
-        const int r = d < static_cast<int>(self->devToRender.size()) ? self->devToRender[static_cast<size_t>(d)] : -1;
-        planar[d][done] = (r >= 0 && r < srcCh) ? tmp[r] : 0.0f;
+      const bool downmix = self->downmixEnabled.load(std::memory_order_acquire) &&
+                           self->downmixDevL >= 0 && self->downmixDevR >= 0 &&
+                           self->downmixDevL < channels && self->downmixDevR < channels;
+      if (downmix) {
+        float l = 0.0f, r = 0.0f;
+        for (int c = 0; c < srcCh; ++c) {
+          const float x = tmp[c];
+          l += x * self->downmixGainL[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+          r += x * self->downmixGainR[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+        }
+        for (int d = 0; d < channels; ++d)
+          if (planar[d]) planar[d][done] = 0.0f;
+        planar[self->downmixDevL][done] = l;
+        planar[self->downmixDevR][done] = r;
+      } else {
+        for (int d = 0; d < channels; ++d) {
+          if (!planar[d]) continue;
+          const int r = d < static_cast<int>(self->devToRender.size()) ? self->devToRender[static_cast<size_t>(d)] : -1;
+          planar[d][done] = (r >= 0 && r < srcCh) ? tmp[r] : 0.0f;
+        }
       }
       ++done;
       self->framesPlayed.fetch_add(1, std::memory_order_relaxed);
@@ -294,14 +363,17 @@ struct Session::Impl {
         b.interleaved[static_cast<size_t>(i) * static_cast<size_t>(analysisChannels) + static_cast<size_t>(c)] = src[i];
     }
     uint32_t dropped = 0;
+    uint64_t droppedSamples = 0;
     {
       std::lock_guard<std::mutex> g(queueMutex);
       while (queue.size() >= static_cast<size_t>(kAnalysisQueueDepth)) {
+        droppedSamples += static_cast<uint64_t>(std::max(0, queue.front().frames));
         queue.pop_front();
         ++dropped;
       }
       queue.push_back(std::move(b));
     }
+    if (droppedSamples > 0) tapSkippedSamples.fetch_add(droppedSamples, std::memory_order_acq_rel);
     if (dropped > 0) {
       std::lock_guard<std::mutex> g(cbMutex);
       statsData.meterDropped += dropped;
@@ -361,6 +433,7 @@ struct Session::Impl {
   }
 
   void analysisLoop() {
+    enableFlushDenormalsForThread();
     std::vector<std::vector<float>> planar;
     std::vector<const float*> ptrs;
     std::vector<const float*> silentPtrs;
@@ -415,6 +488,14 @@ struct Session::Impl {
         queue.pop_front();
       }
       if (!analyzer) continue;
+      // 实时追帧：若分析线程因短时抢占落后音频时钟超过 250 ms，直接丢弃过旧块并把可视化时钟补到当前，
+      // 绝不让积压滚雪球（此前积压到队列上限后会丢块且 tapSeconds 不计跳过时长，视觉永久落后十余秒）。
+      if (state.load(std::memory_order_relaxed) == SessionState::Playing &&
+          positionUs() - b.ptsUs > 250000) {
+        const int srSkip = sampleRate > 0 ? sampleRate : 48000;
+        tapSeconds += static_cast<double>(std::max(0, b.frames)) / static_cast<double>(srSkip);
+        continue;
+      }
       const int C = std::max(1, b.channels);
       if (static_cast<int>(planar.size()) != C) {
         planar.assign(static_cast<size_t>(C), {});
@@ -430,9 +511,40 @@ struct Session::Impl {
               b.interleaved[static_cast<size_t>(i) * static_cast<size_t>(C) + static_cast<size_t>(c)];
 
       outs.clear();
+      const auto dbgT0 = std::chrono::steady_clock::now();
       analyzer->process(ptrs.data(), b.frames, b.ptsUs, b.hostNs, outs);
+      const auto dbgT1 = std::chrono::steady_clock::now();
       // 可视化抽头：与 ic 分析器并行，同一块渲染布局 PCM（不进 RT 音频线程）
       callPcmTap(ptrs.data(), C, b.frames);
+      const auto dbgT2 = std::chrono::steady_clock::now();
+      if (std::getenv("LP_SYNC_DEBUG")) {
+        static double dbgProcMs = 0.0, dbgTapMs = 0.0, dbgWallMs = 0.0;
+        static int dbgBlocks = 0;
+        static auto dbgLast = std::chrono::steady_clock::now();
+        dbgProcMs += std::chrono::duration<double, std::milli>(dbgT1 - dbgT0).count();
+        dbgTapMs += std::chrono::duration<double, std::milli>(dbgT2 - dbgT1).count();
+        ++dbgBlocks;
+        const auto dbgNow = std::chrono::steady_clock::now();
+        const double dbgWinMs = std::chrono::duration<double, std::milli>(dbgNow - dbgLast).count();
+        if (dbgWinMs >= 1000.0) {
+          size_t qsz = 0;
+          {
+            std::lock_guard<std::mutex> g(queueMutex);
+            qsz = queue.size();
+          }
+          const char* tmp = std::getenv("TEMP");
+          const std::string p = std::string(tmp ? tmp : ".") + "\\lp_sync_debug.log";
+          if (std::FILE* f = std::fopen(p.c_str(), "a")) {
+            std::fprintf(f,
+                         "ana blocks=%d proc=%.1fms tap=%.1fms total=%.1fms q=%zu pos=%.2f tapSec=%.2f\n",
+                         dbgBlocks, dbgProcMs / dbgBlocks, dbgTapMs / dbgBlocks,
+                         (dbgProcMs + dbgTapMs) / dbgBlocks, qsz,
+                         static_cast<double>(positionUs()) / 1e6, tapSeconds);
+            std::fclose(f);
+          }
+          dbgProcMs = dbgTapMs = 0.0; dbgBlocks = 0; dbgLast = dbgNow;
+        }
+      }
       for (auto& o : outs) {
         MeterFrame mf = std::move(o.frame);
         mf.truePeakDb = o.truePeakDb;
@@ -473,8 +585,11 @@ struct Session::Impl {
     stopAnalysis.store(false);
     analysisThread = std::thread([this] {
 #ifdef _WIN32
-      // 分析线程（电平/HOA/Luminous 抽头）降到 BELOW_NORMAL，避免和 HIGHEST 的实时解码抢核
-      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      // 分析线程（电平/HOA/Luminous 抽头）必须跟上实际发声位置：此前 BELOW_NORMAL 在
+      // 2 核机满载时被后台解码/绘制饿死，队列积压会让可视化和电平表比声音慢数秒。
+      // 实时解码仍为 HIGHEST 保障音频不欠载；分析线程同样提到 HIGHEST：
+      // 它被墙钟按 10 ms 一块喂入，一旦被抢占就永久性积压（视觉滞后数秒），优先级必须与解码同级。
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
       setCurrentThreadDescription(L"lp-analysis");
 #endif
       analysisLoop();
@@ -550,6 +665,12 @@ struct Session::Impl {
     }
     chmap = buildChannelMap(outLayout, outLayout, deviceLayout);
     devToRender = chmap.deviceToRender();
+    downmixDevL = deviceLayout.indexOf("L");
+    downmixDevR = deviceLayout.indexOf("R");
+    if (downmixDevL < 0 || downmixDevR < 0 || downmixDevL >= outChannels || downmixDevR >= outChannels) {
+      downmixDevL = outChannels >= 2 ? 0 : -1;
+      downmixDevR = outChannels >= 2 ? 1 : -1;
+    }
     return true;
   }
 
@@ -635,6 +756,19 @@ void Session::setMeterCallback(std::function<void(const MeterFrame&)> cb) {
 void Session::setPcmTapCallback(PcmTapCallback cb) {
   std::lock_guard<std::mutex> g(impl_->cbMutex);
   impl_->pcmTapCb = std::move(cb);
+}
+
+void Session::setStereoDownmix(bool enabled, const std::vector<float>& gainL, const std::vector<float>& gainR) {
+  if (!impl_) return;
+  Impl& s = *impl_;
+  for (int i = 0; i < kMaxChannels; ++i) {
+    const size_t idx = static_cast<size_t>(i);
+    const float gl = i < static_cast<int>(gainL.size()) && std::isfinite(gainL[idx]) ? std::max(0.0f, gainL[idx]) : 0.0f;
+    const float gr = i < static_cast<int>(gainR.size()) && std::isfinite(gainR[idx]) ? std::max(0.0f, gainR[idx]) : 0.0f;
+    s.downmixGainL[idx].store(gl, std::memory_order_relaxed);
+    s.downmixGainR[idx].store(gr, std::memory_order_relaxed);
+  }
+  s.downmixEnabled.store(enabled, std::memory_order_release);
 }
 
 bool Session::open() {

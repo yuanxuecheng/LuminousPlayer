@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace ic {
 
@@ -59,6 +60,10 @@ public:
   bool seek(int64_t ptsUs);
   bool switchEngine(EnginePreference pref);
   bool setLayout(const LayoutTarget& target);
+
+  // 播放端 Downmix To ST：开启后 RT 输出把渲染布局各声道按 gainL/gainR（线性，按渲染通道顺序）
+  // 混入设备 L/R 通道，其它设备声道静音；关闭后恢复逐声道直通映射。可在播放中无锁切换。
+  void setStereoDownmix(bool enabled, const std::vector<float>& gainL, const std::vector<float>& gainR);
 
   void setEventCallback(std::function<void(const Event&)> cb);
   void setMeterCallback(std::function<void(const MeterFrame&)> cb); // 30–100 Hz，可丢

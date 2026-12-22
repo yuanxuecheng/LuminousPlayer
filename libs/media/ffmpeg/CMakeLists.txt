@@ -1,11 +1,12 @@
 add_library(lp-media-ffmpeg STATIC
   src/ffmpeg_cli_decoder.cpp
+  src/lpjoc_cache_decoder.cpp
   src/openjoc_cli_decoder.cpp
   src/openjoc_stream_decoder.cpp
 )
 add_library(lp::media-ffmpeg ALIAS lp-media-ffmpeg)
 target_include_directories(lp-media-ffmpeg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(lp-media-ffmpeg PUBLIC lp::core ImmersiveCore::immersive-core)
+target_link_libraries(lp-media-ffmpeg PUBLIC lp::core ImmersiveCore::immersive-core lpjoc)
 target_compile_features(lp-media-ffmpeg PUBLIC cxx_std_20)
 # 开发构建自动发现仓库内 OpenJOC（构建目录可能在仓库外，如 D:/LPBuild）
 get_filename_component(_lp_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)

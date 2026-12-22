@@ -718,10 +718,14 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     // 开发期热重载：必须在 GL 线程、且在 use() 之前完成。
     pollShaderReload(timeSeconds);
 
-    // 渲染目标上限：112 步在 4K 上太慢，超过阈值就降采样。
+    // 渲染目标上限：112 步在 4K 上太慢，超过阈值就降采样；另支持调用方按设备能力
+    // 主动设置 renderScale（播放期核显降分辨率渲染，tonemap 再放大到全视口）。
     const double pixels = static_cast<double>(width) * static_cast<double>(height);
-    double scale =
+    const double capScale =
         pixels > kMaxRenderPixels ? std::sqrt(kMaxRenderPixels / pixels) : 1.0;
+    const double requestedScale =
+        std::clamp(static_cast<double>(params.renderScale), 0.25, 1.0);
+    const double scale = std::min(capScale, requestedScale);
     const int rw = std::max(1, static_cast<int>(static_cast<double>(width) * scale));
     const int rh = std::max(1, static_cast<int>(static_cast<double>(height) * scale));
 
@@ -819,18 +823,26 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     std::array<GLfloat, kMaxBeads * 4> beadPos{};
     std::array<GLfloat, kMaxBeads * 4> beadData{};
     std::array<GLfloat, kMaxBeads> beadFocus{};
-    for (int i = 0; i < beadCount; ++i) {
-        const auto& bead = params.beads[static_cast<std::size_t>(i)];
-        const auto o = static_cast<std::size_t>(i) * 4;
-        beadPos[o + 0] = bead.pos.x;
-        beadPos[o + 1] = bead.pos.y;
-        beadPos[o + 2] = bead.pos.z;
-        beadPos[o + 3] = bead.radius;
-        beadData[o + 0] = bead.energy;
-        beadData[o + 1] = bead.freq;
-        beadData[o + 2] = bead.seed;
-        beadData[o + 3] = bead.family;
-        beadFocus[static_cast<std::size_t>(i)] = bead.focus;
+    // 着色器单遍绘制：先输出次要球，再输出主体球（focus >= 0.35），
+    // 既保持“主体最后叠在最上层”的原有语义，又把每像素球循环次数从 2× 降到 1×。
+    int outIdx = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < beadCount; ++i) {
+            const auto& bead = params.beads[static_cast<std::size_t>(i)];
+            const bool subject = std::clamp(bead.focus, 0.0f, 1.0f) >= 0.35f;
+            if ((pass == 1) != subject) continue;
+            const auto o = static_cast<std::size_t>(outIdx) * 4;
+            beadPos[o + 0] = bead.pos.x;
+            beadPos[o + 1] = bead.pos.y;
+            beadPos[o + 2] = bead.pos.z;
+            beadPos[o + 3] = bead.radius;
+            beadData[o + 0] = bead.energy;
+            beadData[o + 1] = bead.freq;
+            beadData[o + 2] = bead.seed;
+            beadData[o + 3] = bead.family;
+            beadFocus[static_cast<std::size_t>(outIdx)] = bead.focus;
+            ++outIdx;
+        }
     }
     volumeProgram_->set4fv("uBeadPos", kMaxBeads, beadPos.data());
     volumeProgram_->set4fv("uBeadData", kMaxBeads, beadData.data());
@@ -871,12 +883,7 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
 
-    // M21 金丝声弦：叠加独立的屏幕空间几何 pass（只覆盖线段周围的细四边形）
-    drawStringsPass(timeSeconds, params, targetWidth_, targetHeight_);
-
-    // M22 声幕极光：叠加世界空间 3D 丝幕几何 pass
-    drawAuroraPass(timeSeconds, params, targetWidth_, targetHeight_);
-
+    // 仅体积多球走 3D 渲染；声场分析由 2D 仪表盘叠加层绘制。
     // ---- pass 2: 色调映射 ----
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
     glViewport(0, 0, width, height);
@@ -890,12 +897,8 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
     glBindTexture(GL_TEXTURE_2D, sceneTexture_);
     tonemapProgram_->set1i("uScene", 0);
     tonemapProgram_->set1f("uExposure", params.exposure);
-    // M22：新视图开启 HDR 泛光，让极光丝幕/水波高光/光柱的辉光溢出墙框；
-    // 体积多球（0）保持 0，不改变既有画面。
-    float bloom = 0.0f;
-    if (params.vizStyle == VizStyle::WavePool) bloom = 0.62f;
-    else if (params.vizStyle == VizStyle::Strings) bloom = 0.34f;
-    else if (params.vizStyle == VizStyle::Aurora) bloom = 0.70f;
+    // 旧三套艺术化视图已移除，体积多球保持不泛光。
+    const float bloom = 0.0f;
     tonemapProgram_->set1f("uBloom", bloom);
     tonemapProgram_->set2f("uTexel", 1.0f / static_cast<float>(targetWidth_),
                           1.0f / static_cast<float>(targetHeight_));

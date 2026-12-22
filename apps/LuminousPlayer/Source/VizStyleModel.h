@@ -1,14 +1,15 @@
 #pragma once
-// M21：可视化风格枚举的纯函数工具（不依赖 JUCE / GL），便于单测与启动参数解析。
+// 可视化风格枚举的纯函数工具（不依赖 JUCE / GL），便于单测与启动参数解析。
 // 风格序号与 luminous::render::VizStyle 一致：
-//   0 = 体积多球（默认） / 1 = 声波池 / 2 = 金丝声弦 / 3 = 声幕极光
+//   0 = 体积多球（默认） / 1 = 声场分析（真实声道能量、31 子带、俯视位置与整体定位）
+// 旧的声波池 / 金丝声弦 / 声幕极光已移除。
 
 #include <optional>
 #include <string_view>
 
 namespace lp::ui {
 
-inline constexpr int kVizStyleCount = 4;
+inline constexpr int kVizStyleCount = 2;
 
 /// 解析 LP_VIZ_STYLE 或 settings.json 里的风格名。支持数字与常见别名；
 /// 空白与大小写宽容处理，无法识别返回 std::nullopt（调用方忽略，不覆盖默认）。
@@ -30,13 +31,11 @@ inline std::optional<int> parseVizStyleToken(std::string_view token) noexcept {
   }
   const std::string_view s(buf, n);
   if (s == "0" || s == "volume" || s == "multi" || s == "multiball") return 0;
-  if (s == "1" || s == "wavepool" || s == "pool") return 1;
-  if (s == "2" || s == "strings" || s == "string") return 2;
-  if (s == "3" || s == "aurora" || s == "veil") return 3;
+  if (s == "1" || s == "analysis" || s == "analyze" || s == "field") return 1;
   return std::nullopt;
 }
 
-/// 顶栏「视图」按钮 / V 键的四态循环：体积多球 → 声波池 → 金丝声弦 → 声幕极光 → 体积多球。
+/// 顶栏「视图」按钮 / V 键的二态循环：体积多球 → 声场分析 → 体积多球。
 inline int nextVizStyle(int current) noexcept {
   if (current < 0 || current >= kVizStyleCount) return 0;
   return (current + 1) % kVizStyleCount;

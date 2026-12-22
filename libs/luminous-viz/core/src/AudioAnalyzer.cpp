@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <xmmintrin.h>
+#elif defined(__x86_64__) || defined(__i386__)
+#include <xmmintrin.h>
+#endif
 
 namespace luminous {
 namespace {
@@ -297,6 +302,21 @@ void AudioAnalyzer::reset() {
 void AudioAnalyzer::processPlanar(const float* const* channelData, int numChannels,
                                   int frames, double timestampSeconds) {
     if (!prepared_ || channelData == nullptr || frames <= 0) return;
+#if (defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))) || defined(__x86_64__) || defined(__i386__)
+    // 每线程一次：关闭非规格化数（静音段分频器 IIR 状态衰减到 subnormal 时会慢 10 倍以上）。
+    static thread_local bool ftzSet = false;
+    if (!ftzSet) { _mm_setcsr(_mm_getcsr() | 0x8040u); ftzSet = true; }
+#elif defined(__aarch64__) && defined(__GNUC__)
+    // Apple Silicon / ARMv8：FPCR FZ + DN，效果同 x86 MXCSR FTZ/DAZ。
+    static thread_local bool ftzSetArm = false;
+    if (!ftzSetArm) {
+        std::uint64_t fpcr = 0;
+        __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+        fpcr |= (1ull << 24) | (1ull << 25);
+        __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+        ftzSetArm = true;
+    }
+#endif
 
     const int nch = std::min(numChannels, numChannels_);
     if (nch <= 0) return;
@@ -843,25 +863,27 @@ void AudioAnalyzer::computeSubBands(AudioVisualData& out) {
                 const float* imB =
                     specIm_.data() + static_cast<std::size_t>(bb) * static_cast<std::size_t>(bins);
 
-                double cross = 0.0;
-                double pa = 0.0;
-                double pb = 0.0;
-                for (int k = range.loBin; k <= range.hiBin; ++k) {
-                    const double w = binWeight_[static_cast<std::size_t>(k)];
-                    const double aRe = reA[static_cast<std::size_t>(k)];
-                    const double aIm = imA[static_cast<std::size_t>(k)];
-                    const double bRe = reB[static_cast<std::size_t>(k)];
-                    const double bIm = imB[static_cast<std::size_t>(k)];
-                    cross += (aRe * bRe + aIm * bIm) * w;
-                    pa += (aRe * aRe + aIm * aIm) * w;
-                    pb += (bRe * bRe + bIm * bIm) * w;
-                }
+                // pa/pb 已在上面逐声道算好（bandRawPower = Σ|X|²·w·subBandBinNorm_），
+                // 这里只需一次互谱累加；权值对子带内部 bin 恒为 2（DC/Nyquist 不在子带内），
+                // 用 float 连续累加让编译器自动向量化（旧实现每对声道做 3 遍 double 循环，
+                // 全声道/全子带活跃时是分析线程跟不上实时的主因）。
+                float crossSum = 0.0f;
+                const float* ra = reA + range.loBin;
+                const float* ia = imA + range.loBin;
+                const float* rb = reB + range.loBin;
+                const float* ib = imB + range.loBin;
+                const int nBins = range.hiBin - range.loBin + 1;
+                for (int k = 0; k < nBins; ++k) crossSum += ra[k] * rb[k] + ia[k] * ib[k];
 
+                const double pa = bandRawPower[static_cast<std::size_t>(a)] / subBandBinNorm_;
+                const double pb = bandRawPower[static_cast<std::size_t>(bb)] / subBandBinNorm_;
                 const double denom = std::sqrt(pa * pb);
                 if (denom <= 1e-20) continue;
 
+                const double cross = static_cast<double>(crossSum) * 2.0;
                 const double corr = std::clamp(cross / denom, -1.0, 1.0);
-                const double weight = std::sqrt((pa * subBandBinNorm_) * (pb * subBandBinNorm_));
+                const double weight = std::sqrt(bandRawPower[static_cast<std::size_t>(a)] *
+                                                bandRawPower[static_cast<std::size_t>(bb)]);
                 corrWeighted += corr * weight;
                 corrWeightSum += weight;
 
@@ -1007,20 +1029,23 @@ double AudioAnalyzer::nccForChannelPair(int a, int b) const {
     const float* rb =
         channelRing_.data() + static_cast<std::size_t>(b) * static_cast<std::size_t>(config_.fftSize);
 
-    double sumA = 0.0;
-    double sumB = 0.0;
-    double sumAB = 0.0;
-    double sumAA = 0.0;
-    double sumBB = 0.0;
-    for (int i = 0; i < n; ++i) {
-        const double x = static_cast<double>(ra[static_cast<std::size_t>(i)]);
-        const double y = static_cast<double>(rb[static_cast<std::size_t>(i)]);
-        sumA += x;
-        sumB += y;
-        sumAB += x * y;
-        sumAA += x * x;
-        sumBB += y * y;
+    float sA0 = 0.0f, sA1 = 0.0f, sB0 = 0.0f, sB1 = 0.0f;
+    float sAB0 = 0.0f, sAB1 = 0.0f, sAA0 = 0.0f, sAA1 = 0.0f, sBB0 = 0.0f, sBB1 = 0.0f;
+    for (int i = 0; i < n; i += 2) {
+        const float x0 = ra[static_cast<std::size_t>(i)];
+        const float y0 = rb[static_cast<std::size_t>(i)];
+        sA0 += x0; sB0 += y0; sAB0 += x0 * y0; sAA0 += x0 * x0; sBB0 += y0 * y0;
+        if (i + 1 < n) {
+            const float x1 = ra[static_cast<std::size_t>(i + 1)];
+            const float y1 = rb[static_cast<std::size_t>(i + 1)];
+            sA1 += x1; sB1 += y1; sAB1 += x1 * y1; sAA1 += x1 * x1; sBB1 += y1 * y1;
+        }
     }
+    const double sumA = static_cast<double>(sA0) + static_cast<double>(sA1);
+    const double sumB = static_cast<double>(sB0) + static_cast<double>(sB1);
+    const double sumAB = static_cast<double>(sAB0) + static_cast<double>(sAB1);
+    const double sumAA = static_cast<double>(sAA0) + static_cast<double>(sAA1);
+    const double sumBB = static_cast<double>(sBB0) + static_cast<double>(sBB1);
 
     const double count = static_cast<double>(n);
     const double meanA = sumA / count;

@@ -15,7 +15,11 @@ using namespace lp::theme;
 #include <vector>
 
 class LuminousVizView;
+struct VizAnalysisModel;
 class VideoPreview;
+class VideoCacheBuilder;
+class DetachedVideoWindow;
+class DetachedVizWindow;
 
 // Luminous Player 主界面：A01 欢迎/空状态 + A02 播放中主界面（v1.2 黑金）
 // M2 起：真实文件播放（FfprobeCliProbe → FfmpegCliDecoder → ic::Session → JuceAudioOutput），
@@ -70,6 +74,8 @@ private:
   void paintPresentationOverlay(juce::Graphics& g);
   // 与具体画布尺寸解耦的覆盖层绘制（GL 纹理、经典视图 overlay 组件共用）
   void paintPresentationOverlayTo(juce::Graphics& g, float w, float h);
+  // M23 声场分析仪表盘（2D 叠加层绘制在 GL 帧上）：声道能量 / 31 子带 / 位置分布 / 整体定位
+  void paintVizAnalysisOverlay(juce::Graphics& g, int w, int h, const VizAnalysisModel* am);
   void updatePresentationOverlayMode();
   void paintSphere(juce::Graphics& g, juce::Rectangle<float> area);
   // ---- A07 工程模式·分析（PRD §7.5 / §7.9：Cmd/Ctrl+Shift+E 切换）----
@@ -86,16 +92,22 @@ private:
   void skipOnboarding();
   void paintOnboardDialog(juce::Graphics& g);
   void handleOnboardClick(juce::Point<int> p);
-  // A04 播放方式对话框
+  // 设置对话框：解码引擎 / 输出扬声器布局 / 输出矩阵
   void openEngineDialog();
   void closeEngineDialog();
+  void selectEngineTab(int tab);
+  void prepareLayoutTab();
+  void leaveLayoutTab();
   void paintEngineDialog(juce::Graphics& g);
+  void paintEngineLayoutTab(juce::Graphics& g);
   void handleEngineDialogClick(juce::Point<int> p);
-  // A05 声音从哪里出来（设备与房间：目标布局 + 逐只试音 + 设备报告延迟）
-  void openRoomDialog();
-  void closeRoomDialog();
-  void paintRoomDialog(juce::Graphics& g);
-  void handleRoomDialogClick(juce::Point<int> p);
+  bool handleLayoutTabClick(juce::Point<int> p);
+  bool handleMatrixTabClick(juce::Point<int> p);
+  void beginDownmixAttenuationEdit(int row, const std::string& channel);
+  void commitDownmixEdit(bool apply);
+  juce::String platformEngineNote() const;
+  juce::String actualJocSummary(const PlayerSnapshot& s) const;
+  // 输出扬声器布局页签（设备切换 + 房间布局 + 逐只试音 + 延迟校准）
   void refreshRoomSpeakerState();
   void startRoomToneQueue(bool allSpeakers);
   bool beginRoomToneSlot(int slot);
@@ -154,6 +166,11 @@ private:
   void loadDemo();
   void openChooser();
   void goWelcome();
+  // 播放闸门：打开后等待音画资源就绪；准备期慢暗闪且不可起播，就绪后恢复金色
+  void requestTogglePlay();
+  bool isAwaitingPlayReady() const { return awaitingPlayReady_; }
+  juce::String prepHintText() const;
+  void resetPlaybackPreparation();
   // A01 最近播放：本地 JSON 持久化（最多 3 条，只保留真实存在文件）
   struct RecentEntry {
     juce::String path;
@@ -172,6 +189,25 @@ private:
   void saveSettings() const;
   void toggleVizMode();
   void toggleVideoWall();
+  // 独立窗口：视频播放 / 可视化多球（可拖到任意扩展屏并全屏）
+  void toggleVideoDetachedWindow();
+  void openVideoDetachedWindow();
+  void closeVideoDetachedWindow();
+  void toggleVizDetachedWindow();
+  void openVizDetachedWindow();
+  void reattachVizToMain();
+  void removeVizFromDetachedWindow(bool reattachToMain);
+  void toggleVizDetachedFullscreen();
+  void setMainVizVisible(bool shouldShow);
+  void paintDetachedVizChrome(juce::Graphics& g, int w, int h);
+  // 主窗声场分析（多球独立后的软件绘制路径）：静态层/数值层缓存 + 每帧只画光条与光点，
+  // 避免 22 行对象电平 + 31 子带 RTA + 声像图的成百上千字形在 UI 线程 30 Hz 软件重排（实测 ~60 ms/帧）。
+  void paintVizAnalysisOverlayFast(juce::Graphics& g, int w, int h, const VizAnalysisModel* am);
+  void buildAnalysisStaticLayer(int w, int h, const VizAnalysisModel& m, bool sourceMode,
+                                std::vector<const lp::JocSourceMeterRow*>& bedRows,
+                                std::vector<const lp::JocSourceMeterRow*>& objRows);
+  bool canDetachViz() const { return volumeViz_ && vizStyle_ == 0; }
+  bool hasVideoVisual() const { return videoFrame_.isValid() || videoWin_ != nullptr; }
   void syncVizLayout();
   void seekBy(double deltaSec);
   // A02 主音量/静音（滑杆、静音按钮、上下方向键；持久化到 settings.json）
@@ -188,9 +224,19 @@ private:
   // 中区可视化：默认「体积渲染」（复用原 Luminous 的 AudioAnalyzer + VolumeRenderer 成型方案），
   // 可切换回 M2 的「经典金球」（2D 射线视图，见 paintSphere）——两套共用同一个真实引擎数据源
   std::unique_ptr<LuminousVizView> viz_;
+  // 可视化多球独立到副窗后，主窗原位置自动切换为「声场分析」：纯 2D 软件绘制视图，
+  // 不创建第二个 OpenGL 上下文，避免双 GL 窗口在 2 核/核显机器上互相抢资源导致分析滞后。
+  std::unique_ptr<LuminousVizView> analysisView_;
+  juce::Image analysisStatic_;   // 静态背景/面板/固定标签（UI 线程独占）
+  juce::Image analysisValues_;   // 动态数值文字层，低频刷新（约 3–4 Hz）
+  int analysisStaticW_ = 0, analysisStaticH_ = 0;
+  juce::uint64 analysisStaticKey_ = 0;
+  double analysisValuesMs_ = 0.0;
+  bool analysisValuesHadSignal_ = false;
   // M6 视频预览：左栏 232×232 动态封面（以音频主时钟同步，不改变中区可视化布局）
   std::unique_ptr<VideoPreview> videoPreview_;
-  juce::Image videoFrame_;
+  std::unique_ptr<VideoCacheBuilder> cacheBuilder_; // 渐进式视频缓存（片头就绪后可继续后台补齐）
+    juce::Image videoFrame_;
   uint64_t videoSeq_ = 0;
   std::unique_ptr<PresentationOverlay> overlay_;
   bool volumeViz_ = true;
@@ -207,19 +253,26 @@ private:
   juce::String engToast_;
   juce::Rectangle<int> engBackRect_;
   juce::Rectangle<int> gearRect_;
-  juce::Rectangle<int> dlgCardRect_[3], dlgApplyRect_, dlgCancelRect_;
+  juce::Rectangle<int> backBtnRect_;
+  juce::Rectangle<int> engineTabRects_[3], engineCloseRect_; // 页签：0 解码引擎 / 1 输出扬声器布局 / 2 输出矩阵
+  int engineDlgTab_ = 0;
   bool engineDlg_ = false;
-  ic::EnginePreference engineChoice_ = ic::EnginePreference::Auto;
-  // A05 设备与房间对话框状态
-  bool roomDlg_ = false;
-  int roomChoice_ = 4; // 0=2.0 1=5.1 2=7.1 3=5.1.4 4=7.1.4；自定义（5）仅提示待开放
+  bool layoutTabPrepared_ = false;
+  // 输出矩阵页签：Downmix To ST 开关 + 各渲染声道 ST 目标/衰减量编辑
+  juce::Rectangle<int> downmixToggleRect_;
+  std::array<juce::Rectangle<int>, 12> downmixTargetRects_{};
+  std::array<juce::Rectangle<int>, 12> downmixAttenRects_{};
+  int downmixRowCount_ = 0;
+  juce::TextEditor downmixEditor_;
+  juce::String downmixEditChannel_;
+  int downmixEditRow_ = -1;
+  // 输出扬声器布局页签状态（与首次引导复用 roomChoice_ / 试音队列 / roomSlotRoutable_）
+  int roomChoice_ = 4; // 0=2.0 1=5.1 2=7.1 3=5.1.4 4=7.1.4
   // M8 首次引导状态（与 A05 复用 roomChoice_ / 试音队列 / roomSlotRoutable_）
   bool onboardDlg_ = false;
   bool firstRunDone_ = false;
   int onboardStep_ = 0;    // 0 从哪出声音 / 1 逐只试音 / 2 完成
   int onboardChoice_ = 2;  // 0 耳机 2.0 / 1 电视 5.1 / 2 多只音箱 7.1.4
-  int onboardEngineChoice_ = 0; // 0 自动 / 1 沉浸渲染 Engine A / 2 系统渲染 Engine B
-  std::array<juce::Rectangle<int>, 3> onboardEngineRect_{};
   std::array<juce::Rectangle<int>, 3> onboardOptRect_{};
   juce::Rectangle<int> onboardPrevRect_, onboardNextRect_, onboardSkipRect_, onboardToneStartRect_;
   bool roomSlotRoutable_[12] = {};
@@ -230,8 +283,8 @@ private:
   size_t roomToneQueueIdx_ = 0;
   juce::String roomNotice_;
   juce::String roomStatus_;
-  juce::Rectangle<int> roomBtnRect_, roomCardRect_[6], roomSpeakerRect_[12];
-  juce::Rectangle<int> roomStartRect_, roomRecalRect_, roomApplyRect_, roomCancelRect_;
+  juce::Rectangle<int> roomCardRect_[6], roomSpeakerRect_[12];
+  juce::Rectangle<int> roomStartRect_, roomRecalRect_, roomApplyRect_;
   std::vector<ic::AudioDeviceInfo> outputDevices_;
   bool outputDeviceMenuOpen_ = false;
   std::vector<juce::Rectangle<int>> outputDeviceItemRects_;
@@ -286,6 +339,13 @@ private:
   int engPage_ = 0; // 0 = A07 分析，1 = A08 通道映射
   // GL 线程读：演示模式且处于体积渲染时，由 LuminousVizView 把覆盖层文字合成进 GL 帧
   std::atomic<bool> glOverlayActive_{false};
+  std::atomic<bool> analysisOverlayActive_{false};
+  // 独立窗口状态
+  std::unique_ptr<DetachedVideoWindow> videoWin_;
+  std::unique_ptr<DetachedVizWindow> vizWin_;
+  bool vizDetached_ = false;
+  std::atomic<bool> vizDetachedFullscreen_{false};
+  std::atomic<bool> detachedChromeActive_{false};
   // 演示模式文字快照：GL 线程不能裸读消息线程正在改写的 juce::String，统一经锁拷贝
   struct PresentationModel {
     double posSec = 0.0;
@@ -302,6 +362,23 @@ private:
   bool cursorHidden_ = false;
   juce::Point<float> lastMouseScreenPos_;
   bool playing_ = false;
+  // 打开文件后不自动起播：并行准备音频头段与视频首帧，全部就绪后由用户按播放键同步启动
+  bool awaitingPlayReady_ = false; // 准备中：播放键暗闪并锁定
+  bool playReady_ = false;         // 音画均就绪，可同步起播（播放键常态金色）
+  bool audioPrepared_ = false;
+  bool videoPrepared_ = false;
+  bool vizPrepared_ = false;      // 可视化首帧已渲染（静态房间可见后才放行播放键）
+  bool videoHeadPending_ = false;
+  bool videoPreviewMounted_ = false;
+  bool playbackStartedOnce_ = false;
+  double videoHeadProgress_ = 0.0;
+  double playBufferStartMs_ = 0.0;
+  double videoHeadStartMs_ = 0.0;
+  int videoHeadLastFrames_ = -1;
+  double videoHeadLastAdvanceMs_ = 0.0;
+  double videoPreviewStartMs_ = 0.0;
+  double lastPulseRepaintMs_ = 0.0;
+  double lastMeterRepaintMs_ = 0.0;
   bool dragOver_ = false;
   int focusIdx_ = -1; // 当前 Tab 焦点控件序号（-1 = 不显示焦点环）
   std::array<float, 3> energy_{}; // 平滑后的声场能量重心（M8 文字摘要）
@@ -329,10 +406,11 @@ private:
   juce::String hintText_{""};
   juce::String stateText_{"IDLE"};
   juce::String layoutText_{"7.1.4"};
-  juce::String engineLabel_{U8("沉浸渲染")};
+  juce::String engineLabel_{U8("Luminous 自研渲染")};
   // M3 JOC 状态（左栏状态卡）
   juce::String jocMode_;
   juce::String jocMessage_;
+  juce::String jocRenderSummary_;
   juce::String jocPrepareStatus_;
   juce::String jocError_;
   juce::String jocRenderMode_;
@@ -361,6 +439,7 @@ private:
   std::vector<RecentEntry> recent_;
   std::array<juce::Rectangle<int>, 3> recentRects_{};
   juce::Rectangle<int> vizToggleRect_, videoWallRect_, vizRect_;
+  juce::Rectangle<int> vizPopBtnRect_, videoPopBtnRect_;
   juce::Rectangle<int> topFullRect_, ctrlFullRect_;
   std::unique_ptr<juce::FileChooser> chooser_;
 };

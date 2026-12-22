@@ -98,11 +98,13 @@ inline GlVec3 crossGl(const GlVec3& a, const GlVec3& b) noexcept {
 
 /// 同一只扬声器的所有频段共享一条射线：距离只由电平决定，低电平频段又
 /// 全部钳在音箱前的 far 锚点，于是叠成一条「隐形的信号线」。这里按频带
-/// 种子给球心一点确定性的散布，但**方向必须保持不变**：侧向偏移只占
-/// 距离的很小比例（约 0.4%–1.4%，相当于 0.2°–0.8°），同一只扬声器发出的
-/// 所有频段在视觉上仍落在同一个方向上；主要错开的是沿射线的纵深与距离，
-/// 既不叠成一条完全重合的线，也不会让单声道语音「散成多束」。
-///   * 电平越低错开越多（越轻的声音定位越模糊）；大电平球几乎贴着原射线；
+/// 种子给球心一点确定性的散布，**方向（声像指向）保持不变，只把共线的
+/// 子带球拆成一簇可分辨的球**：当声像正对听音位（L/R 等电平居中）时，
+/// 相机视线与射线几乎重合，旧实现只有 0.4%–1.4% 的横向偏移，31 颗球
+/// 会叠成一颗死白球；现改为约 10%–14% 的横向散布（约为单颗球直径的
+/// 2–3 倍，仍远小于房间/前墙尺度，不会让声像看起来偏离扬声器），并保留
+/// 沿射线的纵深错开，侧射与正对都能看清多球。
+///   * 电平越低横向散布越多（越轻的声音定位越模糊）；大电平球仍收得更紧；
 ///   * 入射方向为 0（对称抵消）时不散，保持原点。
 inline GlVec3 scatterBead(const GlVec3& p, float level, float seed) noexcept {
     const float dist = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
@@ -115,16 +117,19 @@ inline GlVec3 scatterBead(const GlVec3& p, float level, float seed) noexcept {
 
     const float h1 = hash01(seed * 127.1f + 3.7f);
     const float h2 = hash01(seed * 269.5f + 1.3f);
-    const float h3 = hash01(seed * 419.2f + 7.9f);
+    const float h3 = hash01(seed * 419.2f + 12.9f);
 
     const float quiet = 1.0f - clampUnit(level);
     const float ang = 6.2831853f * h1;
-    // 侧向半径按距离成比例，但系数极小：1.2m 远处最多约 1.7cm，
-    // 与球半径同量级。方向偏差始终 < 1°。
-    const float spread = (0.004f + 0.010f * quiet) * dist;
-    // 纵深抖动只改变到听音位的距离，不改变方向。频谱平坦（如单只扬声器的
-    // 宽带噪声）时各频段电平接近，靠这段纵向错开避免叠成一个白点。
-    const float depth = (h2 - 0.5f) * (0.08f + 0.28f * quiet) * dist;
+    // 横向散布：1.2m 远处约 12–17cm，足以让共线的 31 颗子带球展开成
+    // 一簇可逐颗辨认的球（屏幕投影上约 30–45px），又不会偏离声像方向。
+    // 响段球心距离听音位只有 0.2–0.5m，按比例算出的散布会缩到 2–6cm，
+    // 31 颗球又叠回一团亮斑；因此给一个 8.5cm 的绝对下限，安静段按距离放大。
+    const float spread =
+        std::max(0.085f, (0.075f + 0.065f * (0.35f + 0.65f * quiet)) * dist);
+    // 纵深抖动只改变到听音位的距离；这里改成由 h3 独立取相位，避免和横向
+    // 散布用同一个种子导致所有球落在同一条圆环上。
+    const float depth = (h2 - 0.5f) * (0.12f + 0.30f * quiet) * dist;
     const float rad = spread * std::sqrt(h3);
     return GlVec3{p.x + (u.x * std::cos(ang) + v.x * std::sin(ang)) * rad + dir.x * depth,
                   p.y + (u.y * std::cos(ang) + v.y * std::sin(ang)) * rad + dir.y * depth,

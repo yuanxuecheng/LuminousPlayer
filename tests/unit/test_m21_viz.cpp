@@ -18,23 +18,24 @@ using Levels = std::array<float, luminous::render::kMaxSpeakers>;
 
 } // namespace
 
-TEST_CASE("M21 视图：LP_VIZ_STYLE 名称/数字解析与四态循环") {
+TEST_CASE("M21 视图：LP_VIZ_STYLE 名称/数字解析与二态循环") {
   CHECK(lp::ui::parseVizStyleToken("volume") == std::optional<int>(0));
   CHECK(lp::ui::parseVizStyleToken("0") == std::optional<int>(0));
-  CHECK(lp::ui::parseVizStyleToken("wavepool") == std::optional<int>(1));
-  CHECK(lp::ui::parseVizStyleToken(" POOL ") == std::optional<int>(1));
-  CHECK(lp::ui::parseVizStyleToken("Strings") == std::optional<int>(2));
-  CHECK(lp::ui::parseVizStyleToken("2") == std::optional<int>(2));
-  CHECK(lp::ui::parseVizStyleToken("aurora") == std::optional<int>(3));
-  CHECK(lp::ui::parseVizStyleToken("\tveil\n") == std::optional<int>(3));
+  CHECK(lp::ui::parseVizStyleToken(" MultiBall ") == std::optional<int>(0));
+  CHECK(lp::ui::parseVizStyleToken("analysis") == std::optional<int>(1));
+  CHECK(lp::ui::parseVizStyleToken(" FIELD ") == std::optional<int>(1));
+  CHECK(lp::ui::parseVizStyleToken("1") == std::optional<int>(1));
   CHECK(!lp::ui::parseVizStyleToken("").has_value());
   CHECK(!lp::ui::parseVizStyleToken("unknown").has_value());
-  CHECK(!lp::ui::parseVizStyleToken("4").has_value());
+  // 已移除的旧三套风格不再接受
+  CHECK(!lp::ui::parseVizStyleToken("wavepool").has_value());
+  CHECK(!lp::ui::parseVizStyleToken("strings").has_value());
+  CHECK(!lp::ui::parseVizStyleToken("aurora").has_value());
+  CHECK(!lp::ui::parseVizStyleToken("2").has_value());
+  CHECK(!lp::ui::parseVizStyleToken("3").has_value());
 
   CHECK(lp::ui::nextVizStyle(0) == 1);
-  CHECK(lp::ui::nextVizStyle(1) == 2);
-  CHECK(lp::ui::nextVizStyle(2) == 3);
-  CHECK(lp::ui::nextVizStyle(3) == 0);
+  CHECK(lp::ui::nextVizStyle(1) == 0);
   CHECK(lp::ui::nextVizStyle(-1) == 0);
   CHECK(lp::ui::nextVizStyle(99) == 0);
 }

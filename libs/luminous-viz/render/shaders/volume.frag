@@ -207,6 +207,7 @@ float particleStream(vec2 px, vec2 a, vec2 b, float level, float time) {
     float segLen = max(length(ab), 1.0);
     float along = clamp(dot(px - a, ab) / (segLen * segLen), 0.0, 1.0);
     float d = length(px - (a + ab * along));
+    if (d > 1.4) return 0.0; // 粒子束垂直半宽上限 1.33 px，远处直接剔除
 
     // level 是 dBFS 的线性映射：(dBFS + 60) / 60。
     // 密度按振幅 10^(dBFS/20) 变化，也就是随电平的**对数**变化：
@@ -251,6 +252,7 @@ float waveformJet(vec2 px, vec2 a, vec2 b, int speaker, float level, float time)
     vec2 nrm = vec2(-dir.y, dir.x);
     float along = clamp(dot(px - a, dir) / segLen, 0.0, 1.0);
     float signedPerp = dot(px - a, nrm);
+    if (abs(signedPerp) > 18.0) return 0.0; // 波形带半宽上限约 17 px
 
     float activity = smoothstep(0.03, 0.95, clamp(level, 0.0, 1.0));
     // 波形从扬声器向声像滚动；满电平快一点。
@@ -506,6 +508,19 @@ float frontLabel(vec2 px, vec3 ro, vec3 fwd, vec3 right, vec3 up) {
     float STEP = 0.55 * k;  // 字距（米）
     float BASE_Y = videoOn ? -1.32 : 0.55;
     float WALL_Z = uRoom.z - 0.02;
+    vec3 p00 = vec3(-2.0 * STEP, BASE_Y, WALL_Z);
+    vec3 p10 = vec3(2.0 * STEP + 0.74 * LW, BASE_Y, WALL_Z);
+    vec3 p01 = vec3(-2.0 * STEP, BASE_Y + LH, WALL_Z);
+    vec3 p11 = vec3(2.0 * STEP + 0.74 * LW, BASE_Y + LH, WALL_Z);
+    vec2 s00, s10, s01, s11;
+    if (!projectPx(p00, ro, fwd, right, up, s00) || !projectPx(p10, ro, fwd, right, up, s10) ||
+        !projectPx(p01, ro, fwd, right, up, s01) || !projectPx(p11, ro, fwd, right, up, s11))
+        return 0.0;
+    float bMinX = min(min(s00.x, s10.x), min(s01.x, s11.x)) - 3.0;
+    float bMaxX = max(max(s00.x, s10.x), max(s01.x, s11.x)) + 3.0;
+    float bMinY = min(min(s00.y, s10.y), min(s01.y, s11.y)) - 3.0;
+    float bMaxY = max(max(s00.y, s10.y), max(s01.y, s11.y)) + 3.0;
+    if (px.x < bMinX || px.x > bMaxX || px.y < bMinY || px.y > bMaxY) return 0.0;
     float acc = 0.0;
 
     for (int i = 0; i < 21; ++i) {
@@ -581,12 +596,17 @@ vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
     c[6] = vec3(-uRoom.x,  uRoom.y,  uRoom.z);
     c[7] = vec3( uRoom.x,  uRoom.y,  uRoom.z);
 
+    // 8 个房间顶点每像素只投影一次（原来 12 条边各投影两端，共 24 次投影/像素）。
+    vec2 cp[8];
+    bool ok[8];
+    for (int i = 0; i < 8; i++) ok[i] = projectPx(c[i], ro, fwd, right, up, cp[i]);
+
     const float edgeGain = 0.55;
     for (int i = 0; i < 12; i++) {
-        vec2 p0, p1;
-        if (!projectPx(c[EDGE_INDEX[i * 2]], ro, fwd, right, up, p0)) continue;
-        if (!projectPx(c[EDGE_INDEX[i * 2 + 1]], ro, fwd, right, up, p1)) continue;
-        float m = 1.0 - smoothstep(0.8, 1.8, segDistPx(px, p0, p1));
+        int ia = EDGE_INDEX[i * 2];
+        int ib = EDGE_INDEX[i * 2 + 1];
+        if (!ok[ia] || !ok[ib]) continue;
+        float m = 1.0 - smoothstep(0.8, 1.8, segDistPx(px, cp[ia], cp[ib]));
         // LuminousPlayer 暖黑金 UI：房间框线由冷青蓝改为暗铜金发丝线
         acc += vec3(0.40, 0.27, 0.13) * edgeGain * m;
     }
@@ -610,10 +630,14 @@ vec3 sceneOverlay(vec3 ro, vec3 fwd, vec3 right, vec3 up, vec2 px, float T) {
 
         int fam = familyOf(uSpeakers[s]);
         vec3 famCol = (uVizStyle == 0) ? familyColor(fam) : vizFamilyColor(fam);
-        // 箱体正面朝向房间中心（监听位 / rE 球心），而不是面向相机。
-        vec2 icon = speakerIcon(px, uSpeakers[s], ro, fwd, right, up, sPx);
-        float lit = mix(0.30, 1.0, activity);
-        acc += famCol * lit * (icon.x * 0.80 + icon.y * 0.85);
+        // 像素级包围盒剔除：图标 8 个角投影 + 12 条边 SDF 每像素非常贵，
+        // 仅对落在图标屏幕包围圆内的像素计算（绝大多数像素直接跳过）。
+        if (length(px - sp) <= sPx * 2.6 + 4.0) {
+            // 箱体正面朝向房间中心（监听位 / rE 球心），而不是面向相机。
+            vec2 icon = speakerIcon(px, uSpeakers[s], ro, fwd, right, up, sPx);
+            float lit = mix(0.30, 1.0, activity);
+            acc += famCol * lit * (icon.x * 0.80 + icon.y * 0.85);
+        }
 
         if (uVizStyle == 0 && uJetStyle != 0 && hasSrc && level > 0.01) {
             // 喷射物由用户选择：关闭 / 粒子束 / 波形体。后两者共用同一条
@@ -735,7 +759,11 @@ vec4 beadSample(int i, vec3 ro, vec3 rd, float t, float diffusion) {
     // PRD §6.9：与 ISA 相关系数挂钩——高相关（r > 0.8）时球体收缩，
     // 提示声场聚束 / 同相；反相由 main() 的红色脉冲告警。
     sigma *= mix(1.0, 0.78, smoothstep(0.80, 0.98, clamp(uCorr, -1.0, 1.0)));
-    float g = exp(-perp2 / (2.0 * sigma * sigma));
+    // 先做高斯指数阈值判断再算 exp：exp(-6.2146) = 0.002，与原 g < 0.002 早退完全等价，
+    // 但屏幕上大多数远离球心的像素可省掉一次 exp 与后续全部着色计算（核显高分辨率关键优化）。
+    float expArg = perp2 / (2.0 * sigma * sigma);
+    if (expArg > 6.2146) return vec4(0.0);
+    float g = exp(-expArg);
     if (g < 0.002) return vec4(0.0);
 
     // 呼吸只做极轻、极慢的整体起伏：真实的球不应该每秒自己闪几次。
@@ -767,21 +795,20 @@ vec3 beadLayer(vec3 ro, vec3 rd, float T, float diffusion, float t) {
     vec3 coreAcc = vec3(0.0);
     float coreA = 0.0;
 
-    // 先画次要球，再画主体球：主体永远在最上层，不会被后来的频段颗粒盖住。
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < MAX_BEADS; i++) {
-            if (i >= uBeadCount) break;
-            float focus = clamp(uBeadFocus[i], 0.0, 1.0);
-            bool subjectPass = focus >= 0.35;
-            if ((pass == 1) != subjectPass) continue;
+    // 主机端已把“次要球”排在前面、“主体球”(focus >= 0.35) 排在最后，
+    // 单遍按顺序累积即可保证主体永远在最上层（等价于原来的两遍绘制），
+    // 但每像素的球评估次数减半 —— 核显高分辨率渲染的关键优化。
+    for (int i = 0; i < MAX_BEADS; i++) {
+        if (i >= uBeadCount) break;
+        float focus = clamp(uBeadFocus[i], 0.0, 1.0);
+        bool subjectPass = focus >= 0.35;
 
-            vec4 s = beadSample(i, ro, rd, t, diffusion);
-            // 主体遍只让已累积的球遮挡 55%，即使前面已经有整簇球，
-            // 最响的那颗仍然能透出来。
-            float occlusion = 1.0 - coreA * (subjectPass ? 0.55 : 1.0);
-            coreAcc += s.rgb * max(0.0, occlusion);
-            coreA += s.a * (1.0 - coreA);
-        }
+        vec4 s = beadSample(i, ro, rd, t, diffusion);
+        // 主体球只让已累积的球遮挡 55%，即使前面已经有整簇球，
+        // 最响的那颗仍然能透出来。
+        float occlusion = 1.0 - coreA * (subjectPass ? 0.55 : 1.0);
+        coreAcc += s.rgb * max(0.0, occlusion);
+        coreA += s.a * (1.0 - coreA);
     }
 
     return coreAcc * T;

@@ -1,6 +1,7 @@
 #include "lp/ffprobe_probe.h"
 
 #include "lp/eac3_bitstream.h"
+#include "lp/executable_path.h"
 #include "lp/json.h"
 
 #include <algorithm>
@@ -130,7 +131,12 @@ bool containsCI(const std::string& hay, const std::string& needle) {
 }
 bool fileExists(const std::string& p) {
   if (p.empty()) return false;
+  // 内部路径均为 UTF-8；Windows 下必须走宽字符 API，否则含中文/非 ASCII 的路径 fopen 会失败。
+#ifdef _WIN32
+  std::FILE* f = _wfopen(toWide(p).c_str(), L"rb");
+#else
   std::FILE* f = std::fopen(p.c_str(), "rb");
+#endif
   if (!f) return false;
   std::fclose(f);
   return true;
@@ -171,6 +177,7 @@ std::string locateFfmpegExe() {
   const char* exe = "ffmpeg";
   const char sep = ':';
 #endif
+  if (const std::string bundled = lp::findAdjacentExecutable(exe); !bundled.empty()) return bundled;
   if (const char* pathEnv = std::getenv("PATH")) {
     std::stringstream ss(pathEnv);
     std::string dir;
@@ -371,6 +378,7 @@ std::string FfprobeCliProbe::locateFfprobe() {
   const char* exe = "ffprobe";
   const char* sep = ":";
 #endif
+  if (const std::string bundled = lp::findAdjacentExecutable(exe); !bundled.empty()) return bundled;
   if (const char* pathEnv = std::getenv("PATH")) {
     std::stringstream ss(pathEnv);
     std::string dir;

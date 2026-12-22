@@ -24,18 +24,19 @@ constexpr double kPi = 3.14159265358979323846;
 
 class FakeOutput : public IAudioOutput {
 public:
+  explicit FakeOutput(int channels = 12) : channels_(channels) {}
   std::vector<AudioDeviceInfo> devices() override {
     AudioDeviceInfo d;
-    d.uid = "fake-12";
-    d.name = "Fake USB 12ch";
-    d.maxOutputChannels = 12;
+    d.uid = channels_ == 2 ? "fake-2" : "fake-12";
+    d.name = channels_ == 2 ? "Fake Stereo 2ch" : "Fake USB 12ch";
+    d.maxOutputChannels = channels_;
     d.nominalSampleRate = 48000.0;
     d.isDefault = true;
     return {d};
   }
   bool open(const OutputConfig& cfg) override {
     cfg_ = cfg;
-    if (cfg_.channels <= 0) cfg_.channels = 12;
+    if (cfg_.channels <= 0) cfg_.channels = channels_;
     buf_.assign(static_cast<size_t>(cfg_.channels), std::vector<float>(1024, 0.0f));
     ptrs_.assign(static_cast<size_t>(cfg_.channels), nullptr);
     opened_ = true;
@@ -73,12 +74,49 @@ public:
   bool started() const { return started_; }
 
 private:
+  int channels_ = 12;
   OutputConfig cfg_{};
   bool opened_ = false;
   bool started_ = false;
   RenderCallback cb_;
   std::vector<std::vector<float>> buf_;
   std::vector<float*> ptrs_;
+};
+
+// 常量电平假解码器：各渲染通道输出固定 DC，便于精确核对 Downmix 线性叠加
+class ConstDecoder : public IDecoder {
+public:
+  ConstDecoder(LayoutTarget layout, int fs, double durationSec, std::vector<float> values)
+      : layout_(std::move(layout)), fs_(fs), totalFrames_(static_cast<int64_t>(durationSec * fs)),
+        values_(std::move(values)) {}
+  bool open(const MediaInfo&, const TrackInfo&, const LayoutTarget& target) override {
+    if (!target.empty()) layout_ = target;
+    return true;
+  }
+  int readFrames(float* const* planar, int maxFrames) override {
+    if (pos_ >= totalFrames_) return 0;
+    const int n = static_cast<int>(std::min<int64_t>(maxFrames, totalFrames_ - pos_));
+    for (int c = 0; c < layout_.channelCount(); ++c) {
+      if (!planar[c]) continue;
+      const float v = c < static_cast<int>(values_.size()) ? values_[static_cast<size_t>(c)] : 0.0f;
+      std::fill(planar[c], planar[c] + n, v);
+    }
+    pos_ += n;
+    return n;
+  }
+  const LayoutTarget& outputLayout() const override { return layout_; }
+  void seek(int64_t ptsUs) override {
+    pos_ = std::clamp<int64_t>(ptsUs * fs_ / 1000000, 0, totalFrames_);
+  }
+  double durationSec() const override { return static_cast<double>(totalFrames_) / fs_; }
+  int sampleRate() const override { return fs_; }
+
+private:
+  LayoutTarget layout_;
+  int fs_ = 48000;
+  int64_t totalFrames_ = 0;
+  int64_t pos_ = 0;
+  std::vector<float> values_;
 };
 
 // 12 通道假解码器：L / R 两条 997 Hz 正弦（峰值 0.25），其余静音
@@ -324,6 +362,63 @@ TEST_CASE("session / M19 Ended 重播：重启解码线程，计时推进且不�
   CHECK(s->state() == SessionState::Paused);
   REQUIRE(s->play());
   CHECK(s->state() == SessionState::Playing);
+}
+
+TEST_CASE("session / Downmix To ST：按增益混入设备 L/R，关闭恢复直通") {
+  FakeOutput out(2);
+  OpenOptions opts;
+  opts.path = "demo.mp4";
+  opts.target = makeBuiltinLayout("7.1.4");
+  auto s = Session::create(opts, &out, nullptr);
+  std::vector<float> vals(12, 0.0f);
+  vals[0] = 0.10f; // L
+  vals[1] = 0.20f; // R
+  vals[2] = 0.40f; // C
+  vals[4] = 0.30f; // Ls（测试不混入）
+  s->setDecoder(std::make_unique<ConstDecoder>(makeBuiltinLayout("7.1.4"), kFs, 2.0, vals));
+  REQUIRE(s->open());
+
+  std::vector<float> gl(12, 0.0f), gr(12, 0.0f);
+  gl[0] = 1.0f;
+  gr[1] = 1.0f;
+  gl[2] = gr[2] = 0.5f;
+  s->setStereoDownmix(true, gl, gr);
+  REQUIRE(s->play());
+  float pL = 0.0f, pR = 0.0f;
+  for (int i = 0; i < 40; ++i) {
+    const auto pk = out.tick(480);
+    if (pk.size() >= 2) {
+      pL = std::max(pL, pk[0]);
+      pR = std::max(pR, pk[1]);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CHECK(std::fabs(pL - 0.30f) < 0.01f); // L(0.10) + C(0.40×0.5)
+  CHECK(std::fabs(pR - 0.40f) < 0.01f); // R(0.20) + C(0.40×0.5)
+
+  // 播放中关闭 Downmix → 恢复 2.0 设备直通映射（仅 L/R，不混 C/Ls）
+  s->setStereoDownmix(false, gl, gr);
+  for (int i = 0; i < 30; ++i) {
+    const auto pk = out.tick(480);
+    if (pk.size() >= 2) {
+      pL = std::max(pL, pk[0]);
+      pR = std::max(pR, pk[1]);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  // 用新一轮峰值核对直通值
+  float qL = 0.0f, qR = 0.0f;
+  for (int i = 0; i < 10; ++i) {
+    const auto pk = out.tick(480);
+    if (pk.size() >= 2) {
+      qL = std::max(qL, pk[0]);
+      qR = std::max(qR, pk[1]);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  CHECK(std::fabs(qL - 0.10f) < 0.01f);
+  CHECK(std::fabs(qR - 0.20f) < 0.01f);
+  s->pause();
 }
 
 TEST_CASE("session / 切换引擎：强制 B 在 MKV 上给出告警") {

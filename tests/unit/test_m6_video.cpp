@@ -54,7 +54,7 @@ TEST_CASE("M6 视频同步：重启宽限期内不因首帧未到而反复重启
   CHECK(!d.restart);
 }
 
-TEST_CASE("M6 视频同步：首帧 6 秒宽限期内不杀启动中的 ffmpeg") {
+TEST_CASE("M6 视频同步：首帧慢启动给足 30 秒宽限，不在 6 秒时误杀") {
   SyncInput in;
   in.posSec = 50.00;
   in.lastUiPosSec = 49.96;
@@ -64,27 +64,80 @@ TEST_CASE("M6 视频同步：首帧 6 秒宽限期内不杀启动中的 ffmpeg")
   SyncDecision d = decideRestart(in);
   CHECK(!d.wayBehindStream);
   CHECK(!d.restart);
-  in.sinceResetMs = 6500; // 超过 6 s 仍无首帧才重启
+  in.sinceResetMs = 6500; // 旧 6 s 宽限期会在满载机器上把仍在启动的 ffmpeg 杀掉
+  d = decideRestart(in);
+  CHECK(!d.wayBehindStream);
+  CHECK(!d.restart);
+  in.sinceResetMs = 29900;
+  d = decideRestart(in);
+  CHECK(!d.restart);
+  in.sinceResetMs = 30100; // 30 s 仍无首帧才重启
   d = decideRestart(in);
   CHECK(d.wayBehindStream);
   CHECK(d.restart);
   CHECK(near(d.restartStartSec, 49.97));
 }
 
-TEST_CASE("M6 视频同步：已出帧后解码跟不上（读帧位置落后 >1.5 s）才重启") {
+TEST_CASE("M6 视频同步：首次 UI 采样就落后（UI 被 GL 初始化阻塞）重启到当前位置") {
+  SyncInput in;
+  in.posSec = 20.224;
+  in.lastUiPosSec = -1.0; // UI 还没跑过 timerCallback
+  in.streamBaseSec = 0.0;
+  in.framesRead = 3;
+  in.sinceResetMs = 22947;
+  in.framesProgressAgeMs = 6000;
+  const SyncDecision d = decideRestart(in);
+  CHECK(d.wayBehindStream);
+  CHECK(d.restart);
+  CHECK(near(d.restartStartSec, 20.194));
+  // 启动 6 s 内正常开播（ffmpeg 已出 3 帧，只是音频时钟领先 2.7 s）不能误重启
+  in.posSec = 2.688;
+  in.framesRead = 3;
+  in.sinceResetMs = 4473;
+  in.framesProgressAgeMs = 0;
+  const SyncDecision early = decideRestart(in);
+  CHECK(!early.wayBehindStream);
+  CHECK(!early.restart);
+}
+
+TEST_CASE("M6 视频同步：已出帧后只有持续无帧进度且落后 >1.5 s 才重启") {
   SyncInput in;
   in.posSec = 2.60;
   in.lastUiPosSec = 2.57;
   in.streamBaseSec = 0.0;
   in.framesRead = 24; // 只解到 1.0 s
-  in.sinceResetMs = 6100; // 超过 6 s 启动宽限期
+  in.sinceResetMs = 13000; // 超过 6 s 启动宽限期
+  in.framesProgressAgeMs = 13000; // 超过 12 s 没有任何新帧
   SyncDecision d = decideRestart(in);
   CHECK(d.wayBehindStream);
   CHECK(d.restart);
   CHECK(near(d.restartStartSec, 2.57));
-  // 追赶快照：同样落后 1.6 s 但还在宽限期内，不重启
+  // 还在宽限期内，不重启
   in.sinceResetMs = 4800;
+  in.framesProgressAgeMs = 4800;
   d = decideRestart(in);
+  CHECK(!d.wayBehindStream);
+  CHECK(!d.restart);
+  // framesRead 仍在增长（丢帧追赶中）：即使落后也不杀正在追赶的流
+  in.sinceResetMs = 13000;
+  in.framesProgressAgeMs = 500;
+  d = decideRestart(in);
+  CHECK(!d.wayBehindStream);
+  CHECK(!d.restart);
+}
+
+TEST_CASE("M6 视频同步：暂停/播完状态不按落后重启（防止 ENDED 后空转）") {
+  SyncInput in;
+  in.posSec = 110.88;
+  in.lastUiPosSec = 110.85;
+  in.streamBaseSec = 0.0;
+  in.framesRead = 240;
+  in.sinceResetMs = 20000;
+  in.framesProgressAgeMs = 20000;
+  in.playing = false;
+  const SyncDecision d = decideRestart(in);
+  CHECK(!d.bigJump);
+  CHECK(!d.beforeStream);
   CHECK(!d.wayBehindStream);
   CHECK(!d.restart);
 }

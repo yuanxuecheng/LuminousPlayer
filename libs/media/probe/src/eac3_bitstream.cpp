@@ -7,8 +7,31 @@
 #include <functional>
 #include <string>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace lp {
 namespace {
+
+#ifdef _WIN32
+// 内部路径为 UTF-8：宽字符打开，支持含中文/空格等路径的 dec3 盒解析。
+std::FILE* openUtf8File(const std::string& path, const wchar_t* mode) {
+  if (path.empty()) return nullptr;
+  const int n = MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+  if (n <= 0) return nullptr;
+  std::wstring w(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(), n);
+  return _wfopen(w.c_str(), mode);
+}
+#else
+std::FILE* openUtf8File(const std::string& path, const char* mode) {
+  return path.empty() ? nullptr : std::fopen(path.c_str(), mode);
+}
+#endif
 
 // MSB-first 位读取器（E-AC-3 / EC3SpecificBox 均按 MSB-first 打包）
 class BitReader {
@@ -423,7 +446,11 @@ bool parseEc3SpecificBox(const std::uint8_t* data, std::size_t size, Ec3Dec3Box&
 
 int findDec3BoxesInMp4(const std::string& path, std::vector<Ec3Dec3Box>& out) {
   out.clear();
-  std::FILE* f = std::fopen(path.c_str(), "rb");
+#ifdef _WIN32
+  std::FILE* f = openUtf8File(path, L"rb");
+#else
+  std::FILE* f = openUtf8File(path, "rb");
+#endif
   if (!f) return 0;
   bool ok = false;
   std::uint8_t hdr[16];
@@ -464,7 +491,11 @@ int findDec3BoxesInMp4(const std::string& path, std::vector<Ec3Dec3Box>& out) {
 
 int findEac3CodecPrivatesInMkv(const std::string& path, std::vector<std::vector<std::uint8_t>>& out) {
   out.clear();
-  std::FILE* f = std::fopen(path.c_str(), "rb");
+#ifdef _WIN32
+  std::FILE* f = openUtf8File(path, L"rb");
+#else
+  std::FILE* f = openUtf8File(path, "rb");
+#endif
   if (!f) return 0;
 
   auto readAt = [f](long off, std::uint8_t* dst, std::size_t n) -> bool {

@@ -407,6 +407,15 @@ void JuceAudioOutput::audioDeviceIOCallbackWithContext(const float* const*, int,
     static SetThreadDescFn setThreadDesc = reinterpret_cast<SetThreadDescFn>(reinterpret_cast<void*>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
     if (setThreadDesc) setThreadDesc(GetCurrentThread(), L"lp-audio");
+    if (std::getenv("LP_THREAD_LOG")) {
+      if (const char* tmp = std::getenv("TEMP")) {
+        std::string p = std::string(tmp) + "\\lp_thread_ids.log";
+        if (FILE* f = std::fopen(p.c_str(), "a")) {
+          std::fprintf(f, "lp-audio %lu\n", static_cast<unsigned long>(GetCurrentThreadId()));
+          std::fclose(f);
+        }
+      }
+    }
   }
 #endif
   // M16 回环校准扫频优先（独立于 Session 与主音量/静音；所有物理输出通道同发单声道扫频）

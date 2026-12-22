@@ -7,12 +7,21 @@
 #include <ic/backend.h>
 #include <ic/meter_frame.h>
 #include <ic/types.h>
+#include <lp/joc_source_meter.h>
 
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
+
+// 播放端 Downmix To ST 的单条渲染声道路由：target 0=关闭 1=L 2=R 3=L+R；
+// attenuationDb 为衰减量（dB，0=不衰减，越大混入 ST 越小）。
+struct StereoDownmixRowSnapshot {
+  std::string channel;
+  int target = 0;
+  float attenuationDb = 0.0f;
+};
 
 // 应用侧播放引擎门面：probe → FfmpegCliDecoder → ic::Session → JuceAudioOutput（无设备时回退 Mock）
 // 界面只读取 PlayerSnapshot，不直接触碰 Session 线程与回调。
@@ -49,6 +58,10 @@ struct PlayerSnapshot {
   std::string hint;       // 告警/提示（如设备声道不足导致部分通道未输出）
   uint64_t underrunFrames = 0;
   bool allRouted = true;
+  // Downmix To ST（输出矩阵页签）：开启后所有渲染声道按目标与衰减量混入设备 ST L/R。
+  bool downmixEnabled = false;
+  bool downmixAvailable = true;
+  std::vector<StereoDownmixRowSnapshot> downmixRoutes;
   // M3 JOC：""（普通）/ "openjoc"（OpenJOC 渲染）/ "bed-fallback"（仅 bed 声道床降级）
   std::string jocMode;
   std::string jocMessage;
@@ -145,6 +158,11 @@ public:
   // M13 输出设备选择：枚举/切换真实输出设备；切换时安全重开当前会话并保持位置（与应用布局一致：保持暂停）
   std::vector<ic::AudioDeviceInfo> outputDevices(bool rescan = false);
   bool setOutputDevice(const std::string& uid, std::string* message = nullptr);
+  // Downmix To ST：开关、单个渲染声道的目标（0=关闭 1=L 2=R 3=L+R）与衰减量（dB，0..60）。
+  // 设置立即作用于当前会话输出（无会话时记住，下次打开文件生效），并随应用设置持久化。
+  bool setStereoDownmixEnabled(bool enabled, std::string* message = nullptr);
+  bool setStereoDownmixTarget(const std::string& channelName, int target);
+  bool setStereoDownmixAttenuationDb(const std::string& channelName, float attenuationDb);
   bool canTestSpeakerSlot(int slot, std::string* reason = nullptr) const;
   bool startSpeakerTone(int slot, double durationSec = 1.1, std::string* reason = nullptr);
   void stopSpeakerTone();
@@ -170,6 +188,10 @@ public:
   // A07 工程模式用：最近一帧 ISA MeterFrame，已按 12 槽位（L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr）
   // 重排：rmsDb/peakDb/corr(12×12 上三角) 与 snapshot().rmsDb 槽位一致；未映射槽位保持静音/0。
   ic::MeterFrame latestSlotMeter() const;
+
+  // DD+JOC 源侧电平：LP-JOC 内核逐 AU 计算出的 OAMD 声床/对象电平与位置（非 7.1.4 输出槽位混音）。
+  // 非 LP-JOC 文件或尚未就绪时 valid=false。
+  lp::JocSourceMeterFrame jocSourceMeters() const;
 
 private:
   struct Impl;
