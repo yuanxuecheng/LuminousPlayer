@@ -65,10 +65,12 @@ jobs:
 
       - name: Build
         run: |
+          set -o pipefail
           cmake --build build/macos --config Release -j 4 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Unit tests
         run: |
+          set -o pipefail
           ctest --test-dir build/macos -C Release --output-on-failure 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
       - name: Locate and finalize app bundle

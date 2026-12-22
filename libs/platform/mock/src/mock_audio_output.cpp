@@ -5,6 +5,8 @@
 
 namespace lp {
 
+MockAudioOutput::MockAudioOutput() : MockAudioOutput(Options{}) {}
+
 MockAudioOutput::MockAudioOutput(Options opts) : realtime_(opts.realtime) {
   devices_ = std::move(opts.devices);
   if (devices_.empty()) {

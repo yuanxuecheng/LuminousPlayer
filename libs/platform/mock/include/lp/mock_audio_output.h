@@ -23,7 +23,8 @@ public:
   };
   using Sink = std::function<void(const float* const* planar, int channels, int frames)>;
 
-  explicit MockAudioOutput(Options opts = {});
+  MockAudioOutput();
+  explicit MockAudioOutput(Options opts);
   ~MockAudioOutput() override;
 
   std::vector<ic::AudioDeviceInfo> devices() override { return devices_; }
