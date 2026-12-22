@@ -93,6 +93,34 @@ cmake --build build/windows-gui --config Debug --target LuminousPlayer lp_audio_
 
 也可直接使用预设：`cmake --preset windows-vs` / `cmake --preset windows-vs-gui`。
 
+## 构建与打包（macOS Apple Silicon · arm64）
+
+macOS 版与 Windows PC 版共用同一份源码（同一分支 `macos-port` 即当前完整桌面版），通过 GitHub Actions `macos-15`（Apple Silicon，Xcode 16.4）构建并产出可分发 `.dmg` / `.zip`。工作流：`.github/workflows/macos.yml`。
+
+```bash
+# 本地 macOS 上手动构建（与 CI 等价；需先安装 Xcode CLT、CMake ≥ 3.28）
+git clone --depth 1 --branch 8.0.4 --single-branch https://github.com/juce-framework/JUCE.git libs/third_party/JUCE
+# 下载 OpenJOC 0.22.1 aarch64-apple-darwin 包并解压到：
+#   libs/third_party/_deps/openjoc/bin/   （得到 openjoc-0.22.1-aarch64-apple-darwin/{include,lib,bin}）
+# 下载静态 ffmpeg/ffprobe（darwin-arm64）到任意目录 <TOOLS>，例如：
+#   https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64
+#   https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-arm64
+
+cmake -S . -B build/macos -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+  -DLP_BUILD_TESTS=ON -DLP_BUILD_CLI=ON -DLP_BUILD_GUI=ON -DLPJOC_BUILD_TESTS=ON \
+  -DLP_BUNDLED_TOOLS_DIR=<TOOLS>
+cmake --build build/macos --config Release -j 4
+ctest --test-dir build/macos -C Release --output-on-failure
+
+APP="build/macos/apps/LuminousPlayer/LuminousPlayer_artefacts/Release/Luminous Player.app"
+CLI_ROOT="$(find libs/third_party/_deps/openjoc/bin -maxdepth 2 -type d -name 'openjoc-0.22.1-*' | head -n 1)"
+bash scripts/macos/finalize_bundle.sh "$APP" "<TOOLS>" "$CLI_ROOT"
+# 产物：Luminous Player.app（内含 ffmpeg/ffprobe、OpenJOC dylib 与 CLI 兜底、@rpath 修复、ad-hoc 签名）
+```
+
+说明：当前为 **ad-hoc 签名**（无 Apple Developer ID、无公证）。首次在 Mac 打开时若被 Gatekeeper 拦截，请右键应用 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`。输出为 Apple Silicon（arm64）原生产物，不支持 Intel x64。
+
 ## lp-cli
 
 ```powershell

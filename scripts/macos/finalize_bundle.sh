@@ -34,10 +34,14 @@ if [ -n "$OPENJOC_CLI_ROOT" ] && [ -d "$OPENJOC_CLI_ROOT" ]; then
     chmod +x "$MACOS_DIR/bin/openjoc"
     if [ -d "$OPENJOC_CLI_ROOT/lib" ]; then
       mkdir -p "$MACOS_DIR/lib"
-      cp -a "$OPENJOC_CLI_ROOT/lib/." "$MACOS_DIR/lib/"
+      # 只拷运行时 dylib；静态库 *.a 不是运行所需，且会破坏整包 codesign 校验
+      find "$OPENJOC_CLI_ROOT/lib" -maxdepth 1 -type f -name '*.dylib' -exec cp -f {} "$MACOS_DIR/lib/" \;
+      find "$OPENJOC_CLI_ROOT/lib" -maxdepth 1 -type l -name '*.dylib' -exec cp -a {} "$MACOS_DIR/lib/" \;
     fi
   fi
 fi
+# 清理历史遗留静态库，确保 app 内没有未签名的 .a
+find "$APP/Contents" -type f -name '*.a' -delete 2>/dev/null || true
 
 # 3) 规范化 OpenJOC C ABI dylib 的 install_name 与引用，确保 app 内 @rpath 可解析
 normalize_dylib() {

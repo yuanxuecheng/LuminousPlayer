@@ -52,13 +52,19 @@ private:
       setResizeLimits(1024, 600, 3840, 2160);
       const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
       const juce::Rectangle<int> area = display ? display->userArea : juce::Rectangle<int>(0, 0, 1440, 900);
-      constexpr int frameW = 16, frameH = 39; // 原生边框 8×2 + 标题栏 39（setBounds 以内容区计）
+      // macOS 原生标题栏不占内容区左右边，标题栏约 28 px；Windows 原生边框 8×2 + 标题栏 31
+#if JUCE_MAC
+      constexpr int frameSide = 0, titleH = 28;
+#else
+      constexpr int frameSide = 8, titleH = 31;
+#endif
+      constexpr int frameW = frameSide * 2; // setBounds 以内容区计
       const int contentW = juce::jlimit(1024, 1440, area.getWidth() - frameW - 4);
-      const int contentH = juce::jlimit(600, 900, area.getHeight() - frameH - 4);
-      const int outerW = contentW + frameW, outerH = contentH + frameH;
-      // setBounds 以内容区左上角定位：加上原生左边框 8 / 标题栏 31，保证外框完整落在工作区内
-      setBounds(area.getX() + (area.getWidth() - outerW) / 2 + frameW / 2,
-                area.getY() + (area.getHeight() - outerH) / 2 + 31, contentW, contentH);
+      const int contentH = juce::jlimit(600, 900, area.getHeight() - titleH - 4);
+      const int outerW = contentW + frameW, outerH = contentH + titleH;
+      // setBounds 以内容区左上角定位：跳过左侧边框与标题栏，保证外框完整落在工作区内
+      setBounds(area.getX() + (area.getWidth() - outerW) / 2 + frameSide,
+                area.getY() + (area.getHeight() - outerH) / 2 + titleH, contentW, contentH);
       setVisible(true);
     }
     // 由命令行传入文件或 --demo 时直接进入播放页；否则保持欢迎页
