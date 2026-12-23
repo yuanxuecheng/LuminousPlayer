@@ -81,6 +81,19 @@ elseif(WIN32)
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LuminousPlayer>/fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${LP_BUNDLED_FONTS_DIR}" "$<TARGET_FILE_DIR:LuminousPlayer>/fonts"
     COMMENT "Copy bundled fonts next to Luminous Player executable")
+  # Windows：把 FFmpeg/FFprobe 及其共享 DLL 一并复制到 exe 目录，用户无需自行安装或配置 PATH。
+  if(LP_BUNDLED_TOOLS_DIR AND EXISTS "${LP_BUNDLED_TOOLS_DIR}/ffmpeg.exe")
+    add_custom_command(TARGET LuminousPlayer POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LP_BUNDLED_TOOLS_DIR}/ffmpeg.exe" "$<TARGET_FILE_DIR:LuminousPlayer>/ffmpeg.exe"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LP_BUNDLED_TOOLS_DIR}/ffprobe.exe" "$<TARGET_FILE_DIR:LuminousPlayer>/ffprobe.exe"
+      COMMENT "Copy bundled ffmpeg/ffprobe next to Luminous Player executable")
+    file(GLOB LP_BUNDLED_WIN_DLLS "${LP_BUNDLED_TOOLS_DIR}/*.dll")
+    foreach(lp_dll IN LISTS LP_BUNDLED_WIN_DLLS)
+      add_custom_command(TARGET LuminousPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${lp_dll}" "$<TARGET_FILE_DIR:LuminousPlayer>"
+        COMMENT "Copy bundled FFmpeg runtime DLL")
+    endforeach()
+  endif()
 endif()
 
 target_sources(LuminousPlayer PRIVATE

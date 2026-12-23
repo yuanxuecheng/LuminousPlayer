@@ -1,0 +1,128 @@
+name: Windows CI (x64)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches:
+      - macos-port
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Runner info
+        shell: pwsh
+        run: |
+          cmake --version
+          git --version
+          if (Test-Path 'C:\Program Files\7-Zip\7z.exe') { '7zip=yes' } else { '7zip=no' }
+
+      - name: Fetch JUCE 8.0.4
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 8.0.4 --single-branch https://github.com/juce-framework/JUCE.git libs/third_party/JUCE
+          if ($LASTEXITCODE -ne 0) { throw 'JUCE clone failed' }
+
+      - name: Fetch bundled FFmpeg (LGPL shared win64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-lgpl-shared.zip'
+          curl.exe -L --fail --retry 4 --retry-delay 3 -o $zip 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg download failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $seven = 'C:\Program Files\7-Zip\7z.exe'
+          if (Test-Path -LiteralPath $seven) {
+            & $seven x -y "-o$dest" $zip | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw '7z extract failed' }
+          } else {
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          }
+          $tools = (Get-ChildItem -LiteralPath $dest -Recurse -Filter 'ffmpeg.exe' -File | Select-Object -First 1).DirectoryName
+          if (-not $tools -or -not (Test-Path -LiteralPath (Join-Path $tools 'ffprobe.exe'))) { throw 'ffmpeg/ffprobe not found in downloaded archive' }
+          $toolsEnv = $tools -replace '\\', '/'
+          "LP_TOOLS_DIR=$toolsEnv" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $tools 'ffmpeg.exe') -version | Select-Object -First 1
+          & (Join-Path $tools 'ffprobe.exe') -version | Select-Object -First 1
+          (Get-ChildItem -LiteralPath $tools -Filter '*.dll' -File | Measure-Object).Count | ForEach-Object { "ffmpeg_dll_count=$_" }
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build/windows -G "Visual Studio 17 2022" -A x64 `
+            -DLP_BUILD_GUI=ON -DLP_BUILD_TESTS=ON -DLP_BUILD_CLI=ON -DLPJOC_BUILD_TESTS=ON `
+            "-DLP_BUNDLED_TOOLS_DIR=$env:LP_TOOLS_DIR"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build/windows --config Release --target LuminousPlayer lp-cli lp_unit_tests -- /m:4 /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build/windows -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inno = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          curl.exe -L --fail --retry 4 --retry-delay 3 -o $inno 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup download failed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          $p = Start-Process -FilePath $inno -ArgumentList '/VERYSILENT', '/CURRENTUSER', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed: $($p.ExitCode)" }
+          $iscc = Join-Path $dir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "ISCC.exe missing after install: $iscc" }
+          "LP_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package portable zip and installer
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/windows/package.ps1 `
+            -ReleaseDir 'build/windows/apps/LuminousPlayer/LuminousPlayer_artefacts/Release' `
+            -ToolsDir $env:LP_TOOLS_DIR `
+            -OutDir 'dist/windows' `
+            -IsccPath $env:LP_ISCC `
+            -Version '0.2.0'
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+
+      - name: Verify staged runtime with clean PATH
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path 'dist/windows/staging').Path
+          $oldPath = $env:PATH
+          try {
+            $env:PATH = 'C:\Windows\System32;C:\Windows'
+            & "$stage\ffmpeg.exe" -version | Select-Object -First 1
+            if ($LASTEXITCODE -ne 0) { throw 'Staged ffmpeg.exe failed with clean PATH' }
+            & "$stage\ffprobe.exe" -version | Select-Object -First 1
+            if ($LASTEXITCODE -ne 0) { throw 'Staged ffprobe.exe failed with clean PATH' }
+          } finally {
+            $env:PATH = $oldPath
+          }
+          $dlls = Get-ChildItem -LiteralPath $stage -Filter '*.dll' -File
+          "staged_dll_count=$($dlls.Count)"
+          if ($dlls.Count -lt 5) { throw 'Bundled FFmpeg runtime DLLs missing in staging' }
+          if (-not (Test-Path 'dist/windows/LuminousPlayer-Setup-x64.exe')) { throw 'Installer missing' }
+          if (-not (Test-Path 'dist/windows/LuminousPlayer-Windows-x64-portable.zip')) { throw 'Portable zip missing' }
+          Get-ChildItem 'dist/windows' -File | Where-Object { $_.Name -match 'LuminousPlayer-(Setup|Windows)' } | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuminousPlayer-Windows-x64
+          path: |
+            dist/windows/LuminousPlayer-Setup-x64.exe
+            dist/windows/LuminousPlayer-Windows-x64-portable.zip
+          if-no-files-found: error

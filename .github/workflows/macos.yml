@@ -2,6 +2,7 @@ name: macOS CI (arm64)
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches:
       - macos-port
@@ -133,6 +134,16 @@ jobs:
           path: ${{ runner.temp }}/gui_smoke
           if-no-files-found: ignore
 
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuminousPlayer-macOS-logs
+          path: |
+            ${{ runner.temp }}/build.log
+            ${{ runner.temp }}/ctest.log
+          if-no-files-found: ignore
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -140,6 +151,4 @@ jobs:
           path: |
             dist/macos/LuminousPlayer-macOS-arm64.dmg
             dist/macos/LuminousPlayer-macOS-arm64.zip
-            ${{ runner.temp }}/build.log
-            ${{ runner.temp }}/ctest.log
           if-no-files-found: error

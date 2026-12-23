@@ -26,13 +26,13 @@
 
 | 项目 | 当前实现 |
 |---|---|
-| 支持平台 | Windows 10/11 x64（VS 2026 / MSVC）与 macOS 13+ Apple Silicon arm64（GitHub Actions `macos-15` 构建 `.dmg` / `.zip`，ad-hoc 签名、无公证） |
+| 支持平台 | Windows 10/11 x64（本地 VS 2026 / MSVC，GitHub Actions `windows-latest` VS 2022）与 macOS 13+ Apple Silicon arm64（GitHub Actions `macos-15` 构建 `.dmg` / `.zip`，ad-hoc 签名、无公证）；推送 `v*` 标签由 `.github/workflows/release.yml` 自动构建双平台并发布 GitHub Release（4 个安装包 + `SHA256SUMS.txt`） |
 | 系统级空间音频解码器 | **无**（Windows PC 与 macOS 均未接入；设置页「解码引擎」如实说明） |
 | 唯一播放引擎 | Luminous 自研渲染链路（UI 显示 `Luminous 自研 · LP-JOC` / `Luminous 自研 · PCM`） |
 | JOC 对象流 + 目标 7.1.4 | 自研 **LP-JOC**：逐 AU 解码 + QMF 重建 + OAMD 对象声像，48 kHz / 12 声道逐声道独立输出（Lb/Rb、Ltf/Rtf、Ltr/Rtr 无跨声道串扰）；首次打开边渲染边播（约 2 秒头段就绪即可播，后台补齐全片），缓存 `lpjoc_<hash>_7.1.4.wav` + `.mtr` 声床/对象电平边车，再次打开秒开 |
 | JOC 对象流 + 非 7.1.4 目标 | 回退 FFmpeg 多声道 PCM 解码；界面标注「JOC 对象流 · PCM 多声道降级」，明确未做对象渲染、不代表 Atmos 最终听感 |
 | 无 JOC 音轨 | FFmpeg 多声道 PCM 解码，不做上混 |
-| 缓存与解码工具 | 外部 `ffmpeg` / `ffprobe`（`LP_FFMPEG`/`LP_FFPROBE`、应用同目录或 PATH；macOS 包内置 arm64 静态版本）；LP-JOC 为仓库内静态库，无外部 JOC 渲染依赖 |
+| 缓存与解码工具 | 外部 `ffmpeg` / `ffprobe`（`LP_FFMPEG`/`LP_FFPROBE`、应用同目录或 PATH）。Windows 安装程序与便携包随包内置 BtbN FFmpeg LGPL shared（`ffmpeg.exe` / `ffprobe.exe` + 全部运行 DLL）；macOS `.app` 内置 arm64 静态版本；用户无需自行安装或配置 PATH。LP-JOC 为仓库内静态库，无外部 JOC 渲染依赖 |
 | 打开预热 | 打开文件后不自动播放；等待音频头段、视频片头/首帧与可视化首帧预热，准备期播放键慢暗闪，就绪后恢复金色可操作 |
 | 输出设备与布局 | 真实枚举/切换输出设备（WASAPI / CoreAudio）；目标布局 2.0 / 5.1 / 7.1 / 5.1.4 / 7.1.4；声道规范顺序 `L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr`（界面显示名 Lss/Rss/Lsr/Rsr 等） |
 | 校准与路由 | 逐只 880 Hz 试音；驱动延迟 + 0.15 s 800→3200 Hz 扫频互相关声学回环校准并持久化；设置「输出矩阵」三层映射与顶部 **Downmix To ST**（逐声道目标 L / R / L+R / 关闭、衰减量 0–60 dB 可输入） |
@@ -47,9 +47,9 @@
 | 可视化方案（仅两套） | ① **体积多球**（默认，OpenGL 4.1 暖黑金房间 + 前墙透视视频 + 逐声道光团/射线/绿十字能量重心）；② **声场分析**（2D：DD+JOC 源侧 5.1 声床 / OAMD 对象实时电平、31 子带 RTA、OAMD 俯视声像分布与能量重心、整体定位/能量/扩散度；电平表与 RTA 采用 attack / hold / release 平滑；非 LP-JOC 文件回退 12 输出声道并注明）。早期设计的声波池/金丝声弦/声幕极光已移除 |
 | 独立窗口 | 视频窗与体积多球窗均可弹出独立窗口并可拖到任意扩展屏全屏（`F`）；可视化独立后主窗自动切「声场分析」；打开新文件保持独立状态；独立窗激活时空格键控制播放/暂停 |
 | 设置页（⚙） | 三页签：**解码引擎**（平台能力、唯一自研链路、当前文件实际解码/缓存状态）、**输出扬声器布局**（输出设备选择/刷新、布局预设与真实扬声器位置关系图、逐只试音、驱动延迟与回环校准、应用布局；原开屏页「声音从哪来」入口已并入本页签）、**输出矩阵**（三层通道映射 + Downmix To ST 路由/衰减） |
-| 品牌与字体 | 暖黑金圆角应用图标（参考 Owlocus 猫头鹰轮廓重绘的抽象金色猫头鹰，胸腔为声波纹理；Windows `.ico` 与 macOS `Icon.icns` 由 JUCE 从 1024 PNG 生成）；思源黑体 SC Regular / 思源宋体 SC Medium / JetBrains Mono Regular 放在 `apps/LuminousPlayer/Resources/fonts/` 随应用打包（Windows 构建同时以 RCDATA 资源嵌入 exe，并复制 `fonts/` 作为许可文本与回退；macOS `.app/Contents/Resources/fonts/`），启动时由 `lp::fonts` 直接内存加载，不依赖系统安装字体；Windows 为单 exe 可用的绿色版，macOS 为拖入即用 `.dmg/.zip`，均无需安装程序 |
+| 品牌与字体 | 暖黑金圆角应用图标（参考 Owlocus 猫头鹰轮廓重绘的抽象金色猫头鹰，胸腔为声波纹理；Windows `.ico` 与 macOS `Icon.icns` 由 JUCE 从 1024 PNG 生成）；思源黑体 SC Regular / 思源宋体 SC Medium / JetBrains Mono Regular 放在 `apps/LuminousPlayer/Resources/fonts/` 随应用打包（Windows 构建同时以 RCDATA 资源嵌入 exe，并复制 `fonts/` 作为许可文本与回退；macOS `.app/Contents/Resources/fonts/`），启动时由 `lp::fonts` 直接内存加载，不依赖系统安装字体；Windows 提供 Inno Setup 当前用户安装程序 `LuminousPlayer-Setup-x64.exe` 与免安装便携包 `LuminousPlayer-Windows-x64-portable.zip`（均含全部运行依赖），macOS 为拖入即用 `.dmg/.zip`（含全部依赖），两平台用户均无需单独安装字体或 FFmpeg |
 | 工程与辅助 | `.lumenproj`（XXH64 校验、设备/布局/映射/校准/标记）、A07 工程模式（分析/通道映射）、A03 演示全屏、首次引导与无障碍、本地滚动日志与诊断 zip、高 DPI/1024×600 紧凑布局 |
-| 许可 | JUCE 8（AGPLv3/商业）、Luminous 可视化内核（AGPLv3）、LP-JOC 自研内核、FFmpeg/FFprobe（外部调用，GPL/LGPL）、思源黑体/宋体与 JetBrains Mono（OFL 1.1）；**非 Dolby 认证产品** |
+| 许可 | JUCE 8（AGPLv3/商业）、Luminous 可视化内核（AGPLv3）、LP-JOC 自研内核、FFmpeg/FFprobe（外部调用；Windows 随包 LGPL 共享构建、macOS 随包静态构建）、思源黑体/宋体与 JetBrains Mono（OFL 1.1）；**非 Dolby 认证产品** |
 
 ---
 
