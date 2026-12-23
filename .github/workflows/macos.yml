@@ -81,7 +81,9 @@ jobs:
           export LP_VIZ_SNAPSHOT_DELAY=1.2
           "$BIN" --demo > "$OUT/stdout.log" 2>&1 &
           PID=$!
-          for i in $(seq 1 80); do
+          # Apple Software Renderer（无 GPU 的 CI runner）首次编译体积着色器可能需 20–30 秒；
+          # 等待最长 90 秒，确保 GL ready 后再过 snapshot delay 抓到帧缓冲。
+          for i in $(seq 1 360); do
             [ -f "$OUT/gl.png" ] && break
             sleep 0.25
           done
