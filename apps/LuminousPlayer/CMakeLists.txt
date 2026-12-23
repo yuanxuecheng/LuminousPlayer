@@ -47,6 +47,13 @@ set(LP_APP_COMMON_DEFS
   JUCE_APPLICATION_VERSION_STRING="0.2.0"
 )
 
+# ---- 应用图标：参考 Owlocus 猫头鹰轮廓重绘的暖黑金抽象金色猫头鹰 ----
+if(APPLE)
+  set(LP_APP_ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icons/lp_icon_mac_1024.png")
+else()
+  set(LP_APP_ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icons/lp_icon_win_1024.png")
+endif()
+
 juce_add_gui_app(LuminousPlayer
   PRODUCT_NAME "Luminous Player"
   COMPANY_NAME "Luminous"
@@ -55,9 +62,30 @@ juce_add_gui_app(LuminousPlayer
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "Luminous Player 需要访问音频输入设备以进行声学回环延迟校准。"
   HARDENED_RUNTIME_ENABLED FALSE
+  ICON_BIG "${LP_APP_ICON_BIG}"
 )
 
+# ---- 内置字体：随应用复制，运行时从应用资源目录直接加载（不依赖系统安装）----
+set(LP_BUNDLED_FONTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts")
+if(APPLE)
+  add_custom_command(TARGET LuminousPlayer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LuminousPlayer>/Resources/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${LP_BUNDLED_FONTS_DIR}"
+            "$<TARGET_BUNDLE_CONTENT_DIR:LuminousPlayer>/Resources/fonts"
+    COMMENT "Bundle bundled fonts into Luminous Player.app/Contents/Resources/fonts")
+elseif(WIN32)
+  # Windows：同样嵌入 exe 资源（单文件拷贝到新电脑也能一致渲染），同时保留 fonts 目录作为许可文本与文件回退。
+  enable_language(RC)
+  target_sources(LuminousPlayer PRIVATE Resources/fonts/lp_fonts.rc)
+  add_custom_command(TARGET LuminousPlayer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LuminousPlayer>/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${LP_BUNDLED_FONTS_DIR}" "$<TARGET_FILE_DIR:LuminousPlayer>/fonts"
+    COMMENT "Copy bundled fonts next to Luminous Player executable")
+endif()
+
 target_sources(LuminousPlayer PRIVATE
+  Source/Fonts.cpp
+  Source/Fonts.h
   Source/Main.cpp
   Source/MainComponent.cpp
   Source/MainComponent.h

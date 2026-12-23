@@ -12,6 +12,7 @@
 - **播放预热与流畅度（A）**：打开文件后不自动播放，等待音频头段、视频片头/首帧与可视化首帧预热；准备期播放键慢暗闪，就绪后恢复金色可操作。LP-JOC 首次边渲染边播缓存（开头约 2 秒 PCM 即起播，后台补齐）、视频缓存预抽取与后台线程优先级调整，改善首次打开与长时间播放流畅度。
 - **可视化精简（A）**：移除无法给出有效信息的声波池 / 金丝声弦 / 声幕极光三套方案，仅保留「体积多球」（OpenGL 4.1 暖黑金房间 + 前墙透视视频 + 逐声道光团/能量重心）与「声场分析」（2D，DD+JOC 声床/对象电平 + 31 子带 RTA + 俯视声像分布 + 整体指标）。「体积多球」补齐前墙透视视频、视频预览同步重写、HDR 泛光与暖黑金房间。
 - **文档与许可（两者）**：README 重写为当前产品规格（双端、解码链路表、可视化、设置页、独立窗、Downmix、构建与限制）；PRD 增补当前实现基线并清理旧渲染依赖；`THIRD_PARTY_NOTICES.md` 移除旧渲染器条目并注明 LP-JOC 自研；`Docs/Luminous-Player-deps`、`test-media/README.md`、`libs/lpjoc/CONTRACT.md` 同步。
+- **应用图标与跨平台字体一致化（两者）**：新增暖黑金抽象金色猫头鹰应用图标（参考 Owlocus 猫头鹰轮廓重绘，胸腔融入声波弧线；Windows 与 macOS 各自 1024 PNG，由 JUCE 生成 `.ico` / `Icon.icns`）。思源黑体 SC Regular、思源宋体 SC Medium、JetBrains Mono Regular 移入 `apps/LuminousPlayer/Resources/fonts/` 随应用打包，新增 `lp::fonts` 启动时从 macOS `.app/Contents/Resources/fonts/`、Windows 内嵌 RCDATA 资源（回退 exe 同目录 `fonts/`）直接内存加载；`Theme.h` 去除 macOS 系统字体分支，两端统一使用内置字体，新电脑无需安装任何字体即可保持一致排版，Windows 单文件 exe 也能独立一致渲染。macOS 打包脚本增加字体与 `Icon.icns` 完整性校验。
 
 ## 历史里程碑（摘要）
 

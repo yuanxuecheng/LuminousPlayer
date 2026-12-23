@@ -47,6 +47,7 @@
 | 可视化方案（仅两套） | ① **体积多球**（默认，OpenGL 4.1 暖黑金房间 + 前墙透视视频 + 逐声道光团/射线/绿十字能量重心）；② **声场分析**（2D：DD+JOC 源侧 5.1 声床 / OAMD 对象实时电平、31 子带 RTA、OAMD 俯视声像分布与能量重心、整体定位/能量/扩散度；电平表与 RTA 采用 attack / hold / release 平滑；非 LP-JOC 文件回退 12 输出声道并注明）。早期设计的声波池/金丝声弦/声幕极光已移除 |
 | 独立窗口 | 视频窗与体积多球窗均可弹出独立窗口并可拖到任意扩展屏全屏（`F`）；可视化独立后主窗自动切「声场分析」；打开新文件保持独立状态；独立窗激活时空格键控制播放/暂停 |
 | 设置页（⚙） | 三页签：**解码引擎**（平台能力、唯一自研链路、当前文件实际解码/缓存状态）、**输出扬声器布局**（输出设备选择/刷新、布局预设与真实扬声器位置关系图、逐只试音、驱动延迟与回环校准、应用布局；原开屏页「声音从哪来」入口已并入本页签）、**输出矩阵**（三层通道映射 + Downmix To ST 路由/衰减） |
+| 品牌与字体 | 暖黑金圆角应用图标（参考 Owlocus 猫头鹰轮廓重绘的抽象金色猫头鹰，胸腔为声波纹理；Windows `.ico` 与 macOS `Icon.icns` 由 JUCE 从 1024 PNG 生成）；思源黑体 SC Regular / 思源宋体 SC Medium / JetBrains Mono Regular 放在 `apps/LuminousPlayer/Resources/fonts/` 随应用打包（Windows 构建同时以 RCDATA 资源嵌入 exe，并复制 `fonts/` 作为许可文本与回退；macOS `.app/Contents/Resources/fonts/`），启动时由 `lp::fonts` 直接内存加载，不依赖系统安装字体；Windows 为单 exe 可用的绿色版，macOS 为拖入即用 `.dmg/.zip`，均无需安装程序 |
 | 工程与辅助 | `.lumenproj`（XXH64 校验、设备/布局/映射/校准/标记）、A07 工程模式（分析/通道映射）、A03 演示全屏、首次引导与无障碍、本地滚动日志与诊断 zip、高 DPI/1024×600 紧凑布局 |
 | 许可 | JUCE 8（AGPLv3/商业）、Luminous 可视化内核（AGPLv3）、LP-JOC 自研内核、FFmpeg/FFprobe（外部调用，GPL/LGPL）、思源黑体/宋体与 JetBrains Mono（OFL 1.1）；**非 Dolby 认证产品** |
 

@@ -1,0 +1,6 @@
+// Windows 资源：将三款运行字体嵌入 exe，保证单文件 exe 拷贝到未安装字体的新电脑也能一致渲染。
+#include <windows.h>
+
+101 RCDATA "SourceHanSansSC-Regular.otf"
+102 RCDATA "SourceHanSerifSC-Medium.otf"
+103 RCDATA "JetBrainsMono-Regular.ttf"

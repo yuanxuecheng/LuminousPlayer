@@ -44,6 +44,7 @@
 - `.lumenproj` 工程文件（XXH64 媒体校验、设备/布局/通道映射/校准/标记）；媒体变化时提示映射可能失效。
 - 首次引导、键盘焦点环与无障碍描述、A07 工程模式（分析 / 通道映射）、本地按天滚动日志与一键诊断打包。
 - 高 DPI 与小屏（1024×600 起）自适应紧凑布局。
+- 品牌视觉：暖黑金圆角应用图标（参考 Owlocus 猫头鹰轮廓重绘的抽象金色猫头鹰，胸腔为声波）；思源黑体 / 思源宋体 / JetBrains Mono 随应用打包并由程序直接从应用资源目录加载，不依赖用户电脑是否安装字体，Windows 与 macOS 排版一致。
 
 ### 平台状态
 
@@ -71,7 +72,7 @@ cmake --build build/windows-gui --config Release --target LuminousPlayer lp_audi
 # 产物：build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Release/Luminous Player.exe
 ```
 
-运行依赖：`ffmpeg` / `ffprobe` 在 `PATH`，或通过 `LP_FFMPEG` / `LP_FFPROBE` 指定；LP-JOC 渲染与缓存需要 `ffmpeg`。可用 `LP_VIZ_SNAPSHOT=<out.png>` 导出 GL 帧缓冲快照（`LP_VIZ_SNAPSHOT_DELAY` 延迟秒数）。
+运行依赖：`ffmpeg` / `ffprobe` 在 `PATH`，或通过 `LP_FFMPEG` / `LP_FFPROBE` 指定；LP-JOC 渲染与缓存需要 `ffmpeg`。POST_BUILD 会把 `apps/LuminousPlayer/Resources/fonts` 复制到 exe 同目录的 `fonts/`；Windows 构建同时把三款运行字体作为 RCDATA 资源嵌入 exe（`Resources/fonts/lp_fonts.rc`），运行时优先读取内嵌资源，缺失时再回退到 `fonts/` 目录。因此分发 Windows 版时即使只拷贝 `Luminous Player.exe`（不附带 `fonts/`），也能在新电脑上保持一致排版；建议随包保留 `fonts/` 以便查阅 OFL 许可文本。当前为绿色版，无需安装程序，也不需要用户安装字体。可用 `LP_VIZ_SNAPSHOT=<out.png>` 导出 GL 帧缓冲快照（`LP_VIZ_SNAPSHOT_DELAY` 延迟秒数）。
 
 ### macOS（Apple Silicon · arm64）
 
@@ -92,8 +93,10 @@ ctest --test-dir build/macos -C Release --output-on-failure
 
 APP="build/macos/apps/LuminousPlayer/LuminousPlayer_artefacts/Release/Luminous Player.app"
 bash scripts/macos/finalize_bundle.sh "$APP" "<TOOLS>"
-# 产物：Luminous Player.app（内置 ffmpeg/ffprobe，ad-hoc 签名；GitHub Actions 另打 .dmg/.zip）
+# 产物：Luminous Player.app（内置 ffmpeg/ffprobe、fonts 与金色猫头鹰图标 Icon.icns，ad-hoc 签名；GitHub Actions 另打 .dmg/.zip）
 ```
+
+说明：`apps/LuminousPlayer/Resources/fonts` 中的三款字体（思源黑体 SC Regular、思源宋体 SC Medium、JetBrains Mono Regular）随仓库跟踪并由 CMake 复制进 `.app/Contents/Resources/fonts`，应用启动时用 `Typeface::createSystemTypefaceFor` 直接加载内存数据；即使目标 Mac 未安装任何字体的排版也保持一致。`Docs/Luminous-Fonts/` 仅供 MasterGo 等设计工具使用，不是运行依赖。
 
 CI 工作流 `.github/workflows/macos.yml`（`macos-15`）自动完成 JUCE/静态 ffmpeg 拉取、配置、编译、`ctest`、bundle 整理签名与 `.dmg`/`.zip` 上传；产物名 `LuminousPlayer-macOS-arm64`。
 
@@ -122,7 +125,7 @@ pwsh scripts/gen_test_media.ps1                       # 用本机 ffmpeg 生成�
 ## 目录结构
 
 ```
-apps/LuminousPlayer/     JUCE 桌面应用（Windows/macOS 共用源码、主题、独立窗、诊断）
+apps/LuminousPlayer/     JUCE 桌面应用（Windows/macOS 共用源码、主题、独立窗、诊断；Resources/ 内置图标与字体）
 apps/lp-cli/             headless 探针/解码/工程校验/版本工具
 libs/immersive-core/     ImmersiveCore 独立内核（布局、通道映射、决策、会话、ISA 分析）
 libs/lpjoc/              自研 LP-JOC 内核（EMDF/JOC 侧信息、OAMD、QMF、对象渲染、ic 适配器）
@@ -144,7 +147,8 @@ test-media/              真实样片说明与来源（媒体本体不入库）
 - Luminous 可视化内核（原 Luminous 项目，AGPLv3）— 已在应用内改造为暖黑金房间/地板/空气
 - LP-JOC 自研渲染内核 — 本仓库自研，随应用静态链接
 - FFmpeg / FFprobe — GPLv3/LGPL（本机构建），通过外部可执行文件调用，不静态链接
-- 思源黑体 / 思源宋体、JetBrains Mono — SIL Open Font License 1.1
+- 思源黑体 / 思源宋体、JetBrains Mono — SIL Open Font License 1.1（随应用打包并由应用直接加载，不依赖系统安装）
+- 应用图标 — Luminous Player 原创暖黑金抽象猫头鹰（参考 Owlocus 猫头鹰轮廓重新设计）
 
 ## 已知限制
 
@@ -152,3 +156,4 @@ test-media/              真实样片说明与来源（媒体本体不入库）
 - macOS 产物为 arm64、ad-hoc 签名，无 Developer ID 公证；Windows 与 macOS 均未接入系统级空间音频渲染器。
 - 尚未支持 TrueHD+Atmos 对象渲染（探针仅标记 `MAYBE`，按 PCM 多声道播放）。
 - 缓存当前无自动清理机制；媒体本体不入库，需按 `test-media/README.md` 自行准备样片。
+- Windows 版为绿色版（`Luminous Player.exe` 已内嵌图标与三款运行字体，可单文件拷贝；完整分发建议附 `ffmpeg.exe`/`ffprobe.exe` 与 `fonts/` 中的 OFL 许可文本），未制作 MSI/NSIS 安装程序；macOS 版为 `.dmg` 拖入 Applications 即用（`.dmg` 是磁盘映像，不是需要安装的 pkg）。两平台均无需用户单独安装字体，也不需要安装程序。

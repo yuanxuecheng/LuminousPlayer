@@ -23,6 +23,21 @@ for t in ffmpeg ffprobe; do
   fi
 done
 
+# 1b) 校验随应用打包的字体与图标（保证在未安装字体的新电脑上排版一致）
+FONTS_DIR="$APP/Contents/Resources/fonts"
+for f in SourceHanSansSC-Regular.otf SourceHanSerifSC-Medium.otf JetBrainsMono-Regular.ttf; do
+  if [ ! -f "$FONTS_DIR/$f" ]; then
+    echo "ERROR: bundled font missing: $FONTS_DIR/$f" >&2
+    exit 1
+  fi
+done
+if [ ! -f "$APP/Contents/Resources/Icon.icns" ]; then
+  echo "ERROR: app icon missing: $APP/Contents/Resources/Icon.icns" >&2
+  exit 1
+fi
+echo "Bundled fonts: $(ls "$FONTS_DIR" | tr '\n' ' ')"
+echo "App icon: $(ls -lh "$APP/Contents/Resources/Icon.icns")"
+
 # 清理构建产物中可能混入的静态库（不参与运行，且会破坏整包 codesign 校验）
 find "$APP/Contents" -type f -name '*.a' -delete 2>/dev/null || true
 

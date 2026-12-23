@@ -64,6 +64,8 @@ bash install_macos.sh --fonts
 - macOS：`~/Library/Fonts`（当前用户，不用管理员）
 - Windows：`%LOCALAPPDATA%\Microsoft\Windows\Fonts` + 写 `HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts`
 
+**应用运行时已内置字体（仅设计工具需要系统安装）**：`apps/LuminousPlayer/Resources/fonts/` 随仓库跟踪三份运行字体（`SourceHanSansSC-Regular.otf`、`SourceHanSerifSC-Medium.otf`、`JetBrainsMono-Regular.ttf`）。Windows 构建把三款字体作为 RCDATA 资源（`lp_fonts.rc`）嵌入 exe，并同时复制到 exe 同目录 `fonts/` 作为许可文本与回退；macOS 由 CMake POST_BUILD 复制到 `.app/Contents/Resources/fonts/`。应用启动时直接从内嵌资源或目录读取并内存加载，不查询系统字体列表。因此最终用户电脑无需安装任何字体，Windows/macOS 排版保持一致；上面的系统安装步骤只服务于 MasterGo / 设计稿预览。
+
 **装完必须重启 MasterGo**，否则字体列表不刷新。
 
 ---

@@ -10,9 +10,9 @@ Luminous Player 是一个本地空间音频播放器，**不是 Dolby 认证产�
 | Luminous 可视化内核 | 源码迁入（原 Luminous 项目 commit `f69eff1`）：`libs/luminous-viz/` | AGPLv3 | `libs/luminous-viz/NOTICE.md` |
 | LP-JOC 自研渲染内核 | 本仓库自研源码（`libs/lpjoc/`），随应用静态链接；7.1.4 逐声道独立渲染 | 与项目源码一致 | `libs/lpjoc/` |
 | FFmpeg / FFprobe | 外部可执行文件，经子进程调用；不静态链接 | GPLv3（本机随附构建）；其他构建可能为 LGPL/GPL | `licenses/FFmpeg-LICENSE.txt` |
-| 思源黑体 Source Han Sans SC | 随应用加载的字体文件 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSans.txt` |
-| 思源宋体 Source Han Serif SC | 随应用加载的字体文件 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSerif.txt` |
-| JetBrains Mono | 随应用加载的字体文件 | SIL Open Font License 1.1 | `licenses/OFL-JetBrainsMono.txt` |
+| 思源黑体 Source Han Sans SC | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSans.txt` |
+| 思源宋体 Source Han Serif SC | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSerif.txt` |
+| JetBrains Mono | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-JetBrainsMono.txt` |
 
 ## 备注
 

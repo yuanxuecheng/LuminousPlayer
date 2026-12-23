@@ -1,5 +1,6 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include "Fonts.h"
 #include "MainComponent.h"
 
 class LuminousApplication final : public juce::JUCEApplication {
@@ -15,6 +16,8 @@ public:
         "Luminous Player", 1 << 20);
     juce::Logger::setCurrentLogger(logger_.get());
     juce::Logger::writeToLog("=== start ===");
+    // 先加载随应用打包的思源黑/宋与 JetBrains Mono，确保不同电脑排版一致。
+    lp::fonts::initialise();
 
     bool demo = false;
     bool classic = false;

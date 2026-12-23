@@ -1,6 +1,7 @@
 # ---- build output ----
 build/
 out/
+dist/
 cmake-build-*/
 *.user
 *.vcxproj*
@@ -30,7 +31,9 @@ Thumbs.db
 test-media/*
 !test-media/README.md
 
-# ---- 二进制设计输入（fonts shipped separately）----
+# ---- 二进制设计输入（字体随应用打包的副本除外）----
 Docs/Luminous-Fonts/
 *.ttf
 *.otf
+!apps/LuminousPlayer/Resources/fonts/*.ttf
+!apps/LuminousPlayer/Resources/fonts/*.otf

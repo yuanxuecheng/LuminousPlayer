@@ -3,6 +3,8 @@
 
 #include <unordered_map>
 
+#include "Fonts.h"
+
 // Luminous Player 设计 token（唯一真源 Docs/mastergo-design-pack/mastergo/tokens.json，v1.2 黑金）
 namespace lp::theme {
 
@@ -67,6 +69,35 @@ inline constexpr float kMinReadableBodyPx = 13.0f;
 inline constexpr float kMinReadableTitlePx = 14.0f;
 inline constexpr float kUiFontBoost = 1.06f; // 整体轻微放大，优先保证 1080p/1440 宽度下可读
 inline float readablePx(float size, float minimum) { return juce::jmax(size * kUiFontBoost, minimum); }
+inline juce::Font bundledFont(const juce::Typeface::Ptr& face, const juce::String& fallbackFamily, float size,
+                              float kerning) {
+  juce::FontOptions options = face != nullptr ? juce::FontOptions(face).withHeight(size)
+                                              : juce::FontOptions(fallbackFamily, size, juce::Font::plain);
+  return juce::Font(options.withKerningFactor(kerning));
+}
+
+inline juce::String serifFallbackFamily() {
+#if JUCE_MAC
+  return "Songti SC";
+#else
+  return "Source Han Serif SC";
+#endif
+}
+inline juce::String sansFallbackFamily() {
+#if JUCE_MAC
+  return "PingFang SC";
+#else
+  return "Source Han Sans SC";
+#endif
+}
+inline juce::String monoFallbackFamily() {
+#if JUCE_MAC
+  return "Menlo";
+#else
+  return "JetBrains Mono";
+#endif
+}
+
 inline juce::Font serif(float size, float kerning = 0.08f) {
   size = readablePx(size, kMinReadableTitlePx);
   // 字体对象缓存：paintVizAnalysisOverlay 等 30~60 Hz 软件绘制路径每帧会创建上百个同规格字体，
@@ -74,20 +105,7 @@ inline juce::Font serif(float size, float kerning = 0.08f) {
   static thread_local std::unordered_map<int, juce::Font> cache;
   const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
   if (auto it = cache.find(key); it != cache.end()) return it->second;
-  static const juce::String family = [] {
-#if JUCE_MAC
-    // macOS 原生中文字体：宋体标题（Songti SC）与黑体正文（PingFang SC）随系统内置，
-    // 避免未安装思源字体系列时回退到无衬线导致标题/正文层次丢失。
-    return juce::String("Songti SC");
-#else
-    juce::Font f(juce::FontOptions("Source Han Serif SC", readablePx(14.0f, 14.0f), juce::Font::plain));
-    if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
-      return juce::String("Noto Serif CJK SC");
-    return juce::String("Source Han Serif SC");
-#endif
-  }();
-  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
-  f = f.withExtraKerningFactor(kerning);
+  const juce::Font f = bundledFont(lp::fonts::serif(), serifFallbackFamily(), size, kerning);
   cache.emplace(key, f);
   return f;
 }
@@ -96,18 +114,7 @@ inline juce::Font sans(float size, float kerning = 0.0f) {
   static thread_local std::unordered_map<int, juce::Font> cache;
   const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
   if (auto it = cache.find(key); it != cache.end()) return it->second;
-  static const juce::String family = [] {
-#if JUCE_MAC
-    return juce::String("PingFang SC");
-#else
-    juce::Font f(juce::FontOptions("Source Han Sans SC", readablePx(14.0f, 14.0f), juce::Font::plain));
-    if (!f.getTypefaceName().containsIgnoreCase("Source Han") && !f.getTypefaceName().containsIgnoreCase("Noto"))
-      return juce::String("Noto Sans CJK SC");
-    return juce::String("Source Han Sans SC");
-#endif
-  }();
-  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
-  f = f.withExtraKerningFactor(kerning);
+  const juce::Font f = bundledFont(lp::fonts::sans(), sansFallbackFamily(), size, kerning);
   cache.emplace(key, f);
   return f;
 }
@@ -116,18 +123,7 @@ inline juce::Font mono(float size, float kerning = 0.0f) {
   static thread_local std::unordered_map<int, juce::Font> cache;
   const int key = static_cast<int>(size * 100.0f) * 100000 + static_cast<int>(kerning * 10000.0f);
   if (auto it = cache.find(key); it != cache.end()) return it->second;
-  static const juce::String family = [] {
-#if JUCE_MAC
-    return juce::String("Menlo");
-#else
-    juce::Font f(juce::FontOptions("JetBrains Mono", readablePx(14.0f, 14.0f), juce::Font::plain));
-    if (!f.getTypefaceName().containsIgnoreCase("JetBrains"))
-      return juce::String(juce::Font::getDefaultMonospacedFontName());
-    return juce::String("JetBrains Mono");
-#endif
-  }();
-  juce::Font f(juce::FontOptions(family, size, juce::Font::plain));
-  f = f.withExtraKerningFactor(kerning);
+  const juce::Font f = bundledFont(lp::fonts::mono(), monoFallbackFamily(), size, kerning);
   cache.emplace(key, f);
   return f;
 }
