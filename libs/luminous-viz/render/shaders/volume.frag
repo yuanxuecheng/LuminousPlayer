@@ -70,7 +70,9 @@ uniform float uLfeEnergy;
 // 喷射物：0 = 关闭，1 = 粒子束，2 = 波形体。新增样式只追加数值。
 uniform int   uJetStyle;
 // 逐扬声器波形（每只 16 点，按扬声器槽位平铺，-1..1）。
-uniform float uSpeakerWave[16 * 16];
+// 打成 vec4 数组上传：macOS Apple GLSL 将每个数组元素按 vec4 计入
+// MAX_FRAGMENT_UNIFORM_COMPONENTS（4096 上限），拆成 float[] 会超限导致链接失败。
+uniform vec4 uSpeakerWave[16 * 4];
 
 // 信号驱动球簇：每颗球 = 一个子带分量；个数由「活跃频段 × 分裂」决定。
 //   uBeadPos  = (xyz 中心, w 半径)
@@ -103,7 +105,8 @@ uniform int   uVizStyle;
 // 逐扬声器谱质心（0..1，低→高），用于新视图里的色温/脉冲速度微调。
 uniform float uSpeakerFreq[16];
 // 声波池：逐扬声器历史电平（每槽 32 点，0 最旧 → 31 最新，12 Hz 重采样）。
-uniform float uSpeakerHist[16 * 32];
+// 同样以 vec4 打包（每槽 8 个 vec4），规避 macOS 4096 uniform 组件的链接上限。
+uniform vec4 uSpeakerHist[16 * 8];
 uniform float uHistWindow;
 // 金丝声弦的线段由独立的 strings.vert/frag 几何 pass 叠加（避免逐像素 96 段循环），
 // 这里只画声弦视图的池面/听音珠/声像珠等解析部分。
@@ -232,6 +235,13 @@ float particleStream(vec2 px, vec2 a, vec2 b, float level, float time) {
     return lon * perp;
 }
 
+float packedComponent(vec4 v, int c) {
+    if (c == 0) return v.x;
+    if (c == 1) return v.y;
+    if (c == 2) return v.z;
+    return v.w;
+}
+
 // 逐扬声器波形：16 点线性插值。u 在 0..1 上循环。
 float sampleSpeakerWave(int speaker, float u) {
     float x = clamp(u, 0.0, 1.0) * float(WAVE_POINTS - 1);
@@ -239,7 +249,11 @@ float sampleSpeakerWave(int speaker, float u) {
     int i1 = min(i0 + 1, WAVE_POINTS - 1);
     float f = x - float(i0);
     int base = speaker * WAVE_POINTS;
-    return mix(uSpeakerWave[base + i0], uSpeakerWave[base + i1], f);
+    int a = base + i0;
+    int b = base + i1;
+    float va = packedComponent(uSpeakerWave[a >> 2], a & 3);
+    float vb = packedComponent(uSpeakerWave[b >> 2], b & 3);
+    return mix(va, vb, f);
 }
 
 // 扬声器 → 声像的「波形体」：同一条连线，由最近约 20ms 的真实 PCM
@@ -920,7 +934,11 @@ float speakerHistAt(int s, float ageSec) {
     int i1 = min(i0 + 1, HIST_SAMPLES - 1);
     float f = x - float(i0);
     int base = s * HIST_SAMPLES;
-    return mix(uSpeakerHist[base + i0], uSpeakerHist[base + i1], f);
+    int a = base + i0;
+    int b = base + i1;
+    float va = packedComponent(uSpeakerHist[a >> 2], a & 3);
+    float vb = packedComponent(uSpeakerHist[b >> 2], b & 3);
+    return mix(va, vb, f);
 }
 
 // ---------------------------------------------------------------- 声波池

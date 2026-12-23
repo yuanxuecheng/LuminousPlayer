@@ -80,7 +80,7 @@ jobs:
           export LP_VIZ_SNAPSHOT_DELAY=1.2
           "$BIN" --demo > "$OUT/stdout.log" 2>&1 &
           PID=$!
-          for i in $(seq 1 60); do
+          for i in $(seq 1 80); do
             [ -f "$OUT/gl.png" ] && break
             sleep 0.25
           done
@@ -90,9 +90,15 @@ jobs:
           cat "$LP_LOG_FILE" || true
           echo "--- stdout ---"
           cat "$OUT/stdout.log" || true
-          if [ -f "$OUT/gl.png" ]; then
-            sips -g pixelWidth -g pixelHeight "$OUT/gl.png" || true
+          if [ ! -f "$OUT/gl.png" ]; then
+            echo "::error::GL snapshot was not produced (visualization failed on macOS)"
+            exit 1
           fi
+          if grep -q "renderer initialise FAILED" "$LP_LOG_FILE"; then
+            echo "::error::OpenGL renderer initialise failed on macOS"
+            exit 1
+          fi
+          sips -g pixelWidth -g pixelHeight "$OUT/gl.png"
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
 

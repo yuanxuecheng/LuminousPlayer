@@ -815,7 +815,9 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
                                       [static_cast<std::size_t>(p)];
         }
     }
-    volumeProgram_->set1fv("uSpeakerWave", kMaxSpeakers * kWaveformPoints, waveData.data());
+    // 着色器以 vec4 打包存储（Apple GLSL 每数组元素按 vec4 占 4 个 uniform 组件），
+    // 内存布局仍是连续的 4 个 float，直接按 vec4 数量上传即可。
+    volumeProgram_->set4fv("uSpeakerWave", (kMaxSpeakers * kWaveformPoints) / 4, waveData.data());
 
     // 信号驱动球簇：pos = (xyz, 半径)，data = (能量, 频率, 种子, 分区)。
     const int beadCount = std::clamp(params.beadCount, 0, kMaxBeads);
@@ -872,8 +874,8 @@ void VolumeRenderer::render(int width, int height, double timeSeconds,
                 params.speakerHistory[static_cast<std::size_t>(i)][static_cast<std::size_t>(h)];
         }
     }
-    volumeProgram_->set1fv("uSpeakerHist", kMaxSpeakers * kSpeakerHistorySamples,
-                          histData.data());
+    volumeProgram_->set4fv("uSpeakerHist", (kMaxSpeakers * kSpeakerHistorySamples) / 4,
+                           histData.data());
     volumeProgram_->set1f("uHistWindow", params.historyWindowSec);
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
