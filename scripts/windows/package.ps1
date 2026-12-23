@@ -7,6 +7,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# 允许从 tag 传入（如 v0.2.0），安装程序与说明里统一使用不带前缀的版本号
+$Version = $Version.TrimStart('v')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ReleaseDir) { $ReleaseDir = Join-Path $RepoRoot "build\windows\apps\LuminousPlayer\LuminousPlayer_artefacts\Release" }
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "dist\windows" }
@@ -107,7 +109,7 @@ if (-not $IsccPath) {
 }
 $iss = Join-Path $RepoRoot "packaging\windows\LuminousPlayer.iss"
 if ($IsccPath -and (Test-Path -LiteralPath $IsccPath)) {
-  & $IsccPath $iss | Out-Host
+  & $IsccPath "/DMyAppVersion=$Version" $iss | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
   $setup = Join-Path $OutDir "LuminousPlayer-Setup-x64.exe"
   if (-not (Test-Path -LiteralPath $setup)) { throw "Installer not produced: $setup" }

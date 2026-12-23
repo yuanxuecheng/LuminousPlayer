@@ -117,6 +117,7 @@ CI 工作流：
 - `.github/workflows/macos.yml`（`macos-15`）：拉取 JUCE/静态 ffmpeg、配置、编译、`ctest`、bundle 整理签名，并运行 `--demo` GUI OpenGL 冒烟测试（验证 `gl.png` 快照产出且日志无 `renderer initialise FAILED`），最后打包并上传 `LuminousPlayer-macOS-arm64.dmg` / `.zip`。
 - `.github/workflows/windows.yml`（`windows-latest`，自动探测 VS 2026 / 2022 生成器）：拉取 JUCE 与 FFmpeg LGPL shared、构建、`ctest`、安装 Inno Setup 并调用 `scripts/windows/package.ps1` 生成安装程序与便携包；上传前在清理 `PATH` 的环境下验证随包 `ffmpeg.exe` / `ffprobe.exe` 可运行。
 - `.github/workflows/release.yml`：推送 `v*` 标签（或手动触发并填写 tag）时调用两个平台构建工作流，汇总 4 个产物与 `SHA256SUMS.txt` 发布到 GitHub Releases。
+- 触发范围：分支推送仅在 `apps/`、`libs/`、`tests/`、`scripts/`、`packaging/`、`licenses/`、`CMakeLists.txt` 等源码/构建/打包路径变更时触发对应平台 CI；仅改文档或工作流本身不会拉起整套双平台构建。Windows 安装程序版本号由 `release.yml` 的 tag（或手动输入）传入 `package.ps1` / `ISCC /DMyAppVersion`。
 
 ## 测试
 

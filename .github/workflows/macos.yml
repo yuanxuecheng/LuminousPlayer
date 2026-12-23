@@ -6,6 +6,14 @@ on:
   push:
     branches:
       - macos-port
+    # 仅在源码/构建/打包相关改动时跑分支 CI；文档、临时 CI 提交不触发整套 macOS 构建
+    paths:
+      - 'apps/**'
+      - 'libs/**'
+      - 'tests/**'
+      - 'scripts/macos/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
 
 jobs:
   build:

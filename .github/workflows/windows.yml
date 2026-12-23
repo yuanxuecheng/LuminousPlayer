@@ -2,10 +2,31 @@ name: Windows CI (x64)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer/package version, e.g. 0.2.0'
+        required: false
+        default: '0.2.0'
   workflow_call:
+    inputs:
+      version:
+        description: 'Installer/package version, e.g. 0.2.0'
+        required: false
+        type: string
+        default: '0.2.0'
   push:
     branches:
       - macos-port
+    # 仅在源码/构建/打包相关改动时跑分支 CI；文档、临时 CI 提交不触发整套 Windows 构建
+    paths:
+      - 'apps/**'
+      - 'libs/**'
+      - 'tests/**'
+      - 'scripts/windows/**'
+      - 'packaging/**'
+      - 'licenses/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
 
 jobs:
   build:
@@ -96,13 +117,16 @@ jobs:
 
       - name: Package portable zip and installer
         shell: pwsh
+        env:
+          LP_PACKAGE_VERSION: ${{ inputs.version || '0.2.0' }}
         run: |
+          $ver = $env:LP_PACKAGE_VERSION.TrimStart('v')
           pwsh -NoProfile -File scripts/windows/package.ps1 `
             -ReleaseDir 'build/windows/apps/LuminousPlayer/LuminousPlayer_artefacts/Release' `
             -ToolsDir $env:LP_TOOLS_DIR `
             -OutDir 'dist/windows' `
             -IsccPath $env:LP_ISCC `
-            -Version '0.2.0'
+            -Version $ver
           if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 
       - name: Verify staged runtime with clean PATH

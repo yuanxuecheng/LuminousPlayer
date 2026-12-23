@@ -2,7 +2,10 @@
 ; 由 scripts/windows/package.ps1 在生成 dist/windows/staging 后调用。
 
 #define MyAppName "Luminous Player"
-#define MyAppVersion "0.2.0"
+; 版本号由 scripts/windows/package.ps1 通过 /DMyAppVersion=<version> 传入；直接编译本文件时回退到默认值
+#ifndef MyAppVersion
+  #define MyAppVersion "0.2.0"
+#endif
 #define MyAppPublisher "Luminous Player"
 #define MyAppExeName "Luminous Player.exe"
 
@@ -26,7 +29,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=0.2.0.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription=Luminous Player Installer
 
