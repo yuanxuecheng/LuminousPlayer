@@ -112,10 +112,14 @@ jobs:
           $oldPath = $env:PATH
           try {
             $env:PATH = 'C:\Windows\System32;C:\Windows'
-            & "$stage\ffmpeg.exe" -version | Select-Object -First 1
-            if ($LASTEXITCODE -ne 0) { throw 'Staged ffmpeg.exe failed with clean PATH' }
-            & "$stage\ffprobe.exe" -version | Select-Object -First 1
-            if ($LASTEXITCODE -ne 0) { throw 'Staged ffprobe.exe failed with clean PATH' }
+            $ffOut = & "$stage\ffmpeg.exe" -version
+            $ffCode = $LASTEXITCODE
+            ($ffOut | Select-Object -First 1)
+            if ($ffCode -ne 0) { throw "Staged ffmpeg.exe failed with clean PATH (exit $ffCode)" }
+            $fpOut = & "$stage\ffprobe.exe" -version
+            $fpCode = $LASTEXITCODE
+            ($fpOut | Select-Object -First 1)
+            if ($fpCode -ne 0) { throw "Staged ffprobe.exe failed with clean PATH (exit $fpCode)" }
           } finally {
             $env:PATH = $oldPath
           }
