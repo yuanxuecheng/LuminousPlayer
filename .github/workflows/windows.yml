@@ -55,7 +55,15 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake -S . -B build/windows -G "Visual Studio 17 2022" -A x64 `
+          $gen = 'Visual Studio 18 2026'
+          $vsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path -LiteralPath $vsWhere) {
+            $inst = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+            "visual_studio_version=$inst"
+            if ($inst -match '^17\.') { $gen = 'Visual Studio 17 2022' }
+            elseif ($inst -match '^18\.') { $gen = 'Visual Studio 18 2026' }
+          }
+          cmake -S . -B build/windows -G $gen -A x64 `
             -DLP_BUILD_GUI=ON -DLP_BUILD_TESTS=ON -DLP_BUILD_CLI=ON -DLPJOC_BUILD_TESTS=ON `
             "-DLP_BUNDLED_TOOLS_DIR=$env:LP_TOOLS_DIR"
           if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }

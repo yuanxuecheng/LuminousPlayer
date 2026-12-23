@@ -50,7 +50,7 @@
 
 | 平台 | 构建 | 系统级空间音频渲染器 | 自研 LP-JOC | 产物 |
 |---|---|---|---|---|
-| Windows 10/11 x64 | VS 2026 / MSVC（本地 preset）或 GitHub Actions `windows-latest`（VS 2022） | 无 | 内置（7.1.4） | `LuminousPlayer-Setup-x64.exe`（安装程序）、`LuminousPlayer-Windows-x64-portable.zip`（便携包）、`lp-cli.exe` |
+| Windows 10/11 x64 | VS 2026 / MSVC（本地 preset 或 GitHub Actions `windows-latest`） | 无 | 内置（7.1.4） | `LuminousPlayer-Setup-x64.exe`（安装程序）、`LuminousPlayer-Windows-x64-portable.zip`（便携包）、`lp-cli.exe` |
 | macOS 13+ Apple Silicon（arm64） | Xcode 16 / CMake + GitHub Actions `macos-15` | 无 | 内置（7.1.4） | `LuminousPlayer-macOS-arm64.dmg` / `.zip`（ad-hoc 签名，无公证） |
 
 说明：macOS 版与 Windows 版共用同一份源码与功能逻辑；两端安装包均由 GitHub Actions 构建并发布到 GitHub Releases（`v*` 标签触发，见 `.github/workflows/release.yml`）。macOS 包内置 arm64 ffmpeg/ffprobe 与字体，当前不提供 Intel x64 构建；首次打开若被 Gatekeeper 拦截，请右键应用 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`。Windows 安装包（Inno Setup，当前用户安装，无需管理员权限）与便携包均内置 `ffmpeg.exe` / `ffprobe.exe` 及全部运行 DLL 与字体，用户无需单独安装任何依赖。
@@ -115,7 +115,7 @@ bash scripts/macos/finalize_bundle.sh "$APP" "<TOOLS>"
 
 CI 工作流：
 - `.github/workflows/macos.yml`（`macos-15`）：拉取 JUCE/静态 ffmpeg、配置、编译、`ctest`、bundle 整理签名，并运行 `--demo` GUI OpenGL 冒烟测试（验证 `gl.png` 快照产出且日志无 `renderer initialise FAILED`），最后打包并上传 `LuminousPlayer-macOS-arm64.dmg` / `.zip`。
-- `.github/workflows/windows.yml`（`windows-latest`）：拉取 JUCE 与 FFmpeg LGPL shared、用 VS 2022 构建、`ctest`、安装 Inno Setup 并调用 `scripts/windows/package.ps1` 生成安装程序与便携包；上传前在清理 `PATH` 的环境下验证随包 `ffmpeg.exe` / `ffprobe.exe` 可运行。
+- `.github/workflows/windows.yml`（`windows-latest`，自动探测 VS 2026 / 2022 生成器）：拉取 JUCE 与 FFmpeg LGPL shared、构建、`ctest`、安装 Inno Setup 并调用 `scripts/windows/package.ps1` 生成安装程序与便携包；上传前在清理 `PATH` 的环境下验证随包 `ffmpeg.exe` / `ffprobe.exe` 可运行。
 - `.github/workflows/release.yml`：推送 `v*` 标签（或手动触发并填写 tag）时调用两个平台构建工作流，汇总 4 个产物与 `SHA256SUMS.txt` 发布到 GitHub Releases。
 
 ## 测试

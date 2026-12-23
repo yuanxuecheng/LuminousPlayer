@@ -26,7 +26,7 @@
 
 | 项目 | 当前实现 |
 |---|---|
-| 支持平台 | Windows 10/11 x64（本地 VS 2026 / MSVC，GitHub Actions `windows-latest` VS 2022）与 macOS 13+ Apple Silicon arm64（GitHub Actions `macos-15` 构建 `.dmg` / `.zip`，ad-hoc 签名、无公证）；推送 `v*` 标签由 `.github/workflows/release.yml` 自动构建双平台并发布 GitHub Release（4 个安装包 + `SHA256SUMS.txt`） |
+| 支持平台 | Windows 10/11 x64（本地 VS 2026 / MSVC，GitHub Actions `windows-latest` 自动探测 VS 2026/2022）与 macOS 13+ Apple Silicon arm64（GitHub Actions `macos-15` 构建 `.dmg` / `.zip`，ad-hoc 签名、无公证）；推送 `v*` 标签由 `.github/workflows/release.yml` 自动构建双平台并发布 GitHub Release（4 个安装包 + `SHA256SUMS.txt`） |
 | 系统级空间音频解码器 | **无**（Windows PC 与 macOS 均未接入；设置页「解码引擎」如实说明） |
 | 唯一播放引擎 | Luminous 自研渲染链路（UI 显示 `Luminous 自研 · LP-JOC` / `Luminous 自研 · PCM`） |
 | JOC 对象流 + 目标 7.1.4 | 自研 **LP-JOC**：逐 AU 解码 + QMF 重建 + OAMD 对象声像，48 kHz / 12 声道逐声道独立输出（Lb/Rb、Ltf/Rtf、Ltr/Rtr 无跨声道串扰）；首次打开边渲染边播（约 2 秒头段就绪即可播，后台补齐全片），缓存 `lpjoc_<hash>_7.1.4.wav` + `.mtr` 声床/对象电平边车，再次打开秒开 |
