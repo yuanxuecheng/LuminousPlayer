@@ -69,6 +69,33 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist" || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist" || true
 
+      - name: GUI OpenGL smoke test (--demo)
+        run: |
+          APP="$(find build/macos -type d -name 'Luminous Player.app' | head -n 1)"
+          BIN="$APP/Contents/MacOS/Luminous Player"
+          OUT="$RUNNER_TEMP/gui_smoke"
+          mkdir -p "$OUT"
+          export LP_LOG_FILE="$OUT/luminous-player.log"
+          export LP_VIZ_SNAPSHOT="$OUT/gl.png"
+          export LP_VIZ_SNAPSHOT_DELAY=1.2
+          "$BIN" --demo > "$OUT/stdout.log" 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do
+            [ -f "$OUT/gl.png" ] && break
+            sleep 0.25
+          done
+          sleep 0.5
+          ls -lh "$OUT" || true
+          echo "--- app log ---"
+          cat "$LP_LOG_FILE" || true
+          echo "--- stdout ---"
+          cat "$OUT/stdout.log" || true
+          if [ -f "$OUT/gl.png" ]; then
+            sips -g pixelWidth -g pixelHeight "$OUT/gl.png" || true
+          fi
+          kill "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+
       - name: CLI smoke tests (probe bundled ffmpeg)
         run: |
           CLI="$(find build/macos -type f -name lp-cli | head -n 1)"
@@ -91,6 +118,14 @@ jobs:
           hdiutil create -volname "Luminous Player" -srcfolder "$STAGE" -ov -format UDZO "dist/macos/LuminousPlayer-macOS-arm64.dmg"
           ls -lh dist/macos
           shasum -a 256 dist/macos/*
+
+      - name: Upload GUI smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuminousPlayer-macOS-GUI-smoke
+          path: ${{ runner.temp }}/gui_smoke
+          if-no-files-found: ignore
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

@@ -10,10 +10,11 @@ public:
   bool moreThanOneInstanceAllowed() override { return true; }
 
   void initialise(const juce::String& commandLine) override {
-    // 日志：%TEMP%/luminous-player.log（GL 初始化、shader 热重载、GL 截图导出等）
-    logger_ = std::make_unique<juce::FileLogger>(
-        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("luminous-player.log"),
-        "Luminous Player", 1 << 20);
+    // 日志：%TEMP%/luminous-player.log（可用 LP_LOG_FILE 显式指定，便于 CI/排障收集）
+    auto logFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("luminous-player.log");
+    const auto customLog = juce::SystemStats::getEnvironmentVariable("LP_LOG_FILE", {});
+    if (customLog.isNotEmpty()) logFile = juce::File(customLog);
+    logger_ = std::make_unique<juce::FileLogger>(logFile, "Luminous Player", 1 << 20);
     juce::Logger::setCurrentLogger(logger_.get());
     juce::Logger::writeToLog("=== start ===");
     // 先加载随应用打包的思源黑/宋与 JetBrains Mono，确保不同电脑排版一致。
