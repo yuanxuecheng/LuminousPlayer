@@ -12,7 +12,7 @@ DecisionInput base() {
   in.deviceChannels = 12;
   in.osMajor = 14;
   in.osMinor = 2;
-  in.openJOCAvailable = true;
+  in.jocRendererAvailable = true;
   in.durationSec = 120.0;
   return in;
 }
@@ -67,7 +67,7 @@ TEST_CASE("decision / R3 hasMAT → A + 仅 bed 告警") {
 TEST_CASE("decision / R4 JOC 且渲染器可用 → A") {
   auto in = base();
   in.hasJOC = true;
-  in.openJOCAvailable = true;
+  in.jocRendererAvailable = true;
   const Decision d = decideEngine(in);
   CHECK(d.ruleId == 4);
   CHECK(d.recommended == EngineId::A);
@@ -78,7 +78,7 @@ TEST_CASE("decision / R4 JOC 且渲染器可用 → A") {
 TEST_CASE("decision / R5 JOC 但渲染器不可用 → MP4 走 B") {
   auto in = base();
   in.hasJOC = true;
-  in.openJOCAvailable = false;
+  in.jocRendererAvailable = false;
   const Decision d = decideEngine(in);
   CHECK(d.ruleId == 5);
   CHECK(d.recommended == EngineId::B);
@@ -90,7 +90,7 @@ TEST_CASE("decision / R5 MKV+JOC 且渲染器不可用 → 保留 A 并告警") 
   auto in = base();
   in.container = Container::Mkv;
   in.hasJOC = true;
-  in.openJOCAvailable = false;
+  in.jocRendererAvailable = false;
   const Decision d = decideEngine(in);
   CHECK(d.ruleId == 5);
   CHECK(d.recommended == EngineId::A);

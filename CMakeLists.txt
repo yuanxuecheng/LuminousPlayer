@@ -43,30 +43,15 @@ if(MSVC)
   add_compile_options(/utf-8)
 endif()
 
-# 将 OpenJOC C ABI 运行库（openjoc_capi.dll 等）复制到可执行文件同目录；
-# 变量由 libs/media/ffmpeg/CMakeLists.txt 在发现动态库时写入缓存。
-function(lp_deploy_openjoc_runtime target_name)
-  # macOS 运行时由 apps/LuminousPlayer/CMakeLists.txt 放入 .app/Contents/Frameworks（或可执行文件旁），
-  # 并配合 @executable_path rpath，避免在 bundle 内错误拷贝到 Contents/MacOS 之外的层级。
-  if(APPLE)
-    return()
-  endif()
-  if(LP_OPENJOC_CAPI_RUNTIME AND EXISTS "${LP_OPENJOC_CAPI_RUNTIME}")
-    add_custom_command(TARGET ${target_name} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-              "${LP_OPENJOC_CAPI_RUNTIME}"
-              "$<TARGET_FILE_DIR:${target_name}>/${LP_OPENJOC_CAPI_RUNTIME_NAME}"
-      COMMENT "Deploy OpenJOC C ABI runtime beside ${target_name}")
-  endif()
-endfunction()
-
 # ---- ImmersiveCore（独立内核，见 PRD §16）----
+# 播放器内置自研 LP-JOC 渲染器（7.1.4），决策矩阵据此把 JOC 文件推荐到 Engine A。
+set(IC_WITH_JOC ON CACHE BOOL "Enable built-in LP-JOC renderer availability in decision matrix" FORCE)
 add_subdirectory(libs/immersive-core)
 
 # ---- 应用侧核心 / 媒体 / CLI ----
 add_subdirectory(libs/core)
 add_subdirectory(libs/platform/mock)
-# 自研 LP-JOC 内核（静态库）：播放器 JOC 后端用于逐声道独立渲染，消除 OpenJOC 兼容渲染器串扰。
+# 自研 LP-JOC 内核（静态库）：播放器唯一的 JOC 对象流渲染链路，7.1.4 逐声道独立输出。
 add_subdirectory(libs/lpjoc)
 add_subdirectory(libs/media/probe)
 add_subdirectory(libs/media/ffmpeg)

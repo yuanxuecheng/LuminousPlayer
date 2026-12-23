@@ -45,9 +45,9 @@ void Normalize(float v[3]) {
 RenderTarget makeDefault714() {
   RenderTarget t;
   t.name = "7.1.4";
-  // 声道顺序对齐 openjoc render-joc：FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR。
-  // 角度为标准 ITU/Atmos 7.1.4 参考位；交付前与仓库
-  // libs/immersive-core/src/layout.cpp 的 7.1.4 约定逐只只读核对。
+  // 声道顺序：FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR。
+  // 角度为标准 ITU/Atmos 7.1.4 参考位；与仓库
+  // libs/immersive-core/src/layout.cpp 的 7.1.4 约定逐只核对。
   t.speakers = {
       {"FL",  30.f,   0.f, false},
       {"FR", -30.f,   0.f, false},

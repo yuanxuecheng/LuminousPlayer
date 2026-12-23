@@ -231,7 +231,7 @@ struct LpJocCacheDecoder::State {
 
   std::atomic<bool> cancelled{false};
   void* procHandle = nullptr; // HANDLE (Win32)
-  std::shared_ptr<OpenJocDiagnostics> diag;
+  std::shared_ptr<JocRenderDiagnostics> diag;
 
   ~State() {
     if (wavFile) std::fclose(wavFile);
@@ -989,7 +989,6 @@ void workerMain(std::shared_ptr<LpJocCacheDecoder::State> st) {
       st->diag->summary = "LP-JOC 逐声道独立 · 整片已缓存（拖动即时、再开秒播）";
       st->diag->log = log;
       st->diag->fromCache = false;
-      st->diag->realtime = false;
     }
     st->cv.notify_all();
   }
@@ -998,15 +997,14 @@ void workerMain(std::shared_ptr<LpJocCacheDecoder::State> st) {
 } // namespace
 
 LpJocCacheDecoder::LpJocCacheDecoder(std::string ffmpegExe) {
-  diag_ = std::make_shared<OpenJocDiagnostics>();
+  diag_ = std::make_shared<JocRenderDiagnostics>();
   st_ = std::make_shared<State>();
   st_->diag = diag_;
   st_->ffmpegExe = ffmpegExe.empty() ? FfmpegCliDecoder::locateFfmpeg() : std::move(ffmpegExe);
   std::lock_guard<std::mutex> dg(diag_->m);
   diag_->ffmpegExe = st_->ffmpegExe;
-  diag_->openjocExe = "LP-JOC (built-in)";
+  diag_->renderer = "LP-JOC (built-in)";
   diag_->renderMode = "lpjoc";
-  diag_->realtime = false;
 }
 
 LpJocCacheDecoder::~LpJocCacheDecoder() { cancel(); }
@@ -1022,7 +1020,7 @@ bool LpJocCacheDecoder::open(const ic::MediaInfo& info, const ic::TrackInfo& tra
     keptMeterCb = st_->meterCb;
   }
   cancel();
-  if (!diag_) diag_ = std::make_shared<OpenJocDiagnostics>();
+  if (!diag_) diag_ = std::make_shared<JocRenderDiagnostics>();
   st_ = std::make_shared<State>();
   st_->meterCb = std::move(keptMeterCb); // setJocMeterCallback 可在 open 前挂接
   st_->diag = diag_;
@@ -1038,12 +1036,9 @@ bool LpJocCacheDecoder::open(const ic::MediaInfo& info, const ic::TrackInfo& tra
   {
     std::lock_guard<std::mutex> dg(diag_->m);
     diag_->ffmpegExe = st_->ffmpegExe;
-    diag_->openjocExe = "LP-JOC (built-in)";
+    diag_->renderer = "LP-JOC (built-in)";
     diag_->renderMode = "lpjoc";
-    diag_->realtime = false;
     diag_->fromCache = false;
-    diag_->sanitized = false;
-    diag_->skippedAccessUnits = 0;
     diag_->summary.clear();
     diag_->log.clear();
     diag_->cachePath.clear();

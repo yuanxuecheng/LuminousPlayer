@@ -39,9 +39,9 @@ bool parseEmdfAt(const uint8_t* bytes, size_t totalBits, size_t startBit, EmdfCo
     out.error = "bad syncword 0x" + std::to_string(syncword);
     return false;
   }
-  // 实测（Dolby 官方 7.1.4 样片 AU0/AU1 对 OpenJOC 取证）：emdf_container_length 字段
+  // 实测（Dolby 官方 7.1.4 样片 AU0/AU1 位解析取证）：emdf_container_length 字段
   // 计的是 4 字节 emdf_sync()（syncword 2B + length 2B）之后的容器字节数；整容器 = 字段值 + 4。
-  // AU0: 字段=174 → 容器 178 B（取证 1424 bit）；AU1: 字段=180 → 容器 184 B（取证 1472 bit）。
+  // AU0: 字段=174 → 容器 178 B；AU1: 字段=180 → 容器 184 B。
   const int containerLenField = static_cast<int>(br.readBits(16));
   if (!br.ok()) { out.error = "truncated container length"; return false; }
   out.containerBytes = containerLenField + 4;

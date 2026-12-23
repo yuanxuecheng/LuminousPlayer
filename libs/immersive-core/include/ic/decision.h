@@ -18,7 +18,7 @@ struct DecisionInput {
   int osMajor = 14; // macOS 主版本；mock/Windows 默认按 14.2 能力评估
   int osMinor = 2;
   bool tapPermission = false;
-  bool openJOCAvailable = false;
+  bool jocRendererAvailable = false;
   double durationSec = 0.0;
 };
 

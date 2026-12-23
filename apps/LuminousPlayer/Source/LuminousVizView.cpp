@@ -270,8 +270,8 @@ LuminousVizView::LuminousVizView(PlayerEngine& engine, bool softwareAnalysisOnly
   context_.setOpenGLVersionRequired(juce::OpenGLContext::openGL4_1);
   context_.setRenderer(this);
   context_.setComponentPaintingEnabled(false);
-  // M19 性能修复：改为定时器驱动的 30 Hz 渲染（见 timerCallback），降低核显与 CPU 负载，
-  // 避免体积渲染挤占 OpenJOC 流式实时解码导致欠载和显卡驱动挂起。
+  // 改为定时器驱动的 30 Hz 渲染（见 timerCallback），降低核显与 CPU 负载，
+  // 避免体积渲染挤占后台解码/缓存线程导致欠载和显卡驱动挂起。
   context_.setContinuousRepainting(false);
 
   context_.attachTo(*this);
@@ -801,7 +801,7 @@ void LuminousVizView::renderOpenGL() {
   // M19 性能修复（关键）：JUCE 在 Windows 上用隐藏的占位子窗承载 GL，主窗口的 30 Hz repaint
   // 经其 WM_PAINT→handleCommandMessage→triggerRepaint 再额外触发 GL；叠加本组件 30 Hz 定时器会到
   // 60–65 fps。实测每次 renderFrame 即使 renderOpenGL 本体仅 0.1 ms，驱动 SwapBuffers/呈现仍耗掉
-  // ~20 ms 级 CPU，在 2 核核显机器上与 OpenJOC 实时解码抢核导致偶发欠载。
+  // ~20 ms 级 CPU，在 2 核核显机器上会与后台解码/缓存线程抢核导致偶发欠载。
   // 这里按最小帧间隔真正限帧（30 fps），被跳过的帧在 callbacks 内直接返回，保留上一帧。
   const bool playing = engine_.isPlaying();
   // 暂停/播完后的静态画面降到约 3 fps，避免静止时仍持续占满核显/CPU。

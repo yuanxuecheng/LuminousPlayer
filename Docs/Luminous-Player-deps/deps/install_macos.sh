@@ -25,12 +25,8 @@ if [ "$DO_TOOLS" = 1 ]; then
     brew list --versions "$p" >/dev/null 2>&1 || brew install "$p"
   done
 
-  echo "== 3/3 Rust（OpenJOC / truehdd 需要）=="
-  if ! command -v cargo >/dev/null 2>&1; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-    # shellcheck disable=SC1091
-    source "$HOME/.cargo/env"
-  fi
+  echo "== 3/3 环境说明 =="
+  echo "  LP-JOC 渲染内核随仓库内置（C++ 静态库），当前构建无需 Rust 工具链。"
 
   echo
   echo "请手动确认以下两项（脚本不代劳）："

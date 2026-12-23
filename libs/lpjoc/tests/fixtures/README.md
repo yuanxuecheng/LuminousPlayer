@@ -1,7 +1,7 @@
 # lpjoc 测试夹具（真实样片切片，非人工合成）
 
 来源：`dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4` 的 E-AC-3 裸流（`ffmpeg -c:a copy -f eac3` 抽出，946 AU × 1792 B）。
-切片依据：`openjoc diagnose-oamd --au 0..1`（黑盒取证 JSON：`D:\LPWork\scratch\oamd\oamd_forensics.json`）给出的
+切片依据：对样片 EMDF/OAMD 载荷的位解析取证给出的
 EMDF payload body 位区间（Bounded skip-field 坐标，MSB-first）：
 
 | 文件 | AU | payload_id | 位数 | 字节 | 校验 |

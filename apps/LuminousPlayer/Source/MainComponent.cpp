@@ -99,7 +99,7 @@ const RayDir kRay[12] = {
     {-45, 45},  {45, 45},   {-135, 45}, {135, 45},   // Ltf Rtf Ltr Rtr
 };
 // 界面显示采用 Dolby 7.1.4 常用称呼：Lss/Rss（侧环绕）、Lsr/Rsr（后环绕）、Ltf/Rtf/Ltr/Rtr（顶置）
-// 注意：内部布局/工程/OpenJOC 掩码仍用规范名 Ls/Rs/Lb/Rb，仅此处集中做显示名映射。
+// 注意：内部布局/工程/声道掩码仍用规范名 Ls/Rs/Lb/Rb，仅此处集中做显示名映射。
 const char* kChName[12] = {"L", "R", "C", "LFE", "Lss", "Rss", "Lsr", "Rsr", "Ltf", "Rtf", "Ltr", "Rtr"};
 
 void drawDashedRoundRect(juce::Graphics& g, juce::Rectangle<float> r, float radius, juce::Colour c) {
@@ -561,7 +561,7 @@ juce::String MainComponent::accessibleDescription() {
                 juce::String(ic::makeBuiltinLayout(preset).channelCount()) + U8(" 只音箱；本机 Windows PC 没有系统级解码渲染器，将使用唯一可用的 Luminous 自研渲染。按回车开始聆听。"));
     }
   } else if (licenseDlg_) {
-    parts.add(U8("开源许可与第三方组件：JUCE 8（AGPLv3 或商业许可）、原 Luminous 可视化内核（AGPLv3）、OpenJOC 0.22.1（Apache 2.0）、FFmpeg/FFprobe（LGPL/GPL，外部调用）、思源黑体与思源宋体（OFL 1.1）、JetBrains Mono（OFL 1.1）。本软件为非 Dolby 认证的本地播放器。按 Escape 关闭。"));
+    parts.add(U8("开源许可与第三方组件：JUCE 8（AGPLv3 或商业许可）、原 Luminous 可视化内核（AGPLv3）、LP-JOC 自研渲染内核、FFmpeg/FFprobe（LGPL/GPL，外部调用）、思源黑体与思源宋体（OFL 1.1）、JetBrains Mono（OFL 1.1）。本软件为非 Dolby 认证的本地播放器。按 Escape 关闭。"));
   } else if (engineDlg_) {
     static const char* kTabTitles[3] = {"解码引擎", "输出扬声器布局", "输出矩阵"};
     const PlayerSnapshot s = engine_.snapshot();
@@ -613,9 +613,8 @@ juce::String MainComponent::buildSpatialSummary(const PlayerSnapshot& s) const {
   in.energy[1] = energy_[1];
   in.energy[2] = energy_[2];
   in.diffuseness = diffusion_;
-  // M19：列出主要贡献声道（与能量重心互相印证）。
-  // 例：OpenJOC 兼容渲染 TFL 测试音时同时输出 FL(bed) 与 Ltf，重心落在两者之间；
-  // 明确写出「主要来自 L、Ltf 声道」可以解释为什么绿十字不在 Ltf 图标正上方。
+  // 列出主要贡献声道（与能量重心互相印证）：明确写出「主要来自 X、Y 声道」，
+  // 可解释为什么绿十字落在两个扬声器之间而不是某个图标正上方。
   if (s.hasSession && s.playing) {
     static const char* const kSlotForSummary[12] = {"L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"};
     std::array<std::pair<float, const char*>, 12> act{};
@@ -944,10 +943,9 @@ void MainComponent::timerCallback() {
     }
     layoutText_ = viewLayoutName(s.renderLayout);
     const juce::String jocMode = juce::String(s.jocMode);
-    // 实际在用的是 Luminous 自研链路（Windows PC 无系统级渲染器；旧决策里的 Engine B 只是逻辑标签，不能当作用户看到的引擎名）。
+    // 实际在用的是 Luminous 自研链路（Windows PC / macOS 均无系统级空间音频解码渲染器）。
     const juce::String decTag = s.demo ? U8("Mock")
-                                       : (jocMode == "lpjoc" ? U8("LP-JOC")
-                                                             : (jocMode == "openjoc" ? U8("OpenJOC") : U8("PCM")));
+                                       : (jocMode == "lpjoc" ? U8("LP-JOC") : U8("PCM"));
     engineLabel_ = U8("Luminous 自研 · ") + decTag;
     badgeText_ = U8("空间音频 · ") + viewLayoutName(s.renderLayout);
     statusLeft_ = U8("Luminous 自研 · ") + decTag + U8(" · 渲染 ") + viewLayoutName(s.renderLayout) + " (" +
@@ -973,17 +971,12 @@ void MainComponent::timerCallback() {
     jocPrepareStatus_ = juce::String::fromUTF8(s.jocPreparingStatus.c_str());
     jocError_ = juce::String::fromUTF8(s.jocError.c_str());
     jocRenderMode_ = juce::String(s.jocRenderMode);
-    jocSanitized_ = s.jocSanitized;
-    jocRealtime_ = s.jocRealtime;
-    jocSkippedAUs_ = s.jocSkippedAccessUnits;
-    if (s.jocMode == "openjoc") {
-      badgeText_ = jocError_.isNotEmpty() ? U8("Atmos JOC · 渲染失败")
-                 : (jocPreparing_ ? U8("Atmos JOC · JOC 渲染准备中")
-                                  : (U8("全景声 JOC · ") + layoutText_ + (jocRealtime_ ? U8(" 实时") : U8(""))));
-    } else if (s.jocMode == "lpjoc") {
+    if (s.jocMode == "lpjoc") {
       badgeText_ = jocError_.isNotEmpty() ? U8("Atmos JOC · 渲染失败")
                  : (jocPreparing_ ? U8("Atmos JOC · LP-JOC 准备中")
                                   : (U8("全景声 JOC · ") + layoutText_ + U8(" · LP-JOC")));
+    } else if (s.jocMode == "bed-fallback") {
+      badgeText_ = U8("Atmos JOC · PCM 多声道降级");
     }
     // 渲染布局变化（打开新文件 / 演示）→ 同步到体积渲染视图的扬声器布局
     const juce::String key = juce::String::fromUTF8(s.renderLayout.c_str());
@@ -1161,19 +1154,15 @@ void MainComponent::timerCallback() {
       }
     }
   }
-  // M19/v3：整窗 repaint 节流。1366×768 软件绘制整窗开销很大（实测 30 Hz 时占约 70% 单核），
-  // 实时 JOC 播放期间降到约 3.1 Hz（320 ms；时间码按秒刷新足够），其它播放约 7 Hz，空闲 4 Hz；
-  // 交互操作仍各自即时 repaint()。左栏封面的 juce::Image 只在真正要重绘时从信箱取最新一帧，
-  // 不再每秒 24 次在 UI 线程整帧拷贝（前墙 GL 线程直接从同一信箱取帧，不受影响）。
+  // 整窗 repaint 节流。1366×768 软件绘制整窗开销很大，播放期间约 9 Hz（110 ms），
+  // 打开预热期约 3 Hz，暂停/空闲约 5 Hz；交互操作仍各自即时 repaint()。左栏封面的 juce::Image
+  // 只在真正要重绘时从信箱取最新一帧，不再每秒 24 次在 UI 线程整帧拷贝（前墙 GL 线程直接从同一信箱取帧，不受影响）。
   const double uiNowMs = juce::Time::getMillisecondCounterHiRes();
   const bool waitingFirstVideoFrame =
       view_ == View::Player && awaitingPlayReady_ && videoPreviewMounted_ && !videoPrepared_;
   const double uiMinMs = waitingFirstVideoFrame
                              ? 45.0
-                             : (awaitingPlayReady_ ? 320.0
-                                                   : ((playing_ && jocRealtime_)
-                                                          ? (vizDetached_ ? 450.0 : 200.0)
-                                                          : (playing_ ? 110.0 : 200.0)));
+                             : (awaitingPlayReady_ ? 320.0 : (playing_ ? 110.0 : 200.0));
   bool fullRepaintedNow = false;
   if (lastUiPaintMs_ <= 0.0 || uiNowMs - lastUiPaintMs_ >= uiMinMs) {
     lastUiPaintMs_ = uiNowMs;
@@ -3359,16 +3348,14 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
     g.drawText(badge, pill, juce::Justification::centred, false);
     const float afterBadge = y + 22.0f;
 
-    // M3 JOC 状态卡：按 OpenJOC 实际声像模式如实区分 OAMD 对象渲染 / 兼容渲染 / bed 降级 / 准备中
+    // JOC 状态卡：自研 LP-JOC（7.1.4 逐声道独立）/ PCM 多声道降级 / 准备中 / 失败
     if (jocMode_.isNotEmpty()) {
       const bool lp = (jocMode_ == "lpjoc");
       const bool fallback = (jocMode_ == "bed-fallback");
-      const bool failed = ((jocMode_ == "openjoc" || lp) && jocError_.isNotEmpty());
+      const bool failed = (lp && jocError_.isNotEmpty());
       const bool preparing = jocPreparing_;
-      const bool compat = (jocMode_ == "openjoc" && !failed && !preparing && jocRenderMode_ == "compatibility");
-      const bool objects = (jocMode_ == "openjoc" && !failed && !preparing && jocRenderMode_ == "objects");
       const auto accent = fallback ? juce::Colour(0xffE0B050u)
-                                   : (failed ? danger : (preparing ? gold2 : ((objects || lp) ? sage : gold2)));
+                                   : (failed ? danger : (preparing ? gold2 : gold2));
       const float cardTop = afterBadge + (compactUi_ ? 8.0f : 12.0f);
       const float cardBottom = static_cast<float>(leftBar_.getBottom()) - (compactUi_ ? 12.0f : 16.0f);
       const float cardH = juce::jmin(compactUi_ ? 124.0f : 152.0f, cardBottom - cardTop);
@@ -3380,48 +3367,31 @@ void MainComponent::paintPlayer(juce::Graphics& g) {
         g.drawRoundedRectangle(card.reduced(0.5f), 10.0f, 1.0f);
         g.setColour(accent);
         g.setFont(sans(compactUi_ ? 12.0f : 13.0f, 0.04f));
-        const bool realtime = jocRealtime_;
         juce::String title;
-        if (fallback) title = U8("JOC 对象流 · bed 降级");
+        if (fallback) title = U8("JOC 对象流 · PCM 多声道降级");
         else if (failed) title = U8("Atmos JOC · 渲染失败");
-        else if (preparing) title = lp ? U8("Atmos JOC · LP-JOC 准备中…") : U8("Atmos JOC · 整段渲染准备中…");
-        else if (lp) title = U8("Atmos JOC · LP-JOC 声道独立");
-        else if (objects) title = U8("Atmos JOC · 对象渲染");
-        else if (realtime) title = U8("Atmos JOC · 实时 · 兼容渲染");
-        else if (jocRenderMode_ == "compatibility") title = U8("Atmos JOC · 兼容渲染");
-        else title = U8("Atmos JOC · 渲染完成");
+        else if (preparing) title = U8("Atmos JOC · LP-JOC 准备中…");
+        else title = U8("Atmos JOC · LP-JOC 声道独立");
         g.drawText(title, card.reduced(12.0f, 7.0f).withHeight(20.0f), juce::Justification::centredLeft, true);
-        g.setColour((fallback || compat) ? juce::Colour(0xffE7D3A6u) : textSecondary);
+        g.setColour(fallback ? juce::Colour(0xffE7D3A6u) : textSecondary);
         g.setFont(sans(compactUi_ ? 11.0f : 12.0f));
         juce::String body;
         if (fallback) {
           body = jocMessage_.isNotEmpty()
                      ? jocMessage_
-                     : U8("OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感");
+                     : U8("当前使用 FFmpeg 多声道 PCM 解码；顶部/后环绕未做对象渲染，不代表 Atmos 最终听感");
         } else if (failed) {
           body = jocError_;
         } else if (preparing) {
-          body = jocPrepareStatus_.isNotEmpty() ? jocPrepareStatus_ : (U8("OpenJOC 正在渲染 ") + layoutText_ + U8("（首次约 30 秒，之后有缓存）…"));
-        } else if (lp) {
+          body = jocPrepareStatus_.isNotEmpty()
+                     ? jocPrepareStatus_
+                     : (U8("自研 LP-JOC 正在渲染 ") + layoutText_ + U8("（首次约 30 秒，之后有缓存）…"));
+        } else {
           body = jocMessage_.isNotEmpty() ? jocMessage_ : (U8("自研 LP-JOC 逐声道独立渲染 · ") + layoutText_);
           if (jocRenderSummary_.isNotEmpty())
             body += U8("\n") + jocRenderSummary_;
           else
-            body += U8("\n首次边渲染边播（约 5–8× 实时），后台补齐全片缓存，之后秒开；Lb/Rb、Ltf/Rtf、Ltr/Rtr 逐声道独立");
-        } else if (compat) {
-          body = (realtime ? U8("OpenJOC C ABI 流式实时解码（打开即播，无预渲染）\n兼容/相位重建渲染 · 输出 ")
-                           : U8("OpenJOC 离线兼容渲染器（对象绑定未准入）\n输出 ")) +
-                 layoutText_ + U8("；顶部声道有无信号取决于文件内容");
-          if (realtime) body += U8("\n兼容重建可能向相邻声道串扰（实测 Ltf/Rtf→L/R、Lb/Rb→Ls/Rs 约 -1.6 dB）");
-          if (jocSanitized_ && jocSkippedAUs_ > 0)
-            body += U8("\n实时跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧（各约 32 ms）");
-        } else if (objects) {
-          body = (realtime ? U8("OpenJOC C ABI 流式实时解码\n已按 OAMD 对象坐标渲染到 ") : jocMessage_ + U8("\n已按 OAMD 对象坐标渲染到 ")) +
-                 layoutText_ + U8(" 扬声器布局");
-          if (jocSanitized_ && jocSkippedAUs_ > 0)
-            body += U8("\n已跳过 ") + juce::String(jocSkippedAUs_) + U8(" 个异常 OAMD 帧");
-        } else {
-          body = U8("OpenJOC 已输出 ") + layoutText_ + U8(" 声道\n渲染模式未记录（旧缓存或摘要缺失）");
+            body += U8("\n首次边渲染边播，后台补齐全片缓存，之后秒开；Lb/Rb、Ltf/Rtf、Ltr/Rtr 逐声道独立");
         }
         g.drawFittedText(body, card.reduced(12.0f, 6.0f).withTrimmedTop(24.0f).toNearestInt(),
                          juce::Justification::topLeft, 5, 0.88f);
@@ -3926,7 +3896,7 @@ void MainComponent::paintLicenseDialog(juce::Graphics& g) {
   static const Row kRows[] = {
       {"JUCE 8", "双许可：AGPLv3 或商业许可（juce.com/legal）；本应用基于 JUCE 8.0.4 构建。"},
       {"Luminous 可视化内核", "来自原 Luminous 项目（commit f69eff1），AGPLv3；已迁入并改造为暖黑金房间/地板/空气。"},
-      {"OpenJOC 0.22.1", "Apache License 2.0；作为外部渲染器通过子进程调用，实际渲染模式写入界面与缓存日志。"},
+      {"LP-JOC 自研渲染内核", "Luminous 自研，随应用静态链接；7.1.4 逐声道独立渲染，不依赖外部渲染器。"},
       {"FFmpeg / FFprobe", "GPLv3（本机构建，视构建配置亦可能为 LGPL）；通过外部可执行文件调用，不静态链接 FFmpeg。"},
       {"思源黑体 / 思源宋体", "SIL Open Font License 1.1（Source Han Sans SC / Source Han Serif SC）。"},
       {"JetBrains Mono", "SIL Open Font License 1.1，用于时间码与数值显示。"},
@@ -4069,10 +4039,7 @@ juce::String MainComponent::actualJocSummary(const PlayerSnapshot& s) const {
     if (s.jocComplexityIndex > 0) t += U8(" · complexity ") + juce::String(s.jocComplexityIndex);
     return t;
   }
-  if (s.jocMode == "openjoc") {
-    return s.jocRealtime ? U8("OpenJOC 实时流式渲染（非 7.1.4 回退）") : U8("OpenJOC 渲染（非 7.1.4 回退）");
-  }
-  if (s.jocMode == "bed-fallback") return U8("FFmpeg 声道床解码（JOC 不可用，降级）");
+  if (s.jocMode == "bed-fallback") return U8("FFmpeg 多声道 PCM 解码（JOC 对象流未做对象渲染）");
   return U8("FFmpeg 多声道 PCM 解码");
 }
 
@@ -4182,11 +4149,11 @@ void MainComponent::paintEngineDialog(juce::Graphics& g) {
     g.drawText(U8("唯一可用 · 当前使用"), badge, juce::Justification::centred, false);
     g.setColour(textSecondary);
     g.setFont(sans(fs * 11.6f, 0.02f));
-    g.drawText(U8("内置 LP-JOC / OpenJOC 对象解码与多声道空间渲染，直接输出到所选音频设备。"),
+    g.drawText(U8("内置 LP-JOC 自研对象解码与 7.1.4 多声道空间渲染，直接输出到所选音频设备。"),
                C(94, 248, 640, 20), juce::Justification::centredLeft, false);
     g.setColour(textMuted);
     g.setFont(sans(fs * 10.8f, 0.02f));
-    g.drawText(U8("不依赖系统级空间音频解码器；LP-JOC 逐声道独立渲染优先，其他布局回退 OpenJOC 或 PCM。"),
+    g.drawText(U8("不依赖系统级空间音频解码器；7.1.4 使用自研 LP-JOC，其他输出布局回退 FFmpeg 多声道 PCM。"),
                C(94, 270, 650, 18), juce::Justification::centredLeft, false);
 
     g.setColour(gold3);
@@ -8118,22 +8085,18 @@ void MainComponent::exportDiagnosticReport() {
     auto* jd = joc.getDynamicObject();
     juce::String backend = "none";
     if (s.demo) backend = "mock-signal";
-    else if (s.jocMode == "openjoc") backend = "openjoc";
+    else if (s.jocMode == "bed-fallback") backend = "ffmpeg-pcm-fallback";
     else if (s.jocMode == "lpjoc") backend = "lpjoc";
-    else if (s.jocMode == "bed-fallback") backend = "ffmpeg-bed-fallback";
     else if (s.hasSession) backend = "ffmpeg";
     jd->setProperty("mode", str(s.jocMode));
     jd->setProperty("message", str(s.jocMessage));
     jd->setProperty("backend", backend);
-    jd->setProperty("openjocExe", str(s.jocOpenjocExe));
+    jd->setProperty("renderer", str(s.jocRendererName));
     jd->setProperty("ffmpegExe", str(s.jocFfmpegExe));
     jd->setProperty("renderMode", str(s.jocRenderMode));
     jd->setProperty("renderSummary", str(s.jocRenderSummary));
     jd->setProperty("cachePath", str(s.jocCachePath));
     jd->setProperty("fromCache", s.jocFromCache);
-    jd->setProperty("sanitized", s.jocSanitized);
-    jd->setProperty("realtime", s.jocRealtime);
-    jd->setProperty("skippedAccessUnits", s.jocSkippedAccessUnits);
     jd->setProperty("error", str(s.jocError));
     jd->setProperty("renderLog", str(s.jocRenderLog));
     o->setProperty("joc", joc);

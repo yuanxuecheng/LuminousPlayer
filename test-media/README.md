@@ -14,18 +14,19 @@
 | `channelcheck-ddplus_480.mp4` | 13.84 MB | MP4；78.69 s；H.264 视频 + **EAC3 5.1(side) 48 kHz**；JOC 码流级/容器级均解析：无 JOC 扩展，`dec3` 存在且一致=否（无扩展），`complexity_index=-1` | 真实 MP4 + E-AC-3 5.1 容器级 `dec3` 与码流级 `addbsi` 解析回归 |
 | `sample-eac3.mkv` | 6.06 MB | MKV；H.264 + **EAC3 5.1(side) 48 kHz**；码流级解析成功无 JOC；容器级 `dec3` 缺失（MKV EAC3 常见） | 真实 MKV + E-AC-3；验证 MKV 无 CodecPrivate 时的“容器级缺失”如实标注 |
 | `Dolby_Atmos_Music_Demo.mka` | 31.82 MB | MKV(Matroska audio, .mka)；29.995 s；**Dolby TrueHD + Dolby Atmos**，48 kHz 8ch 7.1；探针 `hasMAT=MAYBE`，输出 `WARN_MAT_MAYBE`（未确认，不写成 yes） | 真实 TrueHD-Atmos 样片：验证 TrueHD/Atmos 三态（MAYBE）与告警；后续 M1 TrueHD major sync/EMDF 深度解析可用 |
-| `dolby_official_livingroom_atmos_720p.mp4` | 32.12 MB | MP4；75.56 s；H.264 Main 1280×720 + **EAC3 (Dolby Digital Plus + Dolby Atmos) 5.1(side) 48 kHz 640 kbps**；`hasJOC=yes`（码流级 `complexity_index=16` + 容器级 `dec3` 声明 JOC，交叉一致，置信度 HIGH） | **真实 E-AC-3 JOC 主用例**：Dolby 官方 OTT Kit 的 Living-Room Atmos 视频 + 音频片段，验证探针/JOC 渲染/M3 |
+| `dolby_official_livingroom_atmos_720p.mp4` | 32.12 MB | MP4；75.56 s；H.264 Main 1280×720 + **EAC3 (Dolby Digital Plus + Dolby Atmos) 5.1(side) 48 kHz 640 kbps**；`hasJOC=yes`（码流级 `complexity_index=16` + 容器级 `dec3` 声明 JOC，交叉一致，置信度 HIGH） | **真实 E-AC-3 JOC 主用例**：Dolby 官方 OTT Kit 的 Living-Room Atmos 视频 + 音频片段，验证探针 / LP-JOC 7.1.4 渲染与声床/对象电平分析 |
 | `dolby_official_livingroom_atmos_720p.mkv` | 32.11 MB | 同上音视频流，由官方 MP4 无损重封装为 MKV；码流级确认 JOC（complexity=16），MKV 无 CodecPrivate 故容器级 dec3 缺失 | 真实 MKV 承载 E-AC-3 JOC：验证 MKV JOC 识别与转封装播放 |
-| `dolby_official_voices_ddp_joc_audio.mp4` | 6.05 MB | MP4（纯音频 fragment，DASH adaptation 片段）；75.55 s；**EAC3 5.1(side) 48 kHz 640 kbps，Dolby Digital Plus + Dolby Atmos**；`hasJOC=yes`，`dec3` 原始载荷 `14 00 20 0F 00 01 10`（flag=1, complexity=16） | 最小 JOC 音频样片：探针 dec3 解析回归、OpenJOC 渲染快速验证 |
-| `dolby_official_test_tones_7_1_4_atmos.mp4` | 183.79 MB | MP4；740.736 s；H.264 Main 1920×1080 + **EAC3 5.1(side) 48 kHz（Dolby Digital Plus + Dolby Atmos）**；`hasJOC=yes`（码流+dec3 一致，HIGH，`complexity_index=12`）；Dolby 官方 7.1.4 声道测试音（含 S8 TFL / S9 TFR / S10 TBL / S11 TBR 独立测试段） | **顶声道/7.1.4 渲染主验证素材**：OpenJOC 兼容渲染也能把顶部测试音投影到 TFL/TFR/TBL/TBR，用于验证电平表、通道重排与 12 声道输出链路 |
-| `dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4` | 7.68 MB | MP4；30.167 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；`hasJOC=yes`，HIGH，`complexity_index=12`；从官方测试音 499.2 s 处无损截取的 S8 TFL 片段 | 快速回归 TFL 顶声道：缓存命中秒开，播放时界面 `Ltf` 电平条有真实读数（缓存 WAV ch9 RMS ≈ -21.39 dB）；也便于复现隐藏诊断导出 |
-| `dolby_official_amaze_atmos.mp4` | 92.86 MB | MP4；68.640 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；Dolby 官方 Atmos 演示片；`hasJOC=yes`，HIGH，`complexity_index=12` | 真实动态对象 JOC 长片；验证 OpenJOC 兼容渲染/降级与界面状态标注 |
+| `dolby_official_voices_ddp_joc_audio.mp4` | 6.05 MB | MP4（纯音频 fragment，DASH adaptation 片段）；75.55 s；**EAC3 5.1(side) 48 kHz 640 kbps，Dolby Digital Plus + Dolby Atmos**；`hasJOC=yes`，`dec3` 原始载荷 `14 00 20 0F 00 01 10`（flag=1, complexity=16） | 最小 JOC 音频样片：探针 dec3 解析回归、LP-JOC 渲染与声床/对象电平快速验证 |
+| `dolby_official_test_tones_7_1_4_atmos.mp4` | 183.79 MB | MP4；740.736 s；H.264 Main 1920×1080 + **EAC3 5.1(side) 48 kHz（Dolby Digital Plus + Dolby Atmos）**；`hasJOC=yes`（码流+dec3 一致，HIGH，`complexity_index=12`）；Dolby 官方 7.1.4 声道测试音（含 S8 TFL / S9 TFR / S10 TBL / S11 TBR 独立测试段） | **顶声道/7.1.4 渲染主验证素材**：用于验证 LP-JOC 逐声道独立渲染（Lb/Rb、Ltf/Rtf、Ltr/Rtr 无跨声道串扰）、电平表与 12 声道输出链路 |
+| `dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4` | 7.68 MB | MP4；30.167 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；`hasJOC=yes`，HIGH，`complexity_index=12`；从官方测试音 499.2 s 处无损截取的 S8 TFL 片段 | 快速回归 TFL 顶声道：LP-JOC 缓存命中秒开，播放时界面 `Ltf` 电平条有真实读数；也便于复现隐藏诊断导出 |
+| `dolby_official_amaze_atmos.mp4` | 92.86 MB | MP4；68.640 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；Dolby 官方 Atmos 演示片；`hasJOC=yes`，HIGH，`complexity_index=12` | 真实动态对象 JOC 长片；验证 LP-JOC 对象渲染、声床/对象实时电平分析与界面状态标注 |
 | `dolby_developer_shattered_atmos.mp4` | 20.49 MB | MP4；50.016 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；Dolby Developer 官方 Atmos 样片；`hasJOC=yes`，HIGH，`complexity_index=12` | Dolby 开发者站点真实 JOC MP4，用于回归探针与渲染 |
 | `dolby_developer_universe_fury2_atmos.mp4` | 131.78 MB | MP4；110.944 s；H.264 + EAC3 JOC 5.1(side) 48 kHz；Dolby Developer 官方 Atmos 样片；`hasJOC=yes`，HIGH，`complexity_index=12` | 较长动态对象 JOC 样片，用于长片渲染/播放回归 |
 
-> **M3 渲染口径（重要，勿误判为电平表 bug）**：OpenJOC 0.22.1 即使对 `ETSI_STRICT` 合规流也默认走 compatibility renderer，必须显式设置 `OPENJOC_POINT_PANNING=objects` 才会走 `decoded objects at OAMD positions`。本产品先尝试对象声像，失败再同流降级兼容渲染，并把实际模式写入缓存侧车 `.meta` / `.log`，界面如实显示「Atmos JOC · 对象渲染」或「Atmos JOC · 兼容渲染」。
-> - **`dolby_official_test_tones_7_1_4_atmos.mp4`（及 TFL 30 s 片段）**：JOC 重建行可直接按固定 7.1.4 布局投影，兼容渲染也能真实点亮顶部声道（实测缓存 WAV `ch9 TFL RMS ≈ -21.39 dB`、播放中 UI `Ltf` 电平条约 -20.8 dB）。
-> - **`dolby_official_livingroom_atmos_720p.*` / `voices` / `amaze` 等动态对象流**：OpenJOC 0.22.1 对 OAMD 对象绑定未准入，降级到兼容渲染时只输出 7.1 水平声道，顶部 4 声道静音；此时顶部电平表无读数是上游渲染器限制的真实结果，不是电平表映射错误，界面会标明「兼容渲染（对象绑定未准入）」。
+> **当前渲染口径（重要，勿误判为电平表 bug）**：播放器内置自研 LP-JOC 内核（`libs/lpjoc/`），对 7.1.4 目标布局逐 AU 解码 + QMF 重建 + OAMD 对象声像，12 个输出声道相互独立；界面左栏显示「Atmos JOC · LP-JOC 声道独立」或准备中/失败状态。
+> - **`dolby_official_test_tones_7_1_4_atmos.mp4`（及 TFL 30 s 片段）**：JOC 重建行按 7.1.4 布局投影，TFL 段仅 `Ltf` 有信号，不向 L/R 泄漏（逐声道隔离验证 ≤ -80 dBFS）。
+> - **`dolby_official_livingroom_atmos_720p.*` / `voices` / `amaze` 等动态对象流**：LP-JOC 按 OAMD 对象坐标渲染到 7.1.4 扬声器布局；声场分析页显示来自 DD+JOC 源侧的 5.1 声床与对象 essence 实时电平（对象数量随文件内容变化）。
+> - 目标输出布局非 7.1.4 时，JOC 文件回退 FFmpeg 多声道 PCM 解码（界面标注「JOC 对象流 · PCM 多声道降级」），不做对象渲染。
 
 ### `surround/` — 多声道视频
 
@@ -47,7 +48,7 @@
 ## 已知缺口（如实记录）
 
 - **真实 E-AC-3 JOC（Dolby Atmos over DD+）样片**：已补齐 8 个真实 JOC 文件（Dolby 官方 OTT Kit 的 livingroom MP4/MKV 与 voices 音频、Dolby 官方 7.1.4 测试音及 TFL 30 s 派生片段、Dolby 官方 amaze、Dolby Developer 的 shattered / Universe_Fury2）。其中 MP4 主用例的 `dec3` 载荷末尾采用 `reserved 7 bit + flag(1) + complexity_index(8)` 布局（`01 10` → flag=1 / complexity=16）；探针已据此修正容器级解析并补真实字节回归测试，MP4 交叉一致=是（HIGH）。MKV 由官方 MP4 无损重封装得到，不含 CodecPrivate，容器级 dec3 缺失属预期。Kodi Samples 的 Google Drive/MEGA 来源（`1s-Tyh0Ozbz03JdHuW1om4GifVskyogza`、`1_Gc0v7glw5hGJ6l37En5YKDPnPSLR6HM`）仍不可达，作为后续可选补充保留。
-- **上游渲染器限制（如实记录）**：OpenJOC 0.22.1 对动态对象 JOC 流的 OAMD 绑定仍未准入，只能按 compatibility renderer 输出 7.1 床（顶部 4 声道静音）；本产品已强制先尝试对象声像并在界面如实标注「兼容渲染」，不做假读数、不伪称对象渲染成功。后续若 OpenJOC 修复 OAMD binding，本流程会自动切回「对象渲染」。
+- **渲染实现（如实记录）**：JOC 对象流由仓库内自研 LP-JOC 内核渲染（7.1.4 逐声道独立输出）；TrueHD+Atmos 目前探针只给 `MAYBE`，未做对象渲染，按 PCM 多声道播放。
 - EAC3-JOC 样片均来自 Dolby 官方公开测试套件，仅用于兼容性测试与评估；`dolby_official_livingroom_atmos_720p.mp4` 的视频/音频流分别下载自官方 DASH OnDemand 清单 `ChID_voices_1280x720p_25fps_h264_6ch_640kbps_ddp_joc.mpd` 的 `Fragment_Video/Living-Room-Atmos_720p_25fps_h264.mp4` 与 `Fragment_Audio/ChID_voices_Atmos_6ch_640kbps_ddp_joc.mp4`，用 ffmpeg `-c copy` 无损合并并 +faststart；MKV 由该 MP4 `-c copy` 重封装。
 - 所有样片为公开测试/演示用途，版权归原权利人；仅本机测试，不再分发。
 
@@ -105,10 +106,10 @@ build\windows\apps\lp-cli\Debug\lp-cli.exe probe "test-media\atmos\channelcheck-
 # 播放器（文件模式）
 build\windows-gui\apps\LuminousPlayer\LuminousPlayer_artefacts\Debug\Luminous Player.exe "test-media\atmos\channelcheck-ddplus_480.mp4"
 
-# 快速验证 7.1.4 顶部声道（GIF/截图或看右栏 Ltf 电平）
-build\windows-gui\apps\LuminousPlayer\LuminousPlayer_artefacts\Debug\Luminous Player.exe --classic "test-media\atmos\dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4"
+# 快速验证 7.1.4 顶部声道（看右栏 Ltf 电平 / 声场分析）
+build\windows-gui\apps\LuminousPlayer\LuminousPlayer_artefacts\Release\Luminous Player.exe "test-media\atmos\dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4"
 
 # 工程模式 A07 隐藏诊断日志：进入后按 Ctrl+Alt+Shift+D
-build\windows-gui\apps\LuminousPlayer\LuminousPlayer_artefacts\Debug\Luminous Player.exe --classic --engineering "test-media\atmos\dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4"
+build\windows-gui\apps\LuminousPlayer\LuminousPlayer_artefacts\Release\Luminous Player.exe --engineering "test-media\atmos\dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4"
 # 导出位置：文档\LuminousPlayer\reports\luminous_diagnostics_<YYYYMMDD_HHMMSS>.json
 ```

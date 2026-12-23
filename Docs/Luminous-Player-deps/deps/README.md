@@ -82,9 +82,9 @@ bash install_macos.sh --fonts
 - `coreaudio-process-tap`：macOS **14.2+**。Engine B 靠它抓系统渲染后的多声道 PCM。低于 14.2 自动降级到虚拟设备（BlackHole）方案。
 - `dolby-atmos-renderer`：商业授权，本期**不使用**。将来拿到官方套件，只替换 `ic::Renderer` 实现，`ic::Session` 接口不动。
 
-**⚠️ confidence = low 的两条（必须人工确认后再锁版本）**
-- `openjoc`：E-AC-3 JOC 解析 / 渲染。**仓库地址、LICENSE、是否有 C ABI、是否支持自定义扬声器坐标，全部待核实**。集成前先确认；若只有 CLI，先走"子进程 + 管道"包一层，接口留在 `IOpenJocBackend` 后面，别让上层依赖它的形态。
+**⚠️ confidence = low（必须人工确认后再评估）**
 - `truehdd`：TrueHD 解码，**只解 bed，不做 MAT 对象渲染**。开源侧没有成熟的 TrueHD 对象渲染实现，对外不要承诺 MKV/TrueHD 的空间对象还原。
+- **JOC 渲染**：当前已由仓库内自研 C++ 内核 `libs/lpjoc/`（LP-JOC）内置实现，输出 7.1.4 12 声道，不再需要任何外部 JOC 渲染依赖或 Rust 工具链。
 
 ---
 
@@ -125,7 +125,7 @@ bash install_macos.sh --fonts
 | MasterGo 里字体名带黄色感叹号 | 字体没装到当前用户目录，或客户端未重启 | 重启 MasterGo；确认 `~/Library/Fonts` 下有 `SourceHanSerifSC-*.otf` |
 | 界面中文显示成方块 □□□ | 用了等宽字体渲染中文（JetBrains Mono 无 CJK 字形） | 中文一律走 `Source Han Sans SC`；只有纯数字/ASCII 用等宽 |
 | `fetch_fonts.py` 报 403 | GitHub API 限流 | 脚本会自动回退 HTML 解析；仍失败则手动下 `fallback_url` 的 zip 放进 `cache/fonts/<id>/` |
-| `check_deps.py` 报 openjoc 缺失 | 仓库未确认（confidence low） | 属预期，见第 4 节；确认地址后改 `dependencies.yaml` 的 `source` |
+| 需要 LP-JOC 渲染 | 自研内核已内置，无需安装外部依赖 | 见 `libs/lpjoc/` 与 `README.md`「解码与渲染链路」 |
 | `brew install ffmpeg` 版本太新与链接库不匹配 | Homebrew 滚动更新 | 用 `scripts/build_ffmpeg.sh` 自编译 n7.1.x，或 `brew extract` 指定版本 |
 | Windows 上字体装了但 App 里不生效 | 只拷文件没写注册表 | 重跑 `install_windows.ps1 -Fonts`（脚本会写 HKCU 注册表） |
 

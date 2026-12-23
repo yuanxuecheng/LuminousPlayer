@@ -29,7 +29,7 @@ public:
   virtual double durationSec() const = 0;
   virtual int sampleRate() const = 0;
 
-  // 可选：后台准备（如 OpenJOC 整段渲染）状态；默认同步解码器无需实现
+  // 可选：后台准备（如 LP-JOC 边渲染边播缓存）状态；默认同步解码器无需实现
   virtual bool isPreparing() const { return false; }
   virtual std::string preparingStatus() const { return {}; }
   virtual std::string lastError() const { return {}; }

@@ -139,7 +139,7 @@ deps:
       windows: "winget install --id Rustlang.Rustup -e"
     verify: "cargo --version"
     confidence: high
-    notes: "OpenJOC / truehdd 是 Rust 生态，必须装；Windows 上要 MSVC toolchain"
+    notes: "仅 truehdd（TrueHD bed 解码评估，非当前构建必需）可能用到 Rust；当前 LP-JOC 为仓库内 C++ 自研实现，无需 Rust"
 
   - id: ffmpeg-cli
     kind: tool
@@ -151,7 +151,7 @@ deps:
       windows: "winget install --id Gyan.FFmpeg -e"
     verify: "ffmpeg -version"
     confidence: high
-    notes: "仅用于探针调试与样片生成；产品内走 libav* 静态/动态链接，不走命令行"
+    notes: "当前产品通过外部 ffmpeg/ffprobe 进程解码与探针（经 LP_FFMPEG/LP_FFPROBE、应用同目录或 PATH 查找）；同时用于样片生成"
 
   # ---------- C++ 库 ----------
   - id: juce
@@ -205,16 +205,16 @@ deps:
     verify: "ctest --version"
     confidence: high
 
-  - id: openjoc
+  - id: lpjoc
     kind: lib
-    required: true
-    version: "pin 到具体 commit（见第 14 章 V-02）"
-    source: "搜索关键词：openjoc eac3 joc rust（以仓库 README 为准）"
+    required: false
+    version: "仓库内置（libs/lpjoc）"
+    source: "本仓库源码"
     install:
-      both: "git submodule add <repo> libs/third_party/openjoc（确认 crate-type 是否含 cdylib/staticlib）"
-    verify: "ls libs/third_party/openjoc/Cargo.toml"
-    confidence: low
-    notes: "⚠️ 地址与接口形态未最终确认。集成前必须核实：①LICENSE ②是否有 C ABI ③是否支持自定义扬声器坐标。若只有 CLI，先走子进程 + 管道方案，接口留在 IOpenJocBackend 后面"
+      both: "无需安装；随仓库编译为静态库 lpjoc"
+    verify: "test -f libs/lpjoc/CMakeLists.txt"
+    confidence: high
+    notes: "自研 JOC 对象流渲染内核：7.1.4 逐声道独立输出；除仓库源码外无外部依赖"
 
   - id: truehdd
     kind: lib

@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(IC_WITH_OPENJOC "Enable JOC rendering (OpenJOC backend)" OFF)
+option(IC_WITH_JOC "Enable built-in LP-JOC renderer availability in decision matrix" OFF)
 option(IC_WITH_ANALYSIS "Enable metering/DSP (ISA analyzer)" ON)
 option(IC_BUILD_TESTS "Build ImmersiveCore self tests" ON)
 
@@ -46,10 +46,10 @@ target_include_directories(immersive-core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sr
 target_compile_features(immersive-core PUBLIC cxx_std_20)
 target_link_libraries(immersive-core PUBLIC Threads::Threads)
 
-if(IC_WITH_OPENJOC)
-  target_compile_definitions(immersive-core PUBLIC IC_WITH_OPENJOC=1)
+if(IC_WITH_JOC)
+  target_compile_definitions(immersive-core PUBLIC IC_WITH_JOC=1)
 else()
-  target_compile_definitions(immersive-core PUBLIC IC_WITH_OPENJOC=0)
+  target_compile_definitions(immersive-core PUBLIC IC_WITH_JOC=0)
 endif()
 if(IC_WITH_ANALYSIS)
   target_compile_definitions(immersive-core PUBLIC IC_WITH_ANALYSIS=1)

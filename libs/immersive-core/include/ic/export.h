@@ -20,8 +20,8 @@
 #define ICORE_VERSION_STRING "1.0.0"
 
 // 编译开关默认值（由 CMake 覆盖为 0/1）
-#ifndef IC_WITH_OPENJOC
-#  define IC_WITH_OPENJOC 0
+#ifndef IC_WITH_JOC
+#  define IC_WITH_JOC 0
 #endif
 #ifndef IC_WITH_ANALYSIS
 #  define IC_WITH_ANALYSIS 1

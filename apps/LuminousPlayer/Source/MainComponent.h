@@ -407,17 +407,14 @@ private:
   juce::String stateText_{"IDLE"};
   juce::String layoutText_{"7.1.4"};
   juce::String engineLabel_{U8("Luminous 自研渲染")};
-  // M3 JOC 状态（左栏状态卡）
+  // JOC 状态（左栏状态卡，全部来自自研 LP-JOC 诊断）
   juce::String jocMode_;
   juce::String jocMessage_;
   juce::String jocRenderSummary_;
   juce::String jocPrepareStatus_;
   juce::String jocError_;
   juce::String jocRenderMode_;
-  bool jocSanitized_ = false;
-  bool jocRealtime_ = false; // M19：OpenJOC C ABI 流式实时解码（打开即播）
-  double lastUiPaintMs_ = 0.0; // M19：整窗 repaint 节流（实时解码期间让出 CPU，实测 30 Hz 整窗重绘占 ~70% 单核）
-  int jocSkippedAUs_ = 0;
+  double lastUiPaintMs_ = 0.0; // 整窗 repaint 节流，给渲染线程让出 CPU
   bool jocPreparing_ = false;
   bool demo_ = false;
 

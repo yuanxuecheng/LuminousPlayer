@@ -62,23 +62,21 @@ struct PlayerSnapshot {
   bool downmixEnabled = false;
   bool downmixAvailable = true;
   std::vector<StereoDownmixRowSnapshot> downmixRoutes;
-  // M3 JOC：""（普通）/ "openjoc"（OpenJOC 渲染）/ "bed-fallback"（仅 bed 声道床降级）
+  // JOC 解码路径：""（无 JOC，FFmpeg PCM）/ "lpjoc"（自研 LP-JOC 7.1.4 渲染）/
+  // "bed-fallback"（JOC 对象流回退 FFmpeg 声道床 / PCM 解码）
   std::string jocMode;
   std::string jocMessage;
   bool jocPreparing = false;
   std::string jocPreparingStatus;
   std::string jocError;
-  // OpenJOC 实际声像模式：objects / compatibility / unknown；缓存、日志与解析信息供如实标注及隐藏诊断导出
+  // 自研 LP-JOC 渲染模式与缓存/日志信息，供如实标注及隐藏诊断导出
   std::string jocRenderMode;
   std::string jocRenderSummary;
   std::string jocRenderLog;
   std::string jocCachePath;
-  std::string jocOpenjocExe;
+  std::string jocRendererName;
   std::string jocFfmpegExe;
   bool jocFromCache = false;
-  bool jocSanitized = false;
-  bool jocRealtime = false; // M19：OpenJOC C ABI 流式实时解码（打开即播，无整段预渲染）
-  int jocSkippedAccessUnits = 0;
   // 隐藏诊断报告用：原始探针信息与 JOC 证据
   std::string mediaPath;
   std::string formatName;
@@ -169,8 +167,6 @@ public:
 
   bool hasSession() const;
   bool isPlaying() const;
-  // M19：当前会话是否走 OpenJOC C ABI 流式实时解码（供可视化为解码线程让出余量）
-  bool isJocRealtime() const noexcept;
   PlayerSnapshot snapshot() const;
 
   // 供 --selftest-audio 自检读出

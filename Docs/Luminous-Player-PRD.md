@@ -2,9 +2,9 @@
 
 > 产品名：**Luminous Player**（不限于 Atmos，泛指沉浸式/多声道内容的展示型播放器）
 > 项目代号：**LP**；与既有 **ISA**（分析引擎）、**luminous**（可视化渲染）合并为同一个 macOS 桌面产品
-> 文档版本：**v1.3** · 2026-12-18 · 状态：可进入编码
+> 文档版本：**v2.0** · 2026-12-23 · 状态：当前实现基线（在 v1.3 设计稿上按实机实现更新）
 > 目标读者：项目主程（你本人）+ 协作 AI Agent
-> 交付形态：macOS 原生应用（`.app` / `.dmg`），开发在 Windows PC 上完成
+> 交付形态：Windows x64 与 macOS Apple Silicon（arm64）双端桌面应用；当前分支 `macos-port`
 
 ### 变更记录
 
@@ -14,6 +14,41 @@
 | **v1.1** | 2026-12-18 | ① 产品定名 **Luminous Player**，定位改为**民向展示型**产品，与专业产品 **owlocus** 明确分工；② 解码渲染内核抽为独立模块 **ImmersiveCore**，可被 owlocus 复用（新增第 16 章）；③ UI 规范改为「民向前台 + 工程模式」双层，配套 MasterGo 机器可读设计包（第 7 章重写） |
 | **v1.2** | 2026-12-18 | 视觉语言定稿：**暖黑 + 金铜 + 香槟字 + 大面积发光**（第 7 章重写为 v1.2）；画板基准 1440×900；新增演示全屏与第二屏输出要求；MasterGo 包同步升级（渐变描边、宋体标题、组件尺寸调整） |
 | **v1.3** | 2026-12-18 | 新增**附录 G · 字体与依赖包**：`deps/` 交付（`fonts.json` / `dependencies.yaml` / 四个脚本），把字体与工具链变成可被 Agent 自动执行的清单；明确三款字体族、许可证与安装路径 |
+| **v2.0** | 2026-12-23 | 增补**当前实现基线**：双端（Windows / macOS arm64）、JOC 仅由自研 LP-JOC 渲染（7.1.4 逐声道独立）、非 7.1.4 JOC 回退 FFmpeg PCM、可视化精简为体积多球 + 声场分析、独立窗口、设置页三页签与 Downmix To ST、预热播放键；彻底移除早期外部 JOC 渲染后端及其构建/文档引用。早期章节中的"双引擎/系统渲染/早期外部渲染后端"设计仅作历史背景，与本节冲突处以本节为准 |
+
+---
+
+## 当前实现基线（v2.0 · 2026-12-23）
+
+本节描述**已落地并在 Windows 实机验证、macOS 由同一源码构建打包**的当前软件规格；第 3–16 章的早期设计描述若与本节的平台/引擎/UI 现状冲突，以本节为准（例如当前 Windows 与 macOS 都没有接入系统级空间音频解码渲染器，产品实际只提供 Luminous 自研播放链路）。
+
+### 平台与播放链路
+
+| 项目 | 当前实现 |
+|---|---|
+| 支持平台 | Windows 10/11 x64（VS 2026 / MSVC）与 macOS 13+ Apple Silicon arm64（GitHub Actions `macos-15` 构建 `.dmg` / `.zip`，ad-hoc 签名、无公证） |
+| 系统级空间音频解码器 | **无**（Windows PC 与 macOS 均未接入；设置页「解码引擎」如实说明） |
+| 唯一播放引擎 | Luminous 自研渲染链路（UI 显示 `Luminous 自研 · LP-JOC` / `Luminous 自研 · PCM`） |
+| JOC 对象流 + 目标 7.1.4 | 自研 **LP-JOC**：逐 AU 解码 + QMF 重建 + OAMD 对象声像，48 kHz / 12 声道逐声道独立输出（Lb/Rb、Ltf/Rtf、Ltr/Rtr 无跨声道串扰）；首次打开边渲染边播（约 2 秒头段就绪即可播，后台补齐全片），缓存 `lpjoc_<hash>_7.1.4.wav` + `.mtr` 声床/对象电平边车，再次打开秒开 |
+| JOC 对象流 + 非 7.1.4 目标 | 回退 FFmpeg 多声道 PCM 解码；界面标注「JOC 对象流 · PCM 多声道降级」，明确未做对象渲染、不代表 Atmos 最终听感 |
+| 无 JOC 音轨 | FFmpeg 多声道 PCM 解码，不做上混 |
+| 缓存与解码工具 | 外部 `ffmpeg` / `ffprobe`（`LP_FFMPEG`/`LP_FFPROBE`、应用同目录或 PATH；macOS 包内置 arm64 静态版本）；LP-JOC 为仓库内静态库，无外部 JOC 渲染依赖 |
+| 打开预热 | 打开文件后不自动播放；等待音频头段、视频片头/首帧与可视化首帧预热，准备期播放键慢暗闪，就绪后恢复金色可操作 |
+| 输出设备与布局 | 真实枚举/切换输出设备（WASAPI / CoreAudio）；目标布局 2.0 / 5.1 / 7.1 / 5.1.4 / 7.1.4；声道规范顺序 `L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr`（界面显示名 Lss/Rss/Lsr/Rsr 等） |
+| 校准与路由 | 逐只 880 Hz 试音；驱动延迟 + 0.15 s 800→3200 Hz 扫频互相关声学回环校准并持久化；设置「输出矩阵」三层映射与顶部 **Downmix To ST**（逐声道目标 L / R / L+R / 关闭、衰减量 0–60 dB 可输入） |
+| 音量 | 主音量 0–100%（5% 步进）与静音，输出端平滑增益，不改写源分析指标 |
+
+### 界面与可视化
+
+| 区域 | 当前实现 |
+|---|---|
+| 开屏页 A01 | 选择/拖放文件、最近播放（最多 3 条真实存在文件）、首次引导（设备/布局/试音/播放方式）、崩溃恢复续播 |
+| 播放页 A02 | 左上角可见「返回」按钮（等效 ESC 回开屏页）；左栏封面/曲目/12 声道电平与 JOC 状态卡；中区可视化；底部进度、播放/暂停、音量/静音；顶栏视图切换、视频/多球独立窗、设置、全屏 |
+| 可视化方案（仅两套） | ① **体积多球**（默认，OpenGL 4.1 暖黑金房间 + 前墙透视视频 + 逐声道光团/射线/绿十字能量重心）；② **声场分析**（2D：DD+JOC 源侧 5.1 声床 / OAMD 对象实时电平、31 子带 RTA、OAMD 俯视声像分布与能量重心、整体定位/能量/扩散度；电平表与 RTA 采用 attack / hold / release 平滑；非 LP-JOC 文件回退 12 输出声道并注明）。早期设计的声波池/金丝声弦/声幕极光已移除 |
+| 独立窗口 | 视频窗与体积多球窗均可弹出独立窗口并可拖到任意扩展屏全屏（`F`）；可视化独立后主窗自动切「声场分析」；打开新文件保持独立状态；独立窗激活时空格键控制播放/暂停 |
+| 设置页（⚙） | 三页签：**解码引擎**（平台能力、唯一自研链路、当前文件实际解码/缓存状态）、**输出扬声器布局**（输出设备选择/刷新、布局预设与真实扬声器位置关系图、逐只试音、驱动延迟与回环校准、应用布局；原开屏页「声音从哪来」入口已并入本页签）、**输出矩阵**（三层通道映射 + Downmix To ST 路由/衰减） |
+| 工程与辅助 | `.lumenproj`（XXH64 校验、设备/布局/映射/校准/标记）、A07 工程模式（分析/通道映射）、A03 演示全屏、首次引导与无障碍、本地滚动日志与诊断 zip、高 DPI/1024×600 紧凑布局 |
+| 许可 | JUCE 8（AGPLv3/商业）、Luminous 可视化内核（AGPLv3）、LP-JOC 自研内核、FFmpeg/FFprobe（外部调用，GPL/LGPL）、思源黑体/宋体与 JetBrains Mono（OFL 1.1）；**非 Dolby 认证产品** |
 
 ---
 
@@ -151,8 +186,8 @@
 
 | 维度 | Engine A（自研渲染） | Engine B（系统渲染） |
 |---|---|---|
-| 谁解码 | 我们（OpenJOC / TrueHD 解码器 / FFmpeg） | macOS（AVFoundation / AudioToolbox） |
-| 谁渲染到扬声器 | 我们（或 OpenJOC 内置渲染） | 系统（含 Apple 空间音频渲染器） |
+| 谁解码 | 我们（LP-JOC / TrueHD 解码器 / FFmpeg） | macOS（AVFoundation / AudioToolbox） |
+| 谁渲染到扬声器 | 我们（LP-JOC 自研 7.1.4 渲染） | 系统（含 Apple 空间音频渲染器） |
 | 能否直接拿到 PCM | ✅ 原生，PCM 由我们产生 | 🟡 需 Core Audio Process Tap 旁路 |
 | 通道布局控制 | 完全可控（自定义几何） | 受系统与设备布局约束 |
 | 支持容器 | MP4、MKV、以及未来 WAV/ADM | 仅 MP4/MOV（MKV 需先转封装且 TrueHD 不适用） |
@@ -172,7 +207,7 @@
    │        └─ EC3 ES / TrueHD(MLP) ES
    │
    ├─(M04) RendererAdapter
-   │        ├─ EC3+JOC → OpenJOC 适配器 → 目标布局 PCM
+   │        ├─ EC3+JOC → 自研 LP-JOC（目标 7.1.4，逐声道渲染）→ PCM；非 7.1.4 目标回退 FFmpeg PCM
    │        ├─ TrueHD+MAT → TrueHD 解码（bed）→ [MAT 渲染待定，见 6.4.3]
    │        └─ 纯 EAC3/AC3/TrueHD 无对象 → 直通 bed PCM
    │
@@ -227,7 +262,7 @@
 
 ```
 in:  { container, acodec, hasJOC, hasMAT, layout, deviceChannels,
-       macOSVersion, tapPermission, openJOCAvailable, userPreference }
+       macOSVersion, tapPermission, jocRendererAvailable, userPreference }
 out: { recommended: A|B, reason: string(i18n key), warnings: [] }
 ```
 
@@ -238,8 +273,8 @@ out: { recommended: A|B, reason: string(i18n key), warnings: [] }
 | R1 | userPreference ∈ {A,B} | 强制该引擎 | "已按你的设置强制使用 Engine A/B" |
 | R2 | container == MKV 且 acodec == TrueHD | A | "TrueHD/MKV 只能由自研链路解码" |
 | R3 | hasMAT == true | A（并提示对象渲染能力） | "检测到 TrueHD+Atmos，自研链路可分析 bed 层" |
-| R4 | hasJOC == true 且 openJOCAvailable | A | "检测到 JOC 对象流，Engine A 可渲染并逐通道分析" |
-| R5 | hasJOC == true 且 !openJOCAvailable | B（若 MP4）| "自研渲染器不可用，建议系统渲染对照" |
+| R4 | hasJOC == true 且 jocRendererAvailable 且目标为 7.1.4 | A | "检测到 JOC 对象流，LP-JOC 可逐声道渲染并分析" |
+| R5 | hasJOC == true 且（!jocRendererAvailable 或目标非 7.1.4） | A（PCM 多声道降级）| "LP-JOC 当前仅输出 7.1.4，已回退 FFmpeg 多声道 PCM，未做对象渲染" |
 | R6 | deviceChannels < 6 | B + 强提示 | "当前输出不足 6 通道，无法体现多音箱效果" |
 | R7 | macOSVersion < 14.2 | B 且关闭 Tap，改虚拟设备 | "系统版本不支持进程音频捕获" |
 | R8 | 文件时长 < 30 s 且无 Atmos | B | "短片段快速试听用系统链路更快" |
@@ -249,7 +284,7 @@ out: { recommended: A|B, reason: string(i18n key), warnings: [] }
 
 - 顶部**引擎胶囊按钮**：`Engine A 自研渲染` / `Engine B 系统渲染`，右侧一个 `AUTO` 小开关。
 - 悬停显示 `reason` 文案 + "为什么不是另一个"（一句话）。
-- 引擎不可用时按钮置灰，气泡给出补救动作（如"安装 OpenJOC 运行时"/"转封装为 MP4"）。
+- 引擎不可用时按钮置灰，气泡给出补救动作（如"安装 FFmpeg 运行时"/"将目标布局切换为 7.1.4"/"转封装为 MP4"）。
 - 切换引擎时保留：文件、播放位置、循环区间、标记、可视化相机姿态。
 
 ---
@@ -278,7 +313,7 @@ out: { recommended: A|B, reason: string(i18n key), warnings: [] }
 │  CoreAudioOutput / ProcessTap / AVFPlayer /     │
 │  MetalView / Permissions                       │
 ├───────────────────────────────────────────────┤
-│ 第三方：FFmpeg / OpenJOC / truehdd / JUCE       │
+│ 第三方：FFmpeg / LP-JOC 自研内核 / truehdd / JUCE │
 └───────────────────────────────────────────────┘
 ```
 
@@ -329,7 +364,7 @@ luminous-player/
 │  ├─ media/                    # probe / demux / decoder 适配
 │  │  ├─ probe/
 │  │  ├─ ffmpeg/
-│  │  ├─ openjoc/               # OpenJOC 适配（条件编译）
+│  │  ├─ lpjoc/               # 自研 LP-JOC 渲染内核（7.1.4）
 │  │  └─ truehd/
 │  ├─ render/                   # 通道映射、下混、重采样
 │  ├─ viz/                      # luminous 核心（平台无关）
@@ -435,62 +470,38 @@ public:
 
 实现：
 - `FfmpegDecoder`：EAC3/AC3/TrueHD/AAC → 多声道 planar float（只给 bed，不做对象）。
-- `OpenJocDecoder`：EC3+JOC → 目标布局 PCM（见 6.4.1）。
+- `LpJocCacheDecoder`：EC3+JOC → 7.1.4 逐声道 PCM（见 6.4.1）。
 - `TrueHdDecoder`：TrueHD → bed PCM（见 6.4.3）。
 
 ---
 
 ### 6.4 M04 Engine A Renderer
 
-#### 6.4.1 JOC 路径（OpenJOC 适配）
+#### 6.4.1 JOC 路径（自研 LP-JOC）
 
 ```
 EC3 ES (bytes)
-  → OpenJOC: 解析 EMDF/OAMD/JOC 重建数据
-  → 按 TargetLayout 渲染（扬声器坐标表由 ChannelMap 提供）
-  → N 通道 float PCM（N = 目标布局通道数）
+  → FFmpeg 抽取 E-AC-3 access units + 解码 5.1 床 PCM（f32le）
+  → 自研 LP-JOC：解析 EMDF/OAMD/JOC 重建数据 → QMF 重建 + OAMD 对象声像
+  → 7.1.4 12 通道 PCM（lpjoc 顺序 FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR）
+  → 按 kLpjocToIc714 重排为 ImmersiveCore 规范槽位 L R C LFE Ls Rs Lb Rb Ltf Rtf Ltr Rtr
 ```
 
-适配层要求：
-- **输入**：连续 EC3 access unit（每帧一块，头部需带 syncframe 起始信息），由 Demuxer 按 AU 切分。
-- **输出**：interleaved 或 planar 均支持，但统一转成 `planar float32` 供后续。
-- **目标布局**：以"扬声器坐标数组"（方位角/仰角/距离）表达，而不是只给枚举，才能支持自定义几何（你的实验环境可能不是标准 7.1.4）。
-- **失败降级**：OpenJOC 初始化失败或不可用 → 自动降级 FfmpegDecoder(bed) → UI 左栏 JOC 状态卡以黄色告警提示"OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感"。
-- **线程**：解码在 T3，输出到环形缓冲；OpenJOC 的内部状态机只在 T3 触碰。
+- **实现位置**：`libs/lpjoc/`（仓库内静态库 `lpjoc`）+ `libs/media/ffmpeg/src/lpjoc_cache_decoder.cpp`（`lp::LpJocCacheDecoder`，`ic::IDecoder` 实现）。JOC 对象流只由这一条链路渲染，不调用任何外部渲染器。
+- **目标布局**：LP-JOC 当前仅输出 7.1.4（12 通道 / 48 kHz）。目标布局为 7.1.4 且文件含 JOC 时走 LP-JOC；目标布局为 2.0/5.1/7.1/5.1.4 或本机缺少 FFmpeg 时，回退 `lp::FfmpegCliDecoder` 的多声道 PCM 解码，界面标注「JOC 对象流 · PCM 多声道降级」并说明未做对象渲染、不代表 Atmos 最终听感。
+- **缓存与首次播放**：后台线程由 FFmpeg 抽取裸流、解 5.1 床 PCM，再逐 AU 用 `lpjoc::LpJocDecoder` 渲染并顺序写入 `lpjoc_<hash>_7.1.4.wav` 与同名 `.mtr` 声床/对象电平边车（键 `lpjoc-v3|路径|大小|预设`）；开头约 2 秒 PCM 写盘后即可起播，后台继续补齐全片并写 `.done` 标记，再次打开命中缓存秒开。Windows 缓存位于 `%LOCALAPPDATA%\LuminousPlayer\lpjoc_cache\`，macOS 位于 `~/.cache/luminous_player/lpjoc_cache/`。
+- **逐声道独立**：12 个输出声道互不串扰（Lb/Rb、Ltf/Rtf、Ltr/Rtr 不混入 Ls/Rs 或 L/R）；官方 7.1.4 测试音逐声道隔离验证 ≤ -80 dBFS。
+- **线程与预热**：解码/渲染在后台线程（Windows `THREAD_PRIORITY_HIGHEST` 类优先级），分析/可视化/GL 线程让路并命名；打开文件后不自动播放，等待音频头段、视频片头/首帧与可视化首帧预热完成，准备期播放键慢暗闪，就绪后恢复金色可操作。整窗重绘与 GL 呈现按帧间隔限流，视频缓存预抽取（导入期）避免播放期启动 FFmpeg。
+- **声场分析数据来源**：LP-JOC 解码线程每个 AU 回调源侧 `JocSourceMeterFrame`（声床 5.1 六声道 RMS + OAMD 对象 essence RMS 与位置），同时随 `.mtr` 边车缓存，供「声场分析」页左侧「DD+JOC 声源电平」与俯视 OAMD 位置分布使用；非 LP-JOC 文件回退显示渲染后的 12 输出声道电平并说明原因。RTA 与电平表采用统一 attack / hold / release 平滑。
+- **UI 如实标注**：徽章「全景声 JOC · <layout> · LP-JOC」/「Atmos JOC · LP-JOC 准备中」/「Atmos JOC · 渲染失败」/「Atmos JOC · PCM 多声道降级」；左栏 JOC 状态卡显示 `LP-JOC 逐声道独立渲染`、缓存命中/准备进度/错误信息；设置页「解码引擎」显示本机平台能力、唯一自研渲染链路与当前文件实际解码/缓存状态。
+- **诊断导出**：隐藏诊断 JSON `joc` 段记录 `mode`（"" / `lpjoc` / `bed-fallback`）、`backend`、`renderer`（`LP-JOC (built-in)`）、`renderMode`、`renderSummary`、`cachePath`、`fromCache`、`error`、`renderLog`，不含外部渲染器路径。
+- **macOS**：与 Windows 共用同一份 LP-JOC 内核与解码器源码（QMF 支持 NEON 分支、路径与缓存目录跨平台），由 GitHub Actions `macos-15` arm64 构建并由 `scripts/macos/finalize_bundle.sh` 内置 ffmpeg/ffprobe、ad-hoc 签名后打包 `.dmg`/`.zip`。
 
-**M19 已落地实现（打开即播，2026-12-20）**：
-- **接口形态已核实**：OpenJOC 0.22.1 提供 C ABI 1.7 流式接口（`openjoc_stream_decoder_*`），GUI 主路径改用进程内 `lp::OpenJocStreamDecoder`（`ic::IDecoder` 实现），不再走「整段 `openjoc render-joc` 预渲染 WAV」的 CLI 过渡路径；旧 `OpenJocCliDecoder` 保留作核心自测/对照与无流式运行时降级。
-- **解复用与切帧**：FFmpeg 子进程 `-c:a copy -f eac3 pipe:1` 输出裸 E-AC-3 字节流；适配器按 syncword `0x0B77` 与 `frmsiz` 切出完整 AU 送入 `send_chunk`，`receive_frame` 取 PCM 帧；`drain/reset` 处理 EOF 与重播/Seek；Seek 用 `pendingSeek` + ffmpeg `-ss pts-0.5s` 预卷并丢弃预卷样本。
-- **声道映射与异常处理**：按 OpenJOC 输出语义标签映射到 ImmersiveCore 布局（FL→L、FR→R、FC→C、LFE→LFE、SL→Ls、SR→Rs、BL→Lb、BR→Rb、WL→Lw、WR→Rw、TFL→Ltf、TFR→Rtf、TSL→Ltm、TSR→Rtm、TBL→Ltr、TBR→Rtr）；对首个 voices 类样片中的异常 OAMD AU（首 AU）`reset` 后跳过并计数（上限 64），UI 如实提示 `实时跳过 N 个异常 OAMD 帧（各约 32 ms）`。
-- **实时输出与稳定性**：环形缓冲约 4 s（按 2 的幂取整，7.1.4 约 7.28 s）；起播预卷 0.9 s（仅等首段渲染余量，不做整段预渲染）；分析/可视化队列容纳提前解码块（≤1024 块），并用 50 ms 播放同步闸门让电平/HOA/Luminous 抽头只跟随实际发声位置。
-- **线程优先级与可视化/UI 让路（M19 性能定位结论）**：旧 2 核核显机器（Intel HD 520，4 逻辑核）上，T3 解码线程接近跑满单核，而 30 Hz 整窗软件重绘（`lp-ui`）与 30–65 fps 的 GL 呈现线程（`lp-gl`，即使 `renderOpenGL` 本体仅 0.1 ms，驱动 `SwapBuffers`/呈现每次仍耗 ~20 ms 级 CPU）共同抢核导致偶发欠载。最终方案：① Windows 下解码线程 `THREAD_PRIORITY_HIGHEST`，分析线程与 GL 线程 `BELOW_NORMAL`；② 主窗口整窗 `repaint()` 节流——JOC 实时播放约 10 Hz（100 ms）、其它播放 15 Hz（66 ms）、空闲 8 Hz（125 ms），交互操作仍即时重绘；③ Luminous 体积视图按最小帧间隔限帧——JOC 实时播放 62 ms（约 15 fps）、其它 31 ms（约 30 fps），被跳过的帧直接返回；**保持全分辨率体积渲染**（不做内部降采样，15 fps 下核显 3D 引擎约 40%）；④ Windows GL 上下文 `setSwapInterval(0)`（`wglSwapIntervalEXT(0)`），关闭驱动在 `SwapBuffers` 内忙等垂直同步；⑤ 解码/分析/GL/UI/音频/视频线程命名（`lp-decode`/`lp-analysis`/`lp-gl`/`lp-ui`/`lp-audio`/`lp-video`）仅用于性能诊断。
-- **重播/Seek 状态机**：自然播完（`Ended`）后 `play()`/`seek()` 先停输出、回收已退出的 waitReady/decode 线程、清空 ring/队列/EOF、`decoder->seek(0)`，再重启线程与输出，并清零欠载计数。
-- **实机验证（Release，Intel HD 520，1366×768）**：TFL 30 s 片段打开即播，逐 2 s 采样全周期 `PLAYING → ENDED 00:30 → 空格重播` 欠载恒为 0；`→` 快进（约 6.7 s→13.3 s）、暂停（15.65 s）、恢复（17.62 s）全程欠载 0；voices 实时播放欠载 0 且如实显示跳过 1 个异常 OAMD（约 32 ms）；`PrintWindow` 抓取状态条 `PLAYING · 延迟 10.7 ms · 未校准 · 欠载 0`；全样片 16 个失败 0。
-- **如实标注**：UI 徽章 `全景声 JOC · <layout> 实时`，JOC 卡标题 `Atmos JOC · 实时 · 兼容渲染`，说明当前为兼容/相位重建渲染且顶部声道有无信号取决于文件内容；混叠/重合成导致的绿色声像重心如实以「主要来自 <声道> 声道」补充解释。
-- **未来 macOS**：`OpenJocStreamDecoder` 的 FFmpeg 管道读取已分平台（Windows `PeekNamedPipe` 1 ms 可取消轮询；POSIX 非阻塞 `fread` 分支尚未在 Mac 实机编译验证）；`setSwapInterval(0)`、线程优先级/线程名目前仅在 Windows 分支启用；核心解码/渲染与帧间隔闸门不依赖 Windows，macOS 版开始前须先完成 PC 功能审查，并在 Mac 上重新评估 vsync/ProMotion 与帧节奏策略。
-
-**M20 已落地实现（前墙透视视频 + 预览同步重写 + 兼容串扰说明，2026-12-20）**：
-- **FRONT 前墙视频**：`VideoPreview` 统一输出 480×270 RGB24 @24 fps（`scale/pad` 保持 16:9），通过线程安全 `VideoFrameMailbox` 同时供左栏封面与 `LuminousVizView` 的 GL 纹理（仅 mailbox 有新帧时上传 `GL_RGB8`；信箱被清空/Seek 重启时左栏收起旧帧、前墙暂回纯 `FRONT`）。`volume.frag` 仅在从房间内侧观察时对前墙平面 `z = uRoom.z - 0.028` 做光线求交，按墙面局部坐标采样纹理（v 翻转、sRGB→线性、×1.10）并绘制金铜细边框；16:9 幕尺寸 3.20×1.80 m（约 64% 墙宽、60% 墙高），`sh>1.80` 按高度收缩、`sw>4.4` 封顶，随相机 yaw/pitch/dist 保持房间 3D 透视，绕到墙外侧不采样。顶栏「前墙视频：开/关」按钮（默认开）即时切换并写日志+Toast；前墙显示视频时 `FRONT` 字样缩至 0.68 倍、下移至 `BASE_Y=-1.32` 让出幕布；关闭后恢复原居中大号 `FRONT`；经典金球视图无体积房间不显示。当前未做开关持久化。
-- **预览同步重写（修复秒级旧帧）**：旧 `VideoPreview` 在 2 核机器上因阻塞 `ReadFile` 无法响应重启、worker `exchange(false)` 后 spawn 期间被 UI 再次判落后重复排队、0.4–0.6 s 的 UI 卡顿被误判为 Seek、2 s 启动宽限期覆盖不了 1080p 精确 seek 的 2–4 s 启动耗时，共同导致缩略图/前墙停在数十秒前的旧帧。重写：① Windows `PeekNamedPipe` + `Sleep(3)` 可中断轮询（POSIX 用 `poll(20 ms)` 分支）；② `restartPending` + `respawning` 两段原子协议，UI 在任一为真时不判落后，只有真正 Seek 才覆盖并重新排队；③ `VideoSyncPolicy` 增加墙钟 `elapsedMs`，`bigJump` 条件为 `delta > 0.40 s && (elapsedMs <= 0 || delta > elapsedMs*1.6 + 0.25 s)`，避免 UI 卡顿误判为 Seek；④ 重启目标改为真正 `spawn` 成功时刻的 `audioPosSec - 0.03`，不再用 UI 决策时的旧位置；⑤ Seek/落后重启开始时立即 `mailbox->clear()`，`copyFrameIfNew` 对清空事件返回 `w=h=0` 使左栏收起旧帧（回到同心圆占位）、`LuminousVizView` 隐藏前墙视频（回到纯 `FRONT`），直到 ffmpeg 追到新位置再显示正确帧；`kRestartGraceMs=6000`、`kWayBehindSec=1.5`，避免误杀正在启动/追帧的 ffmpeg；⑥ 保留 `LP_VIDEO_DEBUG=1` 隐藏诊断日志（`%TEMP%\lp_video_debug.log` + `lp_preview_stderr.log`）。实测：Seek 5:00 后 0.3–4.1 s 追平，60 s 连续播放 `framePts` 与 `pos` 差约 0.1 s 且无额外重启；`lp_unit_tests` 新增“6 s 宽限内不重启 / 宽限后落后 >1.5 s 重启 / UI 卡顿 0.5 s 不算 Seek / 真实 Seek 33 ms 跳 1 s 仍重启”等用例，52/52（1153 checks）。
-- **OpenJOC 兼容渲染串扰边界（如实标注）**：官方 12:21 7.1.4 测试音在 OpenJOC 0.22.1 兼容/相位重建（profile `five_x_phase`）下，单声道段会向相邻/床声道泄漏约低 1–2.5 dB（如 Rb→Rs+Rb、TFR→TFR+FR、TBL→TBL+Ls）；并非播放器声道映射错误（离线 `render-joc` 与实时 C ABI 输出一致；实测渲染总延迟 609 samples≈12.7 ms；C ABI 未提供对象导出接口，`OPENJOC_POINT_PANNING=objects` 对该样片无可用对象绑定）。GUI 实时 JOC 卡追加说明行「兼容重建可能向相邻声道少量串扰（约 1~2.5 dB，非声道映射错误）」；该提示位于 A02 左栏状态卡内（约 5 行，实测 1366×768 紧凑布局完整显示）。
-- **未决/限制**：用户截图中的大额欠载 `668288 / 1145888 / 1446208` 在干净自动化会话（Seek 5:00 连续 60 s 与旧构建 155 s 长播）均为 0，未复现亦未新增根因结论；5.1/5.1.4/7.1/9.1.6 布局切换/Seek、MKV JOC 抽流与长文件全流式稳定性未逐一实机验证；前墙视频仅 Windows OpenGL 4.1 实机验证，POSIX 分支待 Mac 编译；macOS 工作开始前须先经用户审查 PC 功能。
-
-**M21 已落地实现（三套新可视化：声波池 / 金丝声弦 / 声幕极光，2026-12-20）**：
-- **定位与切换**：保留原「体积多球」为默认（含原配色、喷射线、绿十字声像标记，不改动）；新增三套暖黑金视图作为顶栏「视图」按钮/`V` 键循环的后续状态：`体积多球 → 声波池 → 金丝声弦 → 声幕极光 → 体积多球`，`--classic` 经典金球仍为隐藏诊断对照。按钮文案 `视图：<名称> ⇄`，底部口径提示随视图更新，日志/Toast 记录视图名，`publishPresentationModel().engineLabel` 追加当前视图名；启动可用环境变量 `LP_VIZ_STYLE=volume|wavepool|strings|aurora` 指定（仅覆盖本次启动，不覆盖已保存偏好）；切换时写入 `settings.json` 的 `vizStyle`（默认 0=体积多球，重启恢复）。
-- **统一数据契约**：`VolumeParams.h` 新增 `VizStyle`、`speakerFreq[16]`（逐扬声器 31 子带能量加权谱质心 0..1）、`speakerHistory[16][32]`（12 Hz 包络历史，窗口 `31/12≈2.58 s`，索引 0 最旧→31 最新）、`historyWindowSec`、`StringSegment{x0,y0,x1,y1,speaker,u,u0,u1,family}` 与 `stringSegments[256]/stringSegCount`；`VolumeRenderer` 上传 `uVizStyle/uSpeakerFreq/uSpeakerHist/uHistWindow`。分区色：前置金 `(1,.70,.32)`、环绕琥珀 `(.98,.46,.13)`、顶置暖草金 `(.82,.72,.50)`；三套新视图扬声器图标采用暖金分区色且隐藏旧体积多球喷射连线。
-- **声波池（WavePool）**：`volume.frag` 按真实 12 Hz 包络历史延迟查找（不是装饰性随机波），可视波速 `cViz=2.15 m/s`、波长 `0.58 m` 计算各扬声器同心传播/干涉波前；扩散度→相位抖动+碎雾；最小相关系数 `r<-0.08` 时奇偶槽位加 π 反相涟漪；LFE 驱动整池缓慢起伏与由真实脉冲年龄驱动的扩散波包；多声道同时发声按 `activeNow` 软归一 `1/(1+0.14*max(activeNow-1,0))`（单声道测试音保持不变）防止 7.1.4 全开叠成过曝奶白；池面高度梯度转法线/高光/金色波脊；顶置扬声器向下香槟色光柱与脚点光斑；中央听音环；前墙视频正常叠加。
-- **金丝声弦（Strings）**：CPU `LuminousVizView::buildStringSegments()` 与片元相机/投影公式同构；每只活动音箱（电平≥0.012）生成一根 16 段三次贝塞尔光弦，从扬声器拉到中央听音珠 `(0,0.02,0)`，抬高 0.42（顶置 0.10），叠加轻微 3D 摆动与真实 16 点 PCM RMS 抖动，并带 speaker/family/u0/u1 元数据。为避免 Intel HD 520 上逐像素循环 96 段导致卡顿，改为独立叠加几何 pass：`VolumeRenderer` 新增 `stringsProgram_/stringsVao_/stringsVbo_`，编译并热重载 `strings.vert` + `strings.frag`（`shaderMtimes_` 扩为 5 个 shader），`drawStringsPass()` 在主 pass 之后、tonemap 之前以 `GL_BLEND(ONE,ONE)` 加法混合写入同一 HDR FBO，`GL_STREAM_DRAW` 每段膨胀为 30 px 半宽屏幕四边形（6 顶点/段，`StringVertex` 40 字节 stride），画完恢复主 VAO；片元只计算到线段距离、核心/光晕、沿线行进脉冲与 `vSide` 边缘淡出。`stringsScene` 负责地板网格、听音环、中央听音珠（降低过曝：`core*(0.42+0.55e)+glow*(0.16+0.42e)`）、高正相关三股麻花光结、扩散雾与暖白小珠+翡翠核心声像标记。
-- **声幕极光（Aurora）**：`boxExitPoint()` 求视线离开房间盒的位置，`auroraScene()` 在墙面/天花远侧按每个扬声器方向做角向 lobe × 距离衰减叠加暖金帷幔（墙面竖向褶皱、天花垂落褶皱）；参数调优为 `sigma=mix(0.55,0.85,diffusion)`、`reach=mix(2.4,3.4,lvl)*(0.85+0.35*diffusion)`、`sharp=mix(3.0,1.1,diffusion)`，并叠加流动亮度、扩散度整圈柔光墙洗与细闪；地板为深色抛光面+中央听音环+LFE 呼吸光池；前墙视频开时前墙极光×0.45；按活跃声道数 `bloomNorm=1/(1+0.24*max(activeCount-1,0))` 归一（单声道 TFL 保持全亮度），整体×0.95、天花额外×0.72；相对位置/前墙视频均正常叠加。
-- **验证与截图**：`lp_unit_tests` 55/55（1197 checks）通过（新增 `test_m21_viz.cpp` 覆盖风格解析/四态循环与历史追加/4ms 去抖/4.5s 裁剪/32 点线性重采样）；`LP_VIZ_SNAPSHOT` 实抓三套视图在 `--demo` 与真实 30 s TFL 单声道片段下的 GL 帧缓冲（声波池自 TFL 地面投影扩散、声弦由 TFL 汇向中央珠、极光覆盖顶/左墙），并回归体积多球旧画面未变；12:21 官方 7.1.4 主样片 Seek 5:00 JOC 实时播放，三套视图分别连续约 23 s / 12 s / 18 s，状态条均 `PLAYING · 延迟 10.7 ms · 未校准 · 欠载 0`；顶栏按钮点击 4 次日志顺序正确，`V` 键继续循环；截图 `design/screenshots/m21_wavepool_{tfl,demo}.png`、`m21_strings_{tfl,demo}.png`、`m21_aurora_{tfl,demo}.png`、`m21_view_toggle.png`。实机为 Windows Intel HD 520 / 1366×768，PrintWindow 抓不到 OpenGL 子窗（中区白底为已知现象）。
-- **收尾（同日）**：纯函数抽离到 `VizStyleModel.h`/`VizHistoryModel.h`；`settings.json` 增加 `vizStyle` 持久化（切换即存、重启恢复；`LP_VIZ_STYLE` 只覆盖本次启动且不覆盖保存值）；A03 演示叠加层顶部加轻量暗角与文字暗影、右上说明改用 `textSecondary`，三套视图 `--demo --present` 快照均清晰可读并显示当前视图名（`design/screenshots/m21_present_{wavepool,strings,aurora}.png`）；实机验证持久化/恢复/覆盖保护（点击两次→`vizStyle=2`、重启恢复「金丝声弦」、环境覆盖 aurora 后切换仍保留 2）。
-- **未决/限制**：三套新视图视觉参数尚待用户主观验收；macOS 相关工作须先经用户审查 PC 功能后再开始。
-
-**M22 视觉返工（HDR 泛光 + 3D 声幕极光 + 深水声波池，2026-12-21）**：
-- **HDR 泛光**：`tonemap.frag` 新增 `uBloom/uTexel`，在 ACES 色调映射前以 8 方向 × 2 半径（7/19 px）共 17 次采样对亮部做暖金 tint 模糊并加回场景；`VolumeRenderer::render()` 按视图设置 bloom（WavePool 0.62、Strings 0.34、Aurora 0.70、Volume 0），使丝幕/水波高光/光柱的辉光可溢出房间框线而不把整图洗白。
-- **3D 声幕极光**：新增独立世界空间几何 pass `aurora.vert` + `aurora.frag`（`VolumeRenderer::drawAuroraPass()`，`GL_BLEND(ONE,ONE)` 加法混合写入主 HDR FBO，`shaderMtimes_` 扩为 7 个 shader）。CPU 端为每只活动扬声器生成由三次贝塞尔边界展开的 3D 半透明扇面丝幕（3 列 × 20 段，`GL_STREAM_DRAW`），主帆从扬声器根点向天花/地面展开，另有天花顶篷、对角、宽纱三种变体；片元绘制清晰亮边、宽褶丝绸明暗、根部放射细丝、沿线流光和根热点。活跃扬声器数量 ≤2 时每只最多 4 片、≤6 时 3 片、否则 2 片（主帆 + 天花顶篷），亮度按 `1/(1+0.10*max(active-1,0))` 软归一。`volume.frag` 的极光环境改为深暖黑展厅墙面 + 铜缝 + 扬声器柔光晕，深色抛光地板 + 音箱长倒影 + 中央听音环；不再将整面墙刷成米金色。
-- **深水声波池**：`volume.frag` 将水面抬高至 `waterY=-uRoom.y+0.42`；重写 `sampleWater()`：三波列（主波 k=8.8、毛细 k=14.6、长涌 k=5.4）+ 角度域扭曲 + 波包包络 + 有机背景涌动 + LFE 慢涌/脉冲波包，仍由真实 12 Hz 扬声器包络历史延迟驱动（可视波速 1.45 m/s），以 `pow(clamp(waveA,0,1),24)` 生成细而清晰的琥珀金波峰线；池壁/天花为深色石材 + 铜缝 + 水线窄带焦散，池沿铜金边，池面有天花灯带反射、Schlick Fresnel、焦散金网与中央听音环；所有活动扬声器向水面投射体积光柱（顶置为垂直香槟金光柱，墙/环绕为斜向内光锥），含光源点、落点光斑与闪环。
-- **验证与限制**：`lp_unit_tests` 55/55（1197 checks，0 failures）；`LP_VIZ_SNAPSHOT` 实抓 `--demo` 与真实 30 s TFL 片段极光/声波池快照，以及声弦/体积多球回归快照；12:21 官方 7.1.4 主样片 Seek 5:00 JOC 实时播放声波池约 45 s、极光约 24 s，UI 状态条均为 `PLAYING · 欠载 0`，并抓到真实播放中单只环绕声道驱动的琥珀金扇面 GL 快照；归档截图 `design/screenshots/m22_*`。仅 Windows Intel HD 520 / OpenGL 4.1 实机验证；声波池每像素 3 次 `sampleWater` 与 17 tap bloom 增加核显/CPU 负担，长时间高动态片源建议继续 soak；macOS 相关分支待 Mac 编译，开始前须先经用户 PC 功能审查。
-
+**当前可视化与视频（实机规格）**：
+- **体积多球**：默认视图，OpenGL 4.1 暖黑金房间 + 前墙透视视频（`VideoFrameMailbox` 同时供左栏封面/前墙纹理）+ 逐声道光团/射线/绿十字能量重心；相机拖动环绕/滚轮缩放/双击复位。
+- **声场分析**：2D 综合页，含 DD+JOC 声床/对象实时电平、31 子带 RTA、OAMD 俯视声像分布（房间框 + 对象位置 + 能量重心向量）、整体定位/能量/扩散度指标；已移除早期声波池/金丝声弦/声幕极光三套实验方案与声像峰值小圆点。
+- **独立窗口**：视频窗与体积多球窗均可独立弹出，可拖到任意扩展屏全屏（`F`）；可视化独立后主窗中区自动切到「声场分析」；打开新文件保持独立状态；独立窗激活时空格键控制播放/暂停；主窗左上角提供可见「返回」按钮（等效 ESC 回开屏页）。
+- **设置页**：三页签「解码引擎 / 输出扬声器布局 / 输出矩阵」。输出扬声器布局页含输出设备选择/刷新、布局预设与真实扬声器位置关系图、逐只试音、驱动延迟 + 声学回环校准、应用布局（原开屏页「声音从哪来」已并入本页）；输出矩阵页含三层通道映射与顶部 Downmix To ST（逐声道目标 L/R/L+R/关闭、衰减量 0–60 dB 可输入）。
 #### 6.4.2 输出布局策略
 
 | 目标布局 | 通道数 | 说明 |
@@ -995,7 +1006,7 @@ MasterGo **没有公开的文件写入 API**，所以按三条路径实现，产
 |---|---|---|---|
 | `E_PROBE_FAIL` | 探针失败 | "无法识别该文件容器，可能是损坏或非标准封装" | 提供"用 ffprobe 详情"按钮 |
 | `E_NO_AUDIO` | 无音轨 | "文件内没有可识别的音频轨道" | — |
-| `E_JOC_UNSUPPORTED` | JOC 无法渲染 | "检测到 JOC 对象流，但渲染器不可用，已切换到 bed 声道床模式" | 提示安装/启用 OpenJOC |
+| `E_JOC_UNSUPPORTED` | JOC 无法渲染 | "检测到 JOC 对象流，已切换到 PCM 多声道降级模式" | 提示将目标布局切换为 7.1.4 或安装 FFmpeg |
 | `E_MAT_UNSUPPORTED` | MAT 无渲染 | "该 TrueHD 含 Atmos 元数据，当前版本仅分析 bed 层" | 说明 L2 未实现 |
 | `E_ENGINE_B_MKV` | MKV 选 B | "MKV 无法交给系统播放器，请使用 Engine A" | 一键切 A |
 | `E_TAP_DENIED` | 无捕获权限 | "系统音频捕获未授权" | 深链到设置 |
@@ -1036,9 +1047,9 @@ rsync -av --exclude build/ ./ mac:/Users/you/dev/luminous-player/
   "version": 6,
   "configurePresets": [
     { "name": "windows-dev",  "generator": "Visual Studio 17 2022", "binaryDir": "${sourceDir}/build/win",
-      "cacheVariables": { "LP_PLATFORM": "mock", "LP_ENABLE_OPENJOC": "OFF" } },
+      "cacheVariables": { "LP_PLATFORM": "mock", "LP_BUILD_GUI": "ON" } },
     { "name": "macos-debug",  "generator": "Xcode", "binaryDir": "${sourceDir}/build/mac",
-      "cacheVariables": { "LP_PLATFORM": "macos", "LP_ENABLE_OPENJOC": "ON", "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64" } },
+      "cacheVariables": { "LP_PLATFORM": "macos", "LP_BUILD_GUI": "ON", "CMAKE_OSX_ARCHITECTURES": "arm64" } },
     { "name": "macos-release","inherits": "macos-debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } }
   ]
@@ -1050,7 +1061,7 @@ CMake 选项（必须实现）：
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `LP_PLATFORM` | `mock` | `mock` / `macos` |
-| `LP_ENABLE_OPENJOC` | `OFF` | 打开后链接 OpenJOC 后端 |
+| `LPJOC_BUILD_TESTS` | `OFF` | 打开后构建 `libs/lpjoc` 自测目标（`lpjoc_tests` / `lpjoc_ic_tests`） |
 | `LP_ENABLE_TAP` | `OFF` | Engine B 捕获（仅 macos） |
 | `LP_BUILD_CLI` | `ON` | headless 批处理 |
 | `LP_BUILD_TESTS` | `ON` | 单测 |
@@ -1140,7 +1151,7 @@ jobs:
 ```
 
 配套约束：
-- 依赖预编译缓存（FFmpeg/OpenJOC 产物）走仓库 Release 附件或自建制品目录，避免每次从源码编译；
+- 依赖预编译缓存（FFmpeg 等外部产物）走仓库 Release 附件或自建制品目录，避免每次从源码编译；
 - 只在发版当天打 tag，**不要每改一行就打 tag**；
 - 若用自托管 Mac runner，务必设置 `--labels lp-mac` 并关闭"允许公共仓库 PR 触发"。
 
@@ -1202,7 +1213,7 @@ jobs:
 - [ ] 冷启动 ≤ 1.2 s，无 Dock 图标二次弹跳
 - [ ] 崩溃率：连续 2 h 播放 0 次
 - [ ] 安装包通过 `spctl` 验证，首次启动无 Gatekeeper 阻断
-- [ ] 开源许可页完整（FFmpeg LGPL、OpenJOC、JUCE 等）
+- [ ] 开源许可页完整（FFmpeg、LP-JOC 自研内核、JUCE 等）
 
 ---
 
@@ -1213,7 +1224,7 @@ jobs:
 | **M0** | 仓库骨架、CMake 预设、Mock 后端、日志、i18n 框架 | 能跑空窗口 + 单测 | 4 |
 | **M1** | M01 探针 + M02 Demux + 命令行验证脚本 | `lp-cli probe` 可用 | 6 |
 | **M2** | M03 解码（FFmpeg）+ M07 通道映射 + M10 输出 | bed 多声道能出声 | 8 |
-| **M3** | M04 JOC 路径（OpenJOC 适配 + 降级） | F01 能渲染 | 10 |
+| **M3** | M04 JOC 路径（自研 LP-JOC + PCM 降级） | F01 能渲染 | 10 |
 | **M4** | M08 ISA 指标（电平/响度/相关/HOA） | 指标帧 + 单测 | 9 |
 | **M5** | M09 luminous 渲染 + 数据驱动视觉编码 | 可视化跑起来 | 9 |
 | **M6** | M06 时钟同步 + seek + 视频 | 音画同步达标 | 7 |
@@ -1233,8 +1244,8 @@ jobs:
 
 | # | 风险 | 概率 | 影响 | 缓解 |
 |---|---|---|---|---|
-| R1 | OpenJOC 只提供 CLI，无法进程内集成 | 中 | 高 | 先做 `IOpenJocBackend` 双实现（进程内/管道），M3 第一周就验证 |
-| R2 | OpenJOC 对部分 JOC 变体解析失败 | 中 | 高 | 建立样片库早发现；失败降级 bed + 明确提示 |
+| R1 | 自研 LP-JOC 当前仅输出 7.1.4，其它目标布局只能 PCM 多声道降级 | 中 | 中 | 降级路径明确标注"未做对象渲染"；后续按需扩展布局覆盖 |
+| R2 | JOC 变体/多对象样本覆盖不足，可能解析失败或声像偏差 | 中 | 中 | 建立样片库持续扩充单测与实机回归；失败时降级 PCM 并明确提示 |
 | R3 | TrueHD+MAT 对象渲染无成熟开源实现 | 高 | 中 | v1 只做 bed（L1），留 `IObjectRenderer` 插件位 |
 | R4 | Process Tap 拿到的不是多声道 / 签名变化 | 中 | 高 | M7 第一周做技术验证（V-04），失败则退回 B2 虚拟设备方案 |
 | R5 | 通道顺序错位（最难查） | 高 | 高 | 逐通道测试音 + F08 金标准 + 映射单测 48 组合 |
@@ -1251,7 +1262,7 @@ jobs:
 | 编号 | 待核实项 | 验证方法 | 失败后方案 |
 |---|---|---|---|
 | V-01 | EC3 `dec3` 盒与码流中 JOC 复杂度的解析偏移 | 用 F01/F03 对比，打印字段，人工核对 | 只信码流级检测，容器级仅作提示 |
-| V-02 | OpenJOC 的接口形态（库/CLI）、License、是否支持自定义扬声器坐标 | 读仓库 README/Cargo.toml，跑最小 demo | 子进程 + 管道；不支持自定义坐标则只支持标准布局 |
+| V-02 | LP-JOC 的目标布局覆盖、许可依据与规范对照 | 已确认为仓库自研内核，依据 ETSI TS 103 420 / TS 102 366；当前仅输出 7.1.4，其它布局回退 PCM | 已确认：仅 7.1.4 走 LP-JOC，其余布局回退 FFmpeg PCM |
 | V-03 | TrueHD 中 MAT 的可靠识别方法 | 用 F04/F05 对比 `channel_arrangement` 与帧结构 | 三态 `maybe`，不承诺 |
 | V-04 | `CATapDescription` + `AudioHardwareCreateProcessTap` 在 14.2+ 的实际行为：能否拿到多通道、权限提示、是否影响原播放 | 写 60 行 demo，在 7.1.4 设备上跑 | 退回聚合设备 + BlackHole |
 | V-05 | 系统在 12 通道 USB 设备上对 MP4 Atmos 的实际渲染通道数 | 播放 F02，读 Tap 格式 | UI 提示"系统下混" |
@@ -1373,7 +1384,7 @@ sf.write("chan_test_12ch.wav", np.vstack(frames), sr, subtype='PCM_24')
 
 三族在 MasterGo 与 JUCE 中必须写同一 `family` 名；`Noto Serif/Sans CJK SC` 为同源别名，可作为系统回退，但设计文件统一用 `Source Han *`。
 
-**编码前强制动作**：先跑 `python3 deps/check_deps.py`，全绿再开工；`openjoc` 与 `truehdd` 两项 `confidence: low`（见第 14 章 V-02/V-03），集成前必须人工确认仓库地址与接口形态。
+**编码前强制动作**：先跑 `python3 deps/check_deps.py`，全绿再开工；`truehdd` 一项 `confidence: low`（见第 14 章 V-03），集成前必须人工确认仓库地址与接口形态；JOC 渲染使用仓库内置 `libs/lpjoc`，无外部渲染依赖。
 
 ### F. 术语与免责
 
@@ -1409,7 +1420,7 @@ sf.write("chan_test_12ch.wav", np.vstack(frames), sr, subtype='PCM_24')
 
 | 层 | 允许依赖 | 禁止 |
 |---|---|---|
-| ImmersiveCore | C++ 标准库、FFmpeg（静态/动态）、可选 OpenJOC、平台抽象接口 | UI 框架、产品配置、网络、云服务 |
+| ImmersiveCore | C++ 标准库、FFmpeg（静态/动态）、自研 LP-JOC、平台抽象接口 | UI 框架、产品配置、网络、云服务 |
 | Platform Backend | CoreAudio / AVFoundation / （后续 Windows WASAPI） | 业务逻辑、DSP 算法 |
 | Shell | 全部 | 直接调用 FFmpeg（必须经 ImmersiveCore） |
 
@@ -1483,7 +1494,7 @@ project(ImmersiveCore VERSION 1.0.0 LANGUAGES CXX)
 add_library(immersive-core STATIC ${IC_SOURCES})
 target_include_directories(immersive-core PUBLIC include)
 target_compile_features(immersive-core PUBLIC cxx_std_20)
-option(IC_WITH_OPENJOC "Enable JOC rendering" ON)
+option(IC_WITH_JOC "Enable JOC rendering" ON)
 option(IC_WITH_ANALYSIS "Enable metering/DSP" ON)
 # 不得 REQUIRED 任何 UI 依赖；FFmpeg 通过 IC_FFMPEG_ROOT 注入
 ```
@@ -1520,7 +1531,7 @@ ctest --test-dir /tmp/ic --output-on-failure
 
 ### 附：本 PRD 的下一步
 
-1. 先做第 14 章的 V-01…V-10（尤其 V-02 OpenJOC 接口形态、V-04 Process Tap 多通道），这两条决定架构走向。
+1. 先做第 14 章的 V-01…V-10（尤其 V-04 Process Tap 多通道，如未来接入系统渲染对照），这两条决定架构走向。
 2. 按第 16 章先把 `libs/immersive-core/` 的空壳立起来（含 `ic::Session` 接口 + 假实现 + ctest），再往里填实现 —— 这样两个产品从第一天就共用一条内核线。
 3. 设计侧：`mastergo/` 包按 7.9 的三条路径导入，先落 `A02` 与 `A10`，其余按需。
 4. M0 骨架（CMake + MockBackend + 探针 CLI + 单测壳）可直接生成。

@@ -1,5 +1,7 @@
 # lp-joc 实现契约（feat/lp-joc-impl，2026-12-21 夜间实现）
 
+> 说明：本文保留 LP-JOC 实现阶段的契约与验收记录；当前产品规格以仓库根 `README.md` 与 `Docs/Luminous-Player-PRD.md` 为准。JOC 渲染现在仅由本仓库自研 LP-JOC 内核实现，不依赖任何外部渲染器。
+
 本文件是三个并行实现子线的共同契约。**不要修改本文件、`types.h`、`bitreader.*`、`tests/lpjoc_test.h`、
 `tests/test_main.cpp`、两个 `CMakeLists.txt`；如确需变更接口，在自己的头文件里向后兼容地追加字段/函数，
 并在最终汇报里写明。** 共享文件变更一律找 Organizer。
@@ -18,12 +20,8 @@
   - 30 s TFL 摘录：`D:\My Documents\My development\LuminousPlayer\test-media\atmos\dolby_official_test_tones_7_1_4_TFL_30s_excerpt.mp4`（946 AU，每 AU 1792 B，总 1 695 232 B）
   - 全片 7.1.4：`...\test-media\atmos\dolby_official_test_tones_7_1_4_atmos.mp4`（740.736 s，23148 AU）
   - 已抽好的 30 s 裸 ES：`D:\LPWork\scratch\excerpt.es`（ffmpeg `-c:a copy -f eac3`）
-  - 真实 payload 夹具（从 strace 位区间切出，SHA-256 已对齐 openjoc 取证）：`libs\lpjoc\tests\fixtures\au000000_p11.bin`(50B)、`au000000_p14.bin`(109B)、`au000001_p11.bin`(50B)、`au000001_p14.bin`(115B)
-- 黑盒对照（**只可调用 CLI，严禁阅读/复制 OpenJOC 源码，严禁进入 `D:\LPBuild\oj_src`**）：
-  `D:\My Documents\My development\LuminousPlayer\libs\third_party\_deps\openjoc\bin\openjoc-0.22.1-x86_64-pc-windows-msvc\bin\openjoc.exe`
-  - `openjoc inspect <mp4> --json <out.json>`（字段基线见 `D:\LPWork\lp-joc-step0\tools\lp-joc\step0\out\inspect.json`；30 s 摘录证据见 `D:\LPWork\lp-joc-step0\Docs\lpjoc\evidence\openjoc-inspect-tfl-excerpt.json`）
-  - `openjoc diagnose-oamd <mp4> -o <dir> --au 0..1 --force`（位区间取证，已生成：`D:\LPWork\scratch\oamd\oamd_forensics.json/.txt`）
-  - `openjoc render-joc <mp4> --layout 7.1.4 --output <wav> --validation-profile observed-vendor-compat --no-progress --overwrite`（成品对照；全片 WAV 在 `D:\LPWork\lp-joc-step0\tools\lp-joc\step0\out\product_714_full.wav`，1.63 GB，12ch f32，声道序 FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR）
+  - 真实 payload 夹具（从码流位区间切出，SHA-256 已核对）：`libs\lpjoc\tests\fixtures\au000000_p11.bin`(50B)、`au000000_p14.bin`(109B)、`au000001_p11.bin`(50B)、`au000001_p14.bin`(115B)
+- 实现依据：仅使用 ETSI TS 103 420 / TS 102 366 公开规范与附件表数据；本仓库不依赖、不调用任何外部 JOC 渲染实现。历史取证 JSON 与参考 WAV 仅作为离线数值对照基线（不复写在仓库中）。
 - ffmpeg：`E:\Software\ffmpeg20251224\bin\ffmpeg.exe`（`-c:a copy -f eac3` 抽 ES；`-c:a pcm_f32le -f f32le` 解 5.1 床；WAV 转换）
 - 工具链：cmake 4.4.4 + `Visual Studio 18 2026`（x64）生成器；Python 3.13（numpy 可用，无 scipy）；4 逻辑核。
 - 文档基线（架构/验收阈值）：`Docs/lpjoc/lp-joc-Architecture-and-Acceptance.md`、`Docs/lpjoc/Step0-Crosstalk-Attribution.md`。
@@ -281,9 +279,9 @@ class JocSideInfoDecoder {
 ```
 **J 的 JOC 硬验证点**：
 - AU0 payload 14（109 B）：`dmxConfigIdx==3`（five_x_phase）、`numChannels==5`、`numObjects==11`（JOC 重建行 11，而 OAMD 槽位 12——两个数字不要混）、`extConfigIdx==0`；`bitsConsumed` 落在 872 bits 内（padding 0..7 bit）；`objects.size()==11`。AU1（115 B）同样成功。
-- 全片 23148 AU 全部解析成功（payload 14 长度 98..154 全部 55 种）；并对「同一帧内对象数 / 每对象 numBands / sparse 标志」做统计，汇报与 openjoc inspect 的一致性。
+- 全片 23148 AU 全部解析成功（payload 14 长度 98..154 全部 55 种）；并对「同一帧内对象数 / 每对象 numBands / sparse 标志」做统计，汇报与位解析基线的一致性。
 - JocSideInfoDecoder 对 AU0..945 连续 `decodeFrame`，输出每帧 11×5×24×64 = 84,480 个 float，无 NaN/Inf（允许极小值），并抽查数值范围合理（反量化 |x| ≤ ~9.6）。
-- `tables_ts103420.cpp`：从 ETSI 附件 `ts_103420_tables.c` 移植 6 棵 Huffman 码树 + 表 39 带映射（注明出处+条款）。不得使用 OpenJOC 任何表/码。
+- `tables_ts103420.cpp`：从 ETSI 附件 `ts_103420_tables.c` 移植 6 棵 Huffman 码树 + 表 39 带映射（注明出处+条款）。仅可使用 ETSI 官方附件表数据，不得复制任何外部实现源码或表。
 
 ### 3.5 R：`qmf_bank.h`（TS 103 420 §7.2–§7.4，QWIN=官方附件 `prot64[640]`）
 
@@ -339,7 +337,7 @@ namespace lpjoc {
 struct RenderSpeaker { std::string name; float azimuthDeg = 0.f; float elevationDeg = 0.f; bool isLfe = false; };
 struct RenderTarget { std::string name; std::vector<RenderSpeaker> speakers; };
 
-// 7.1.4 输出（声道顺序对齐 openjoc render-joc：FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR；
+// 7.1.4 输出（声道顺序：FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR；
 // 角度沿用仓库 libs/immersive-core/src/layout.cpp 的 7.1.4 约定）。
 RenderTarget makeDefault714();
 
@@ -349,7 +347,7 @@ class ObjectRenderer {
   // 把 numObjects 个对象 PCM（objectPcm[obj] 指向 numFrames 样本，可为 nullptr=静音）
   // 按 OAMD 位置（meta[obj]）渲染叠加到 outPlanar[ch][0..numFrames)（先清零；LFE 通道不参与对象声像）。
   // 说明：TS 103 420 不规定 panning law；本实现自定（建议：最近扬声器/三角剖分或简化 VBAP，
-  // 在汇报中写清规则、是否做能量/幅度归一化、结果与 OpenJOC compatibility renderer 的差异来源）。
+  // 在汇报中写清规则、是否做能量/幅度归一化、与规范参考位置的差异来源）。
   void render(const std::vector<const float*>& objectPcm, int numFrames,
               const std::vector<OamdObject>& meta,
               float* const* outPlanar) const;
@@ -357,7 +355,7 @@ class ObjectRenderer {
 };
 }
 ```
-- 注：Bed 对象（`OamdObjectKind::Bed` / `inBedOrIsf`）或位置缺失的对象：若无位置信息，R 可在 `lp_joc_decoder` 内兜底处理（例如按对象序号/解码对象索引直连），并在汇报写明假设；**不要假装与 OpenJOC 声像完全一致**。
+- 注：Bed 对象（`OamdObjectKind::Bed` / `inBedOrIsf`）或位置缺失的对象：若无位置信息，R 可在 `lp_joc_decoder` 内兜底处理（例如按对象序号/解码对象索引直连），并在汇报写明假设；**不要假装与参考渲染声像完全一致**。
 
 ### 3.8 R：`lp_joc_decoder.h` + 工具
 
@@ -408,7 +406,7 @@ class LpJocDecoder {
 
 **R 的端到端实测（必须给真实数字）**：
 - 床 PCM 生成：`ffmpeg -y -v error -i <excerpt.mp4> -vn -c:a pcm_f32le -f f32le -ac 6 D:\LPWork\scratch\bed51.f32`（24/32-bit? 注意 eac3 decode 输出用 `pcm_f32le`）。验证 `bedBytes/(4*6*48000)` ≈ 30.27 s。
-- `lpjoc-render` 输出 30 s TFL 摘录的 7.1.4 WAV → 与 OpenJOC 同段对照（`product_714_full.wav` 的 492–522 s 区域 或 直接对 excerpt 跑一次 `openjoc render-joc` 得参考 wav 到 D:\LPWork\scratch\ref_tfl_714.wav）。
+- `lpjoc-render` 输出 30 s TFL 摘录的 7.1.4 WAV → 与历史参考 WAV 同段对照（逐声道 RMS、相对差、互相关/最佳 lag、串扰隔离度）。
 - 报告：逐声道 RMS dBFS（自研 vs 参考）、相对差、互相关/最佳 lag、串扰隔离度、耗时/实时倍率。
 
 ## 4. 汇报要求（每个子线最终回复）

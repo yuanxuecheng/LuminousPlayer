@@ -1,5 +1,5 @@
 // lpjoc_ic_tests：ic::IDecoder 适配器（lpjoc::LpJocIcDecoder）单测。
-// 框架宏沿用 tests/lpjoc_test.h；不依赖 OpenJOC 源码/二进制。
+// 框架宏沿用 tests/lpjoc_test.h；仅依赖本仓库自研 lpjoc。
 // 真实 ES 夹具经环境变量 LPJOC_TEST_ES / LPJOC_TEST_BED 覆盖，缺省回退到
 // D:/LPWork/scratch/cand/ 下的样片；找不到时对应用例 [SKIP] 并打印原因，不伪造通过。
 #include <algorithm>

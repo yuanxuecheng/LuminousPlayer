@@ -27,22 +27,6 @@ jobs:
         run: |
           git clone --depth 1 --branch 8.0.4 --single-branch https://github.com/juce-framework/JUCE.git libs/third_party/JUCE
 
-      - name: Fetch OpenJOC 0.22.1 macOS arm64
-        run: |
-          mkdir -p libs/third_party/_deps/openjoc/bin
-          URL="https://github.com/chyinan/OpenJOC/releases/download/v0.22.1/openjoc-0.22.1-aarch64-apple-darwin.tar.gz"
-          curl -L --fail --retry 4 --retry-delay 3 -o "$RUNNER_TEMP/openjoc-mac.tar.gz" "$URL"
-          tar -xzf "$RUNNER_TEMP/openjoc-mac.tar.gz" -C libs/third_party/_deps/openjoc/bin
-          echo "--- OpenJOC extracted layout ---"
-          find libs/third_party/_deps/openjoc/bin -maxdepth 4 | sed -n '1,120p'
-          echo "--- dylibs ---"
-          find libs/third_party/_deps/openjoc/bin -name "*.dylib" -o -name "openjoc" | sed -n '1,80p'
-          for d in $(find libs/third_party/_deps/openjoc/bin -name "openjoc_capi*.dylib" -o -name "libopenjoc*.dylib"); do
-            echo "== $d =="
-            otool -D "$d" || true
-            otool -L "$d" | sed -n '1,30p' || true
-          done
-
       - name: Fetch static ffmpeg/ffprobe (darwin-arm64)
         run: |
           mkdir -p "$RUNNER_TEMP/bundled_tools"
@@ -80,8 +64,7 @@ jobs:
           APP="$(find build/macos -type d -name "Luminous Player.app" | head -n 1)"
           echo "APP=$APP"
           test -n "$APP"
-          CLI_ROOT="$(find libs/third_party/_deps/openjoc/bin -maxdepth 2 -type d -name 'openjoc-0.22.1-*' | head -n 1 || true)"
-          bash scripts/macos/finalize_bundle.sh "$APP" "$RUNNER_TEMP/bundled_tools" "$CLI_ROOT"
+          bash scripts/macos/finalize_bundle.sh "$APP" "$RUNNER_TEMP/bundled_tools"
           echo "--- Info.plist keys ---"
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist" || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist" || true

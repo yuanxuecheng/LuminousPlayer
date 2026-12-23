@@ -79,25 +79,12 @@ target_compile_definitions(LuminousPlayer PRIVATE ${LP_APP_COMMON_DEFS})
 if(MSVC)
   target_compile_options(LuminousPlayer PRIVATE /utf-8)
 endif()
-lp_deploy_openjoc_runtime(LuminousPlayer)
-if(NOT APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third_party/_deps/openjoc")
-  # 旧 CLI 整段渲染仅作为无 C ABI 构建时的后备；其可执行文件路径由 openjoc_cli_decoder.cpp 自动发现。
-endif()
-
-# ---- macOS 打包：OpenJOC 动态库 + 内置 ffmpeg/ffprobe（Finder 启动时 PATH 有限）----
+# ---- macOS 打包：内置 ffmpeg/ffprobe（Finder 启动时 PATH 有限）----
 if(APPLE)
   set_target_properties(LuminousPlayer PROPERTIES
     BUILD_RPATH "@executable_path/../Frameworks"
     INSTALL_RPATH "@executable_path/../Frameworks"
   )
-  if(LP_OPENJOC_CAPI_RUNTIME AND EXISTS "${LP_OPENJOC_CAPI_RUNTIME}")
-    add_custom_command(TARGET LuminousPlayer POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LuminousPlayer>/Frameworks"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-              "${LP_OPENJOC_CAPI_RUNTIME}"
-              "$<TARGET_BUNDLE_CONTENT_DIR:LuminousPlayer>/Frameworks/${LP_OPENJOC_CAPI_RUNTIME_NAME}"
-      COMMENT "Deploy OpenJOC C ABI dylib into Luminous Player.app/Contents/Frameworks")
-  endif()
   if(LP_BUNDLED_TOOLS_DIR AND EXISTS "${LP_BUNDLED_TOOLS_DIR}/ffmpeg")
     add_custom_command(TARGET LuminousPlayer POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -125,14 +112,7 @@ target_compile_definitions(lp_audio_selftest PRIVATE ${LP_APP_COMMON_DEFS})
 if(MSVC)
   target_compile_options(lp_audio_selftest PRIVATE /utf-8)
 endif()
-lp_deploy_openjoc_runtime(lp_audio_selftest)
 if(APPLE)
-  if(LP_OPENJOC_CAPI_RUNTIME AND EXISTS "${LP_OPENJOC_CAPI_RUNTIME}")
-    add_custom_command(TARGET lp_audio_selftest POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-              "${LP_OPENJOC_CAPI_RUNTIME}"
-              "$<TARGET_FILE_DIR:lp_audio_selftest>/${LP_OPENJOC_CAPI_RUNTIME_NAME}")
-  endif()
   if(LP_BUNDLED_TOOLS_DIR AND EXISTS "${LP_BUNDLED_TOOLS_DIR}/ffmpeg")
     add_custom_command(TARGET lp_audio_selftest POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LP_BUNDLED_TOOLS_DIR}/ffmpeg" "$<TARGET_FILE_DIR:lp_audio_selftest>/ffmpeg"

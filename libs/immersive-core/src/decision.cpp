@@ -59,7 +59,7 @@ Decision decideEngine(const DecisionInput& in) {
   }
 
   // R4 · JOC + 渲染器可用 → A
-  if (in.hasJOC && in.openJOCAvailable) {
+  if (in.hasJOC && in.jocRendererAvailable) {
     d.recommended = EngineId::A;
     d.reasonKey = kJoc;
     d.ruleId = 4;
@@ -67,7 +67,7 @@ Decision decideEngine(const DecisionInput& in) {
   }
 
   // R5 · JOC 但渲染器不可用 → 若 MP4/MOV 走 B 对照；否则保留 A 并告警
-  if (in.hasJOC && !in.openJOCAvailable) {
+  if (in.hasJOC && !in.jocRendererAvailable) {
     d.reasonKey = kJocMissing;
     d.ruleId = 5;
     d.warnings.push_back("E_JOC_UNSUPPORTED");

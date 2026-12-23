@@ -22,8 +22,7 @@ struct RenderTarget {
   std::vector<RenderSpeaker> speakers;
 };
 
-// 7.1.4 输出布局（声道顺序对齐 openjoc render-joc：
-// FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR）；
+// 7.1.4 输出布局（声道顺序 FL FR FC LFE Lb Rb Ls Rs TFL TFR TBL TBR）；
 // 角度沿用仓库 libs/immersive-core/src/layout.cpp 的 7.1.4 约定（只读核对）。
 RenderTarget makeDefault714();
 

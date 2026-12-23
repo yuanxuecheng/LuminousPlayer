@@ -7,11 +7,10 @@
 #include "ic/session.h"
 #include "lp/ffmpeg_cli_decoder.h"
 #include "lp/ffprobe_probe.h"
+#include "lp/joc_render_diagnostics.h"
 #include "lp/lpjoc_cache_decoder.h"
 #include "lp/mock_audio_output.h"
 #include "lp/mock_signal_decoder.h"
-#include "lp/openjoc_cli_decoder.h"
-#include "lp/openjoc_stream_decoder.h"
 
 #include <luminous/AudioAnalyzer.h>
 
@@ -145,8 +144,7 @@ struct PlayerEngine::Impl {
   std::string hint;
   std::string trackName, containerText, codecText, engineText, engineReason, deviceName, deviceUid, renderLayout, deviceLayout, isaLayout;
   std::string jocMode, jocMessage;
-  std::shared_ptr<lp::OpenJocDiagnostics> jocDiag;
-  std::atomic<bool> jocRealtimeFlag{false}; // M19：无锁供 GL 线程查（避免每帧 snapshot 锁）
+  std::shared_ptr<lp::JocRenderDiagnostics> jocDiag;
   std::string mediaPath, formatName, formatLongName, audioCodecName, audioProfile, audioCodecTag, sourceLayout;
   int audioStreamIndex = -1, sourceSampleRate = 0, sourceChannels = 0;
   bool hasJOC = false;
@@ -473,11 +471,10 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
   auto session = ic::Session::create(opts, impl_->out, &impl_->capture);
   session->setProbe(probePtr);
   std::string jocMode, jocMessage;
-  std::shared_ptr<lp::OpenJocDiagnostics> jocDiagLocal;
+  std::shared_ptr<lp::JocRenderDiagnostics> jocDiagLocal;
   if (at->hasJOC) {
     bool jocSelected = false;
-    // 7.1.4：优先自研 LP-JOC 逐声道独立渲染，避免 OpenJOC 兼容渲染器把
-    // Lb/Ltr→Ls、Rb/Rtr→Rs、Ltf→L、Rtf→R 以约 -1.6 dB 复制叠加。
+    // 7.1.4：自研 LP-JOC 逐声道独立渲染（播放器唯一的 JOC 渲染链路）。
     if (preset == "7.1.4") {
       if (auto lj = std::make_unique<lp::LpJocCacheDecoder>(); lj->available()) {
         jocDiagLocal = lj->diagnostics();
@@ -494,29 +491,15 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
         jocSelected = true;
       }
     }
-    if (!jocSelected && lp::OpenJocStreamDecoder::supported()) {
-      // M19：OpenJOC C ABI 流式实时解码——ffmpeg 只抽裸流，不整段预渲染；打开文件后首帧几十毫秒内产出。
-      auto oj = std::make_unique<lp::OpenJocStreamDecoder>();
-      jocDiagLocal = oj->diagnostics();
-      session->setDecoder(std::move(oj));
-      jocMode = "openjoc";
-      jocMessage = "Dolby Atmos · JOC 实时流式渲染（OpenJOC C ABI）· " + preset;
-      if (at->jocComplexityIndex > 0)
-        jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
-    } else if (!jocSelected && !lp::OpenJocStreamDecoder::supported()) {
-      if (auto oj = std::make_unique<lp::OpenJocCliDecoder>(); oj->available()) {
-        // 兜底：构建未带 OpenJOC C ABI 动态库时才退回旧 CLI 整段渲染
-        jocDiagLocal = oj->diagnostics();
-        session->setDecoder(std::move(oj));
-        jocMode = "openjoc";
-        jocMessage = "Dolby Atmos · JOC 渲染（OpenJOC CLI）· " + preset;
-        if (at->jocComplexityIndex > 0)
-          jocMessage += " · complexity_index=" + std::to_string(at->jocComplexityIndex);
-      } else {
-        session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
-        jocMode = "bed-fallback";
-        jocMessage = "OpenJOC 不可用，当前为 bed 声道床解码；顶部/后环绕可能被混入侧环绕，不代表 Atmos 最终听感";
-      }
+    if (!jocSelected) {
+      // 非 7.1.4 目标（LP-JOC 当前只输出 7.1.4）或本机缺少 FFmpeg：回退 FFmpeg 多声道 PCM 解码。
+      session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
+      jocMode = "bed-fallback";
+      if (preset != "7.1.4")
+        jocMessage = "Dolby Atmos · 当前输出布局 " + preset +
+                     " 使用 FFmpeg 多声道 PCM 解码（自研 LP-JOC 仅输出 7.1.4，未做对象渲染；不代表 Atmos 最终听感）";
+      else
+        jocMessage = "Dolby Atmos · 自研 LP-JOC 不可用（未找到 FFmpeg），当前降级为 FFmpeg 多声道 PCM 解码；不代表 Atmos 最终听感";
     }
   } else {
     session->setDecoder(std::make_unique<lp::FfmpegCliDecoder>());
@@ -542,8 +525,6 @@ bool PlayerEngine::openFile(const std::string& utf8Path, std::string* error) {
     impl_->jocMode = std::move(jocMode);
     impl_->jocMessage = std::move(jocMessage);
     impl_->jocDiag = std::move(jocDiagLocal);
-    impl_->jocRealtimeFlag.store(impl_->jocMode == "openjoc" && impl_->jocDiag && impl_->jocDiag->realtime,
-                                 std::memory_order_relaxed);
     impl_->mediaPath = info.path;
     impl_->formatName = info.formatName;
     impl_->formatLongName = info.formatLongName;
@@ -1036,7 +1017,7 @@ void PlayerEngine::close() {
   impl_->vizRate = 0;
   impl_->vizName.clear();
   impl_->jocDiag.reset();
-  impl_->jocRealtimeFlag.store(false, std::memory_order_relaxed);
+  impl_->jocDiag.reset();
   impl_->jocMode.clear();
   impl_->jocMessage.clear();
   impl_->mediaPath.clear();
@@ -1087,10 +1068,6 @@ ic::MeterFrame PlayerEngine::latestSlotMeter() const {
 }
 
 bool PlayerEngine::hasSession() const { return impl_ && impl_->session != nullptr; }
-
-bool PlayerEngine::isJocRealtime() const noexcept {
-  return impl_ && impl_->jocRealtimeFlag.load(std::memory_order_relaxed);
-}
 
 bool PlayerEngine::isPlaying() const {
   if (!impl_) return false;
@@ -1198,12 +1175,9 @@ PlayerSnapshot PlayerEngine::snapshot() const {
     s.jocRenderSummary = impl_->jocDiag->summary;
     s.jocRenderLog = impl_->jocDiag->log;
     s.jocCachePath = impl_->jocDiag->cachePath;
-    s.jocOpenjocExe = impl_->jocDiag->openjocExe;
+    s.jocRendererName = impl_->jocDiag->renderer;
     s.jocFfmpegExe = impl_->jocDiag->ffmpegExe;
     s.jocFromCache = impl_->jocDiag->fromCache;
-    s.jocSanitized = impl_->jocDiag->sanitized;
-    s.jocRealtime = impl_->jocDiag->realtime;
-    s.jocSkippedAccessUnits = impl_->jocDiag->skippedAccessUnits;
   }
   s.renderChNames = impl_->renderChNames;
   s.isaLayout = impl_->isaLayout;
@@ -1244,7 +1218,7 @@ PlayerSnapshot PlayerEngine::snapshot() const {
     if (s.jocPreparing) {
       s.jocPreparingStatus = se->decoderPreparingStatus();
       s.stateText = "PREPARING";
-    } else if (s.jocMode == "openjoc" || s.jocMode == "lpjoc") {
+    } else if (s.jocMode == "lpjoc") {
       s.jocError = se->decoderError();
       if (!s.jocError.empty()) {
         s.stateText = "ERROR";

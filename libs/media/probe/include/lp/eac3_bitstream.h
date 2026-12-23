@@ -10,7 +10,7 @@
 //     flag_ec3_extension_type_a(1) + complexity_index_type_a(8)）。
 //
 // 说明：解析器只读取每个 syncframe 的头部（bitstream info 段），不做音频数据解码，
-// 也不深入 EMDF 载荷（EMDF/OAMD/JOC 重建数据属于 M3 OpenJOC 的范围）。
+// 也不深入 EMDF 载荷（EMDF/OAMD/JOC 重建数据属于自研 LP-JOC 内核的范围）。
 #include <cstddef>
 #include <cstdint>
 #include <string>

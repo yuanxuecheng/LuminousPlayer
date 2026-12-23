@@ -604,7 +604,7 @@ struct Session::Impl {
     if (output && outputStarted.exchange(false)) output->stop();
   }
   void shutdownThreads() {
-    // 若解码器仍在异步准备（如 OpenJOC 整段渲染），先取消以免 join 卡住
+    // 若解码器仍在异步准备（如 LP-JOC 边渲染边播缓存），先取消以免 join 卡住
     stopDecode.store(true);
     if (decoder) decoder->cancel();
     joinWaitReadyThread();
@@ -637,7 +637,7 @@ struct Session::Impl {
     analysisChannels = renderChannels;
     hopSize = std::max(1, sampleRate / 100); // 10 ms
 
-    // 环形缓冲：实时 JOC（OpenJOC 进程内流式渲染）吞吐约 1.3–2× 实时且存在短时抖动，
+    // 环形缓冲：JOC 缓存解码首播时后台仍在渲染（约 5–9× 实时），吞吐存在短时抖动，
     // 500 ms 缓冲会周期性欠载；加大到约 4 s（按 2 的幂取整，7.1.4 约 7.3 s / 16 MB），
     // 起播预卷后再由解码线程持续补满，吸收渲染抖动，同时不影响打开即播。
     ring.reset(nextPow2(static_cast<size_t>(sampleRate) * 4u * static_cast<size_t>(std::max(1, renderChannels))));
@@ -857,7 +857,7 @@ bool Session::open() {
   di.osMajor = 14; // M0 Mock 平台：按 macOS 14.2 能力评估；真实平台层接入后由平台查询
   di.osMinor = 2;
   di.tapPermission = s.capture && s.capture->isAvailable();
-  di.openJOCAvailable = (IC_WITH_OPENJOC != 0);
+  di.jocRendererAvailable = (IC_WITH_JOC != 0);
   di.durationSec = s.info.durationSec;
   s.decision = decideEngine(di);
   s.activeEngine = s.decision.recommended;
@@ -1033,7 +1033,7 @@ bool Session::switchEngine(EnginePreference pref) {
   di.osMajor = 14;
   di.osMinor = 2;
   di.tapPermission = s.capture && s.capture->isAvailable();
-  di.openJOCAvailable = (IC_WITH_OPENJOC != 0);
+  di.jocRendererAvailable = (IC_WITH_JOC != 0);
   di.durationSec = s.info.durationSec;
   s.decision = decideEngine(di);
   s.activeEngine = s.decision.recommended;
