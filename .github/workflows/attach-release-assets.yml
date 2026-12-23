@@ -1,0 +1,48 @@
+name: Attach existing CI artifacts to release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v0.2.0
+      run_id:
+        description: CI run id that built the artifacts
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: LuminousPlayer-macOS-arm64
+          path: assets
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: LuminousPlayer-Windows-x64
+          path: assets
+
+      - name: Checksums
+        run: |
+          cd assets
+          ls -lh
+          sha256sum LuminousPlayer-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" assets/* --clobber
