@@ -44,4 +44,4 @@ jobs:
       - name: Upload assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" assets/* --clobber
+        run: gh release upload "$TAG" assets/* --clobber -R yuanxuecheng/LuminousPlayer
