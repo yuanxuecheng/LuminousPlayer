@@ -16,6 +16,11 @@ namespace luminous::render {
 /// 重复调用是安全的（只是重新查一遍地址）。
 bool ensureGlFunctions();
 
+/// 当前 GL 上下文是否满足体积渲染管线要求（OpenGL >= 3.3 且关键入口已解析）。
+/// 旧显卡 / "Microsoft 基本显示适配器"（仅 OpenGL 1.1）下必须返回 false，
+/// 避免后续调用未解析的 GL 3.3+ 函数指针导致空指针访问崩溃。
+bool glContextSupportsModernPipeline();
+
 /// 用主题背景色清屏。
 void clearToTheme();
 

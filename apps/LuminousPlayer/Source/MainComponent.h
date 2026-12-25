@@ -188,6 +188,9 @@ private:
   void loadSettings();
   void saveSettings() const;
   void toggleVizMode();
+  // OpenGL 不可用（如 Windows 基本显示适配器只有 OpenGL 1.1）时自动退回经典金球软件绘制，
+  // 并锁定视图切换，避免再次挂载 GL 触发驱动/空函数指针崩溃。
+  void activateClassicVizFallback(const juce::String& reason);
   void toggleVideoWall();
   // 独立窗口：视频播放 / 可视化多球（可拖到任意扩展屏并全屏）
   void toggleVideoDetachedWindow();
@@ -368,6 +371,7 @@ private:
   bool audioPrepared_ = false;
   bool videoPrepared_ = false;
   bool vizPrepared_ = false;      // 可视化首帧已渲染（静态房间可见后才放行播放键）
+  bool vizGlUnsupported_ = false; // 本机 GL 不可用，永久使用经典金球软件回退
   bool videoHeadPending_ = false;
   bool videoPreviewMounted_ = false;
   bool playbackStartedOnce_ = false;

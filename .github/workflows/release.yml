@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, e.g. v0.2.0'
+        description: 'Release tag, e.g. v0.2.1'
         required: true
-        default: 'v0.2.0'
+        default: 'v0.2.1'
   push:
     tags:
       - 'v*'
@@ -71,7 +71,8 @@ jobs:
 
             ### 安装提示
 
-            - **Windows**：安装包与便携包均已包含全部运行依赖，无需单独安装 FFmpeg 或字体；卸载通过系统「应用和功能」完成。
+            - **Windows**：安装包与便携包均已包含全部运行依赖（MSVC 运行库已静态链接进 exe），无需单独安装 FFmpeg、字体或 VC++ Redistributable；卸载通过系统「应用和功能」完成。
+- **Windows 显卡**：体积多球需要显卡驱动支持 OpenGL 3.3+；若设备只有「Microsoft 基本显示适配器」（OpenGL 1.1），程序会自动切换为经典金球（软件绘制）而不会闪退，安装 Intel/NVIDIA 官方显卡驱动并重启后可恢复完整多球。
             - **macOS**：首次打开若被 Gatekeeper 拦截，请右键应用 →「打开」；或执行：
               `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`
             - macOS 包仅支持 Apple Silicon（arm64），不提供 Intel x64 构建。

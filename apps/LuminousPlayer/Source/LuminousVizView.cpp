@@ -265,6 +265,16 @@ LuminousVizView::LuminousVizView(PlayerEngine& engine, bool softwareAnalysisOnly
     return;
   }
 
+  // 排障/兜底开关：LP_DISABLE_GL=1 时不创建 GL 上下文，主组件检测到错误后自动切经典金球。
+  if (juce::SystemStats::getEnvironmentVariable("LP_DISABLE_GL", {}).isNotEmpty()) {
+    {
+      const juce::ScopedLock l(errLock_);
+      lastError_ = "OpenGL disabled by LP_DISABLE_GL";
+    }
+    ready_.store(false);
+    return;
+  }
+
   // 体积 shader 用 GLSL 330 core；JUCE 8 只能选 3.2 / 4.1 / 4.3 core，
   // 4.1 core 同时是 macOS 的上限且向下兼容 #version 330 core（Windows 驱动亦然）
   context_.setOpenGLVersionRequired(juce::OpenGLContext::openGL4_1);
@@ -573,11 +583,6 @@ void LuminousVizView::newOpenGLContextCreated() {
       }
     }
   }
-  // M19：JUCE 默认 wglSwapInterval(1)。旧 Intel 核显驱动在 SwapBuffers 里忙等垂直同步，
-  // 每帧空耗 ~25 ms 单核（与渲染分辨率无关，实测 0.35× 采样仍占 ~77% 单核），
-  // 会和 JOC 实时解码抢 CPU 造成欠载。关闭 GL 层 vsync 等待，由帧间隔闸门 + DWM 合成呈现。
-  context_.setSwapInterval(0);
-#endif
   const bool ok = renderer_.initialise();
   if (!ok) {
     const auto err = renderer_.lastError();
@@ -589,6 +594,9 @@ void LuminousVizView::newOpenGLContextCreated() {
     ready_.store(false);
     return;
   }
+// 仅在确认 OpenGL 3.3+ 管线就绪后才调 swap interval 扩展，避免在旧上下文里碰驱动扩展。
+  context_.setSwapInterval(0);
+#endif
   {
     const juce::ScopedLock l(errLock_);
     lastError_.clear();

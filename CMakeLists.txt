@@ -5,7 +5,7 @@ if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_HOST_SYSTEM_NAME STREQUAL "
   set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version" FORCE)
 endif()
 
-project(LuminousPlayer VERSION 0.1.0 LANGUAGES C CXX)
+project(LuminousPlayer VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,8 @@ endif()
 
 if(MSVC)
   add_compile_options(/utf-8)
+  # 全部目标静态链接 MSVC 运行库（/MT）：发布包不再依赖目标电脑安装 VC++ 2015-2022 Redistributable
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 # ---- ImmersiveCore（独立内核，见 PRD §16）----

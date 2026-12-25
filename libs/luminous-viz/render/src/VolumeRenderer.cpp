@@ -181,6 +181,13 @@ bool VolumeRenderer::initialise() {
         return false;
     }
 
+    if (!glContextSupportsModernPipeline()) {
+        // 典型场景：Windows 只装了 "Microsoft 基本显示适配器"（GDI Generic，OpenGL 1.1），
+        // glCreateShader 等入口为空；若继续编译 shader 会直接跳到地址 0 崩溃（0xc0000005）。
+        lastError_ = "OpenGL 3.3+ required (need a working GPU driver); current: " + describeGlContext();
+        return false;
+    }
+
     shaderDir_ = resolveShaderDirectory();
 
     if (shaderDirOverride_.isNotEmpty()) {

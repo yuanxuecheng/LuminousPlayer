@@ -437,7 +437,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   loadRecent();
   loadSettings();
   loadRecovery();
-  appendLog(U8("应用"), U8("启动 Luminous Player 0.2.0"));
+  appendLog(U8("应用"), U8("启动 Luminous Player 0.2.1"));
   if (!firstRunDone_ && !demo && openFilePath.isEmpty()) openOnboarding();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面
@@ -1035,6 +1035,12 @@ void MainComponent::timerCallback() {
       appendLog(U8("视频"), U8("等待视频首帧超时，先允许播放（画面可能稍后出现）"));
       repaint();
     }
+    // 渲染器一旦报告 GL 初始化失败（典型：Microsoft 基本显示适配器只有 OpenGL 1.1），
+    // 立刻退回经典金球软件绘制，绝不让后续渲染继续碰不支持的 GL 入口。
+    if (view_ == View::Player && volumeViz_ && !vizGlUnsupported_ && viz_ && viz_->isVisible()) {
+      const auto glErr = viz_->lastGlError();
+      if (glErr.isNotEmpty()) activateClassicVizFallback(glErr);
+    }
     if (s.hasSession && !s.demo && view_ == View::Player) {
       if (s.jocPreparing) {
         audioPrepared_ = false;
@@ -1055,6 +1061,9 @@ void MainComponent::timerCallback() {
         if (!vizNeeded || (viz_->glReady() && viz_->hasRenderedFrame())) {
           vizPrepared_ = true;
         } else if (playBufferStartMs_ > 0.0 && nowReadyMs - playBufferStartMs_ > 10000.0) {
+          if (!vizGlUnsupported_ && viz_ && !viz_->glReady()) {
+            activateClassicVizFallback("OpenGL first-frame timeout (driver unsupported or too slow)");
+          }
           vizPrepared_ = true; // GL 不可用/驱动异常时兜底，避免永久锁住播放键
           appendLog(U8("播放"), U8("等待可视化首帧超时，先允许播放（房间画面可能稍后出现）"));
           repaint();
@@ -2603,7 +2612,27 @@ void MainComponent::syncVizLayout() {
   }
 }
 
+void MainComponent::activateClassicVizFallback(const juce::String& reason) {
+  if (vizGlUnsupported_) return;
+  vizGlUnsupported_ = true;
+  volumeViz_ = false;
+  vizPrepared_ = true;
+  if (viz_) {
+    viz_->detachOpenGL();
+    viz_->setVisible(false);
+  }
+  if (analysisView_) analysisView_->setVisible(false);
+  appendLog(U8("视图"), U8("OpenGL 不可用，已切换经典金球（软件绘制）：") + reason);
+  showPlayerToast(U8("当前显卡不支持 OpenGL，已切换经典金球；安装显卡驱动后重启可恢复多球"));
+  layoutFor(getWidth(), getHeight());
+  repaint();
+}
+
 void MainComponent::toggleVizMode() {
+  if (vizGlUnsupported_) {
+    showPlayerToast(U8("当前显卡不支持 OpenGL 3.3+，已使用经典金球；请安装显卡驱动后重启"));
+    return;
+  }
   if (vizDetached_) {
     showPlayerToast(U8("请先收回可视化独立窗口，再切换视图"));
     return;

@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Installer/package version, e.g. 0.2.0'
+        description: 'Installer/package version, e.g. 0.2.1'
         required: false
-        default: '0.2.0'
+        default: '0.2.1'
   workflow_call:
     inputs:
       version:
-        description: 'Installer/package version, e.g. 0.2.0'
+        description: 'Installer/package version, e.g. 0.2.1'
         required: false
         type: string
-        default: '0.2.0'
+        default: '0.2.1'
   push:
     branches:
       - macos-port
@@ -118,7 +118,7 @@ jobs:
       - name: Package portable zip and installer
         shell: pwsh
         env:
-          LP_PACKAGE_VERSION: ${{ inputs.version || '0.2.0' }}
+          LP_PACKAGE_VERSION: ${{ inputs.version || '0.2.1' }}
         run: |
           $ver = $env:LP_PACKAGE_VERSION.TrimStart('v')
           pwsh -NoProfile -File scripts/windows/package.ps1 `

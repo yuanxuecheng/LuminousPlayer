@@ -3,11 +3,11 @@ param(
   [string]$ToolsDir = "",
   [string]$OutDir = "",
   [string]$IsccPath = "",
-  [string]$Version = "0.2.0"
+  [string]$Version = "0.2.1"
 )
 
 $ErrorActionPreference = "Stop"
-# 允许从 tag 传入（如 v0.2.0），安装程序与说明里统一使用不带前缀的版本号
+# 允许从 tag 传入（如 v0.2.1），安装程序与说明里统一使用不带前缀的版本号
 $Version = $Version.TrimStart('v')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ReleaseDir) { $ReleaseDir = Join-Path $RepoRoot "build\windows\apps\LuminousPlayer\LuminousPlayer_artefacts\Release" }
@@ -65,6 +65,9 @@ Luminous Player — Windows x64 便携/安装版说明
 3. 更推荐运行安装程序 LuminousPlayer-Setup-x64.exe：会安装到当前用户目录并创建开始菜单与桌面快捷方式，
    无需管理员权限或额外依赖。
 4. 第三方许可与说明见 licenses 目录。
+5. 体积多球视图需要显卡驱动支持 OpenGL 3.3+；若设备管理器只显示“Microsoft 基本显示适配器”
+   （无显卡驱动 / OpenGL 1.1），程序会自动切换为“经典金球（软件绘制）”而不会闪退；
+   安装 Intel 核显或 NVIDIA 官方显卡驱动并重启后即可恢复完整多球与视频前墙。
 
 版本: $Version
 "@ | Set-Content -LiteralPath (Join-Path $stage "README.txt") -Encoding UTF8

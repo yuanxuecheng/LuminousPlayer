@@ -2,6 +2,12 @@
 
 本格式参考 Keep a Changelog。每条变更标注影响引擎（A = 自研渲染 / B = 系统渲染 / 两者）。
 
+## [0.2.1] — 2026-12-25
+
+- **Windows 旧显卡 / 无驱动环境闪退修复（A）**：目标机只启用「Microsoft 基本显示适配器」（OpenGL 1.1 / GDI Generic）时，此前体积多球在 OpenGL 初始化阶段调用尚未解析的 GL 3.3+ 函数指针，触发 `0xc0000005` 访问违例（错误模块 `unknown`、偏移 0）。现 `VolumeRenderer::initialise()` 在创建 shader/program 前先检查 `GL_VERSION >= 3.3` 及全部关键入口函数指针非空；渲染器初始化失败或首帧 10 秒超时后，主组件自动切换到不依赖 OpenGL 的**经典金球（软件绘制）**，关闭 GL 上下文并锁定视图切换，界面与日志给出安装显卡驱动的提示。正常 OpenGL 4.1 显卡仍使用完整暖黑金体积多球（前墙视频、多球、声场分析不变）。支持 `LP_DISABLE_GL=1` 强制走该回退路径用于排障/验证。
+- **Windows 运行库静态链接（两者）**：顶层 CMake 对 MSVC 设置 `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`，`Luminous Player.exe` 不再动态依赖 `MSVCP140.dll` / `VCRUNTIME140.dll` / `VCRUNTIME140_1.dll`，配合内置 FFmpeg DLL、内嵌字体，Win10/11 全新电脑无需安装 VC++ Redistributable 即可运行安装版或便携版。
+- **版本号统一**：应用、安装程序、`lp-cli` 与 CI 默认版本统一为 `0.2.1`。
+
 ## [Unreleased] — 2026-12-23
 
 - **双平台依赖内置、安装程序与自动 Release（两者）**：修复 macOS 真机可视化空白——Apple GLSL 对片元着色器 uniform 组件上限为 4096，`volume.frag` 的 `uSpeakerWave[256]` / `uSpeakerHist[512]` 按 float 数组计入超限导致链接失败，改为 `vec4` 打包数组上传后降至上限内；macOS CI 增加 `--demo` GUI OpenGL 冒烟测试（强校验 `gl.png` 快照与日志），不再放行可视化初始化失败。Windows 版打包内置 BtbN FFmpeg LGPL shared（`ffmpeg.exe` / `ffprobe.exe` + 运行 DLL）与三款字体，新增 `scripts/windows/package.ps1` 与 Inno Setup 安装脚本 `packaging/windows/LuminousPlayer.iss`，产出当前用户安装程序 `LuminousPlayer-Setup-x64.exe` 与免安装 `LuminousPlayer-Windows-x64-portable.zip`，用户无需安装 FFmpeg、字体或配置 PATH。新增 `.github/workflows/windows.yml` 与 `.github/workflows/release.yml`：推送 `v*` 标签自动构建 Windows/macOS 并发布 GitHub Release（附 `SHA256SUMS.txt`）。

@@ -53,7 +53,9 @@
 | Windows 10/11 x64 | VS 2026 / MSVC（本地 preset 或 GitHub Actions `windows-latest`） | 无 | 内置（7.1.4） | `LuminousPlayer-Setup-x64.exe`（安装程序）、`LuminousPlayer-Windows-x64-portable.zip`（便携包）、`lp-cli.exe` |
 | macOS 13+ Apple Silicon（arm64） | Xcode 16 / CMake + GitHub Actions `macos-15` | 无 | 内置（7.1.4） | `LuminousPlayer-macOS-arm64.dmg` / `.zip`（ad-hoc 签名，无公证） |
 
-说明：macOS 版与 Windows 版共用同一份源码与功能逻辑；两端安装包均由 GitHub Actions 构建并发布到 GitHub Releases（`v*` 标签触发，见 `.github/workflows/release.yml`）。macOS 包内置 arm64 ffmpeg/ffprobe 与字体，当前不提供 Intel x64 构建；首次打开若被 Gatekeeper 拦截，请右键应用 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`。Windows 安装包（Inno Setup，当前用户安装，无需管理员权限）与便携包均内置 `ffmpeg.exe` / `ffprobe.exe` 及全部运行 DLL 与字体，用户无需单独安装任何依赖。
+说明：macOS 版与 Windows 版共用同一份源码与功能逻辑；两端安装包均由 GitHub Actions 构建并发布到 GitHub Releases（`v*` 标签触发，见 `.github/workflows/release.yml`）。macOS 包内置 arm64 ffmpeg/ffprobe 与字体，当前不提供 Intel x64 构建；首次打开若被 Gatekeeper 拦截，请右键应用 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`。Windows 安装包（Inno Setup，当前用户安装，无需管理员权限）与便携包均内置 `ffmpeg.exe` / `ffprobe.exe` 及全部运行 DLL 与字体，MSVC 运行库已静态链接进 exe，用户无需单独安装任何依赖。
+
+**Windows 显卡 / OpenGL 说明**：完整「体积多球」视图需要显卡驱动提供 OpenGL 3.3+（建议 4.1 Core）。若设备管理器显示适配器只有「Microsoft 基本显示适配器」（GDI Generic / OpenGL 1.1，常见于未安装 Intel 核显或 NVIDIA 驱动、或显示器接在核显/远程桌面虚拟显示上），程序会在初始化阶段检测到并**自动切换为经典金球（软件绘制）**，不会闪退，音频、视频、声场分析与设置均可正常使用；安装对应显卡驱动（如 Intel HD Graphics 或 NVIDIA 官方驱动）并重启后即可恢复完整多球/前墙视频。可用环境变量 `LP_DISABLE_GL=1` 强制禁用 GL 以复现/验证回退路径。
 
 ## 构建
 
