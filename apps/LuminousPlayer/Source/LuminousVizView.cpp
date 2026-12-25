@@ -583,6 +583,7 @@ void LuminousVizView::newOpenGLContextCreated() {
       }
     }
   }
+#endif
   const bool ok = renderer_.initialise();
   if (!ok) {
     const auto err = renderer_.lastError();
@@ -594,7 +595,8 @@ void LuminousVizView::newOpenGLContextCreated() {
     ready_.store(false);
     return;
   }
-// 仅在确认 OpenGL 3.3+ 管线就绪后才调 swap interval 扩展，避免在旧上下文里碰驱动扩展。
+#ifdef _WIN32
+  // 仅在确认 OpenGL 3.3+ 管线就绪后才调 swap interval 扩展，避免在旧上下文里碰驱动扩展。
   context_.setSwapInterval(0);
 #endif
   {
