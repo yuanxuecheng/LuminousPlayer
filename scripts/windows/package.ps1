@@ -3,11 +3,11 @@ param(
   [string]$ToolsDir = "",
   [string]$OutDir = "",
   [string]$IsccPath = "",
-  [string]$Version = "0.2.1"
+  [string]$Version = "0.2.2"
 )
 
 $ErrorActionPreference = "Stop"
-# 允许从 tag 传入（如 v0.2.1），安装程序与说明里统一使用不带前缀的版本号
+# 允许从 tag 传入（如 v0.2.2），安装程序与说明里统一使用不带前缀的版本号
 $Version = $Version.TrimStart('v')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ReleaseDir) { $ReleaseDir = Join-Path $RepoRoot "build\windows\apps\LuminousPlayer\LuminousPlayer_artefacts\Release" }
@@ -68,6 +68,9 @@ Luminous Player — Windows x64 便携/安装版说明
 5. 体积多球视图需要显卡驱动支持 OpenGL 3.3+；若设备管理器只显示“Microsoft 基本显示适配器”
    （无显卡驱动 / OpenGL 1.1），程序会自动切换为“经典金球（软件绘制）”而不会闪退；
    安装 Intel 核显或 NVIDIA 官方显卡驱动并重启后即可恢复完整多球与视频前墙。
+6. 播放需要 Windows 有可用的音频输出设备；若设备管理器“声音、视频和游戏控制器”缺失或带黄色叹号，
+   请先安装 Realtek / Conexant / Intel SST 等声卡驱动并重启，再在“设置 → 系统 → 声音”确认能发声。
+   若起播仍失败，左下角会显示具体原因（未找到输出设备 / 设备被独占等）。
 
 版本: $Version
 "@ | Set-Content -LiteralPath (Join-Path $stage "README.txt") -Encoding UTF8

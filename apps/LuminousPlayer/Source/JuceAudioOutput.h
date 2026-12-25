@@ -36,7 +36,7 @@ public:
   float masterGain() const;
 
   std::string deviceName() const { return info_.name; }
-  std::string lastError() const { return err_; }
+  std::string lastError() const override { return err_; }
 
   // A05 逐只试音：在指定物理输出通道上播放短正弦测试音（独立于 Session 播放回调）
   bool startTestTone(int deviceChannel, double freqHz = 880.0, double durationSec = 1.1);
@@ -53,6 +53,9 @@ public:
 
 private:
   void refreshInfo();
+  // 确保当前 AudioDeviceManager 真正持有一个已打开的物理输出设备：
+  // 先尝试重开当前设备（默认通道/默认采样率），再重新初始化系统默认设备，最后逐个尝试设备列表。
+  bool ensureOpenOutputDevice();
   void scanOutputDevices();
   void updateCachedCurrent();
   void audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels,

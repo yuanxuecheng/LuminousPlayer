@@ -43,10 +43,16 @@ public:
     return true;
   }
   bool start(RenderCallback cb) override {
+    if (failStart_) return false;
     cb_ = std::move(cb);
     started_ = true;
     return true;
   }
+  void setFailStart(bool fail, std::string why = {}) {
+    failStart_ = fail;
+    lastError_ = std::move(why);
+  }
+  std::string lastError() const override { return lastError_; }
   void stop() override {
     started_ = false;
     cb_ = nullptr;
@@ -78,6 +84,8 @@ private:
   OutputConfig cfg_{};
   bool opened_ = false;
   bool started_ = false;
+  bool failStart_ = false;
+  std::string lastError_;
   RenderCallback cb_;
   std::vector<std::vector<float>> buf_;
   std::vector<float*> ptrs_;
@@ -179,6 +187,16 @@ struct Harness {
       if (e.type == t && (code.empty() || e.code == code)) return true;
     return false;
   }
+  bool hasEventMsgContaining(EventType t, const std::string& sub, std::string* codeOut = nullptr) {
+    std::lock_guard<std::mutex> g(m);
+    for (const auto& e : events) {
+      if (e.type == t && e.msg.find(sub) != std::string::npos) {
+        if (codeOut) *codeOut = e.code;
+        return true;
+      }
+    }
+    return false;
+  }
   size_t count(EventType t) {
     std::lock_guard<std::mutex> g(m);
     size_t n = 0;
@@ -231,6 +249,24 @@ TEST_CASE("session / 空路径与无音轨 → Error + 错误码") {
   CHECK(!s->open());
   CHECK(s->state() == SessionState::Error);
   CHECK(h.hasEvent(EventType::ErrorRaised, "E_PROBE_FAIL"));
+}
+
+TEST_CASE("session / 音频输出启动失败：事件附带输出后端的 lastError() 具体原因") {
+  FakeOutput out;
+  Harness h;
+  OpenOptions opts;
+  opts.path = "demo.mp4";
+  opts.target = makeBuiltinLayout("7.1.4");
+  auto s = Session::create(opts, &out, nullptr);
+  h.attach(*s);
+  s->setDecoder(std::make_unique<FakeDecoder>(makeBuiltinLayout("7.1.4"), kFs, 2.0));
+  REQUIRE(s->open());
+  out.setFailStart(true, "未找到可用的音频输出设备（测试）");
+  CHECK(!s->play());
+  std::string code;
+  CHECK(h.hasEventMsgContaining(EventType::ErrorRaised, "audio output start failed: 未找到可用的音频输出设备（测试）",
+                                &code));
+  CHECK(code == "E_PROBE_FAIL");
 }
 
 TEST_CASE("session / 播放：解码线程 → 环形缓冲 → 假输出泵 → 指标回调") {

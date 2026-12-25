@@ -38,6 +38,8 @@ public:
   virtual void close() = 0;
   virtual int latencyFrames() const = 0;
   virtual OutputConfig config() const = 0;
+  // 最近一次 open()/start() 失败的具体原因（可为空；用于把"音频输出启动失败"还原为可定位的信息）
+  virtual std::string lastError() const { return {}; }
 };
 
 // Engine B 捕获后端接口（macOS = Core Audio Process Tap；B2 = 虚拟设备；Mock = 不可用）。

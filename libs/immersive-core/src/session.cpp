@@ -708,6 +708,15 @@ struct Session::Impl {
     return std::min(want, capHalf);
   }
 
+  std::string audioStartFailMsg() const {
+    std::string msg = "audio output start failed";
+    if (output) {
+      const std::string why = output->lastError();
+      if (!why.empty()) msg += ": " + why;
+    }
+    return msg;
+  }
+
   bool startOutput() {
     if (!output) return true;
     if (outputStarted.load()) return true;
@@ -946,7 +955,7 @@ bool Session::play() {
         if (s.stopDecode.load(std::memory_order_acquire) || s.state.load() != SessionState::Ready) return;
         if (!s.startOutput()) {
           s.setState(SessionState::Error);
-          s.emit(EventType::ErrorRaised, s.positionUs(), "E_PROBE_FAIL", "audio output start failed");
+          s.emit(EventType::ErrorRaised, s.positionUs(), "E_PROBE_FAIL", s.audioStartFailMsg());
           return;
         }
         s.setState(SessionState::Playing);
@@ -959,7 +968,7 @@ bool Session::play() {
   s.preroll(s.prerollFloats(), 3000);
   if (!s.startOutput()) {
     s.joinDecodeThread();
-    s.emit(EventType::ErrorRaised, 0, "E_PROBE_FAIL", "audio output start failed");
+    s.emit(EventType::ErrorRaised, 0, "E_PROBE_FAIL", s.audioStartFailMsg());
     return false;
   }
   s.setState(SessionState::Playing);

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -20,6 +21,11 @@ JuceAudioOutput::JuceAudioOutput() {
   // 默认设备、请求 2 通道输出（设备声道不足时取设备上限；多声道设备默认激活通道由系统/JUCE 决定）
   const juce::String e = manager_.initialise(0, 2, nullptr, true);
   if (e.isNotEmpty()) err_ = e.toStdString();
+  // 排障/验证开关：模拟“启动后默认设备未打开”的状态，验证起播时 ensureOpenOutputDevice() 的恢复路径
+  if (std::getenv("LP_AUDIO_SIMULATE_UNOPENED") != nullptr) {
+    manager_.closeAudioDevice();
+    err_.clear();
+  }
   refreshInfo();
 }
 
@@ -44,7 +50,14 @@ void JuceAudioOutput::refreshInfo() {
 
 bool JuceAudioOutput::hasOutputDevice() const {
   auto* d = manager_.getCurrentAudioDevice();
-  return d != nullptr && !d->getOutputChannelNames().isEmpty();
+  if (d != nullptr && !d->getOutputChannelNames().isEmpty()) return true;
+  // 启动时默认设备未能打开（currentAudioDevice 为空）但系统里仍有输出设备：
+  // 仍选择真实 JUCE 后端，起播时由 ensureOpenOutputDevice() 逐个恢复可用设备。
+  if (auto* type = manager_.getCurrentDeviceTypeObject()) {
+    type->scanForDevices();
+    return !type->getDeviceNames(false).isEmpty();
+  }
+  return false;
 }
 
 ic::AudioDeviceInfo JuceAudioOutput::currentDeviceInfo() const {
@@ -187,9 +200,14 @@ bool JuceAudioOutput::selectOutputDevice(const std::string& uid, std::string* er
       const juce::String rollbackErr = manager_.setAudioDeviceSetup(back, true);
       (void)rollbackErr;
     }
+    // 回滚也失败时（设备被拔出/驱动异常），走统一恢复逻辑，避免管理器停在“无当前设备”状态
+    auto* afterRollback = manager_.getCurrentAudioDevice();
+    if (afterRollback == nullptr || !afterRollback->isOpen()) {
+      (void)ensureOpenOutputDevice();
+    }
     refreshInfo();
     updateCachedCurrent();
-    err_ = e.isNotEmpty() ? e.toStdString() : std::string("failed to open output device");
+    err_ = e.isNotEmpty() ? ("打开音频输出设备失败：" + e.toStdString()) : std::string("打开音频输出设备失败");
     if (error) *error = err_;
     return false;
   }
@@ -207,12 +225,78 @@ bool JuceAudioOutput::selectOutputDevice(const std::string& uid, std::string* er
   return true;
 }
 
+bool JuceAudioOutput::ensureOpenOutputDevice() {
+  auto usable = [this]() -> bool {
+    auto* d = manager_.getCurrentAudioDevice();
+    return d != nullptr && d->isOpen() && !d->getOutputChannelNames().isEmpty();
+  };
+  if (usable()) return true;
+
+  // 以最保守参数（默认输出通道、驱动默认采样率/缓冲、不抓输入）尝试打开指定设备。
+  // 每次都先 closeAudioDevice()：JUCE 在 open 失败时仍保留 currentAudioDevice 指针，
+  // 且 setAudioDeviceSetup 遇到相同 setup 会直接返回成功而不真正重开，必须先清掉旧对象。
+  auto trySetup = [this](const juce::String& name, double rate, int buffer) -> bool {
+    if (manager_.getCurrentAudioDevice() != nullptr) manager_.closeAudioDevice();
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.outputDeviceName = name;
+    setup.inputDeviceName = {};
+    setup.useDefaultInputChannels = true;
+    setup.useDefaultOutputChannels = true;
+    setup.outputChannels.clear();
+    setup.inputChannels.clear();
+    setup.sampleRate = rate;
+    setup.bufferSize = buffer;
+    const juce::String e = manager_.setAudioDeviceSetup(setup, false);
+    if (e.isNotEmpty()) err_ = "打开音频输出设备失败：" + e.toStdString();
+    refreshInfo();
+    auto* nd = manager_.getCurrentAudioDevice();
+    if (nd != nullptr && nd->isOpen() && !nd->getOutputChannelNames().isEmpty()) {
+      err_.clear();
+      return true;
+    }
+    return false;
+  };
+
+  // 1) 当前设备存在但未处于打开状态：按设备名用默认参数重开（覆盖启动时设备被占用/格式不支持等）
+  juce::String currentName;
+  if (auto* d = manager_.getCurrentAudioDevice()) currentName = d->getName();
+  if (currentName.isEmpty()) currentName = manager_.getAudioDeviceSetup().outputDeviceName;
+  if (currentName.isNotEmpty() && trySetup(currentName, 0.0, 0)) return true;
+
+  // 2) 当前设备不可用（被拔出/禁用/驱动异常）：逐个尝试当前驱动类型下的其他输出设备
+  if (auto* type = manager_.getCurrentDeviceTypeObject()) {
+    type->scanForDevices();
+    const auto names = type->getDeviceNames(false);
+    for (const auto& nm : names) {
+      if (nm == currentName) continue;
+      if (trySetup(nm, 0.0, 0)) return true;
+    }
+  }
+
+  // 3) 最后重新初始化系统默认输出设备
+  if (manager_.getCurrentAudioDevice() != nullptr) manager_.closeAudioDevice();
+  err_.clear();
+  const juce::String initErr = manager_.initialise(0, 2, nullptr, true);
+  if (initErr.isNotEmpty()) err_ = "打开音频输出设备失败：" + initErr.toStdString();
+  refreshInfo();
+  if (usable()) {
+    err_.clear();
+    return true;
+  }
+  if (err_.empty()) err_ = "未找到可用的音频输出设备（请检查系统声音输出与声卡驱动）";
+  return false;
+}
+
 bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
   if (running_) return false;
-  refreshInfo();
+  err_.clear();
+  if (!ensureOpenOutputDevice()) {
+    if (err_.empty()) err_ = "未找到可用的音频输出设备（请检查系统声音输出与声卡驱动）";
+    return false;
+  }
   auto* d = manager_.getCurrentAudioDevice();
-  if (!d || d->getOutputChannelNames().isEmpty()) {
-    err_ = "no audio output device";
+  if (d == nullptr) {
+    err_ = "未找到可用的音频输出设备（请检查系统声音输出与声卡驱动）";
     return false;
   }
   // 激活全部物理输出通道 + 尽量匹配会话采样率 + 512 帧缓冲（PRD §6.10）
@@ -242,13 +326,33 @@ bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
       changed = true;
     }
     if (changed) {
+      const auto previous = manager_.getAudioDeviceSetup();
       const auto e = manager_.setAudioDeviceSetup(setup, false);
-      if (e.isNotEmpty()) err_ = e.toStdString();
       refreshInfo();
       d = manager_.getCurrentAudioDevice();
-      if (!d || d->getOutputChannelNames().isEmpty()) {
-        err_ = "failed to reconfigure audio output device";
-        return false;
+      if (e.isNotEmpty() || d == nullptr || !d->isOpen() || d->getOutputChannelNames().isEmpty()) {
+        // 全通道/采样率/缓冲重配失败时不直接判定起播失败：先恢复原设置，再走默认设备恢复
+        const std::string detail = e.isNotEmpty() ? ("无法按会话参数配置音频输出设备：" + e.toStdString()) : std::string("无法按会话参数配置音频输出设备");
+        bool restored = false;
+        if (previous.outputDeviceName.isNotEmpty()) {
+          if (auto* pd = manager_.getCurrentAudioDevice()) {
+            if (!pd->isOpen()) manager_.closeAudioDevice();
+          }
+          const juce::String re = manager_.setAudioDeviceSetup(previous, false);
+          refreshInfo();
+          d = manager_.getCurrentAudioDevice();
+          restored = re.isEmpty() && d != nullptr && d->isOpen() && !d->getOutputChannelNames().isEmpty();
+        }
+        if (!restored) restored = ensureOpenOutputDevice();
+        if (!restored) {
+          err_ = detail;
+          return false;
+        }
+        d = manager_.getCurrentAudioDevice();
+        if (d == nullptr) {
+          err_ = detail;
+          return false;
+        }
       }
     }
   }
@@ -256,20 +360,44 @@ bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
   currentRate_ = d->getCurrentSampleRate();
   currentChannels_ = d->getActiveOutputChannels().countNumberOfSetBits();
   if (currentChannels_ <= 0) currentChannels_ = d->getOutputChannelNames().size();
-  if (currentChannels_ > 0) info_.maxOutputChannels = currentChannels_;
+  if (currentChannels_ <= 0) {
+    err_ = "音频输出设备没有可用的输出通道";
+    opened_ = false;
+    return false;
+  }
+  info_.maxOutputChannels = currentChannels_;
   if (cfg_.channels <= 0 || cfg_.channels > currentChannels_) cfg_.channels = currentChannels_;
+  if (currentRate_ > 0.0) cfg_.sampleRate = static_cast<int>(currentRate_ + 0.5);
   opened_ = true;
+  err_.clear();
   updateCachedCurrent();
   return true;
 }
 
 bool JuceAudioOutput::start(ic::RenderCallback cb) {
   if (!opened_ || running_) return false;
+  auto* d = manager_.getCurrentAudioDevice();
+  if (d == nullptr || !d->isOpen() || d->getOutputChannelNames().isEmpty()) {
+    // 设备在 open() 之后被系统回收/拔出：重新走完整打开流程
+    opened_ = false;
+    if (!open(cfg_)) return false;
+  }
   cb_ = std::move(cb);
   appliedGain_ = std::clamp(masterGain_.load(std::memory_order_relaxed), 0.0f, 1.0f);
   if (!toneAttached_) {
     manager_.addAudioCallback(this);
     toneAttached_ = true;
+  }
+  d = manager_.getCurrentAudioDevice();
+  if (d == nullptr || !d->isOpen()) {
+    err_ = "音频输出设备未能启动（可能被其他程序独占）";
+    if (toneAttached_) {
+      manager_.removeAudioCallback(this);
+      toneAttached_ = false;
+    }
+    cb_ = nullptr;
+    opened_ = false;
+    return false;
   }
   running_ = true;
   return true;
