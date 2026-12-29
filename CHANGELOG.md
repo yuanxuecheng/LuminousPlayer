@@ -4,7 +4,8 @@
 
 ## [0.2.2] — 2026-12-25
 
-- **Windows 10 音频输出启动失败修复（两者）**：目标机升级到 0.2.1 后已能启动、打开文件并完成视频预处理，但点击播放报 `E_PROBE-FAIL: audio output start failed`。根因是启动阶段音频设备未成功打开时 JUCE 仍保留未打开的 `AudioIODevice` 对象（`hasOutputDevice()` 仅检查声道名非空而误判可用），或切换/恢复已保存的输出设备失败后回滚不彻底，导致起播时 `JuceAudioOutput::open()` 找不到可用设备直接失败。现新增 `JuceAudioOutput::ensureOpenOutputDevice()`：按「当前设备默认参数重开 → 设备列表逐个尝试 → 重新初始化系统默认输出设备」三级恢复，打开前先 `closeAudioDevice()` 清掉 JUCE 失败残留的设备对象；`open()` 在强制全通道/采样率/512 缓冲重配失败时自动恢复原设置或默认设备，不再把可播放的设备误判为启动失败；`start()` 校验设备确实处于打开状态，否则重新走完整打开流程；`selectOutputDevice()` 回滚失败时也走统一恢复，避免管理器停在无当前设备状态。
+- **Windows 10 音频输出启动失败修复（两者）**：目标机升级到 0.2.1 后已能启动、打开文件并完成视频预处理，但点击播放报 `E_PROBE-FAIL: audio output start failed`。根因是启动阶段音频设备未成功打开时 JUCE 仍保留未打开的 `AudioIODevice` 对象（`hasOutputDevice()` 仅检查声道名非空而误判可用），或切换/恢复已保存的输出设备失败后回滚不彻底，导致起播时 `JuceAudioOutput::open()` 找不到可用设备直接失败。现新增 `JuceAudioOutput::ensureOpenOutputDevice()`：按「当前设备默认参数重开 → 当前驱动类型设备列表逐个尝试 → 其他驱动类型（DirectSound 等）→ 重新初始化系统默认输出设备」多级恢复，恢复过程写入原始日志 `%TEMP%\luminous-player.log`（`JuceAudioOutput:` 前缀）；打开前先 `closeAudioDevice()` 清掉 JUCE 失败残留的设备对象；`open()` 在强制全通道/采样率/512 缓冲重配失败时自动恢复原设置或默认设备，不再把可播放的设备误判为启动失败；`start()` 校验设备确实处于打开状态，否则重新走完整打开流程；`selectOutputDevice()` 回滚失败时也走统一恢复，避免管理器停在无当前设备状态。
+- **Windows 双显卡强制独显（两者）**：可执行文件导出 `NvOptimusEnablement=1` 与 `AmdPowerXpressRequestHighPerformance=1`。双显卡笔记本（Optimus / PowerXpress）若只启用了「Microsoft 基本显示适配器」（核显驱动缺失、OpenGL 1.1）但 NVIDIA/AMD 独显驱动正常，Windows 可据此把 OpenGL 交给独显渲染，从而恢复 OpenGL 3.3+ 的「体积多球」；若仍无可用 OpenGL 3.3，继续自动回退经典金球（软件绘制）并在界面/日志提示安装显卡驱动。
 - **音频错误原因透传（两者）**：`ic::IAudioOutput` 新增 `lastError()` 虚接口（默认空实现），`Session::play()` 的 `audio output start failed` 事件附带具体原因，`JuceAudioOutput` 输出中文原因（如「未找到可用的音频输出设备（请检查系统声音输出与声卡驱动）」「打开音频输出设备失败：…」「音频输出设备未能启动（可能被其他程序独占）」），不再只给笼统错误码。
 - **版本号统一**：应用、安装程序、`lp-cli` 与 CI 默认版本统一为 `0.2.2`。
 

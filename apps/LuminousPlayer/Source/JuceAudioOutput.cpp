@@ -20,13 +20,24 @@ namespace lp {
 JuceAudioOutput::JuceAudioOutput() {
   // 默认设备、请求 2 通道输出（设备声道不足时取设备上限；多声道设备默认激活通道由系统/JUCE 决定）
   const juce::String e = manager_.initialise(0, 2, nullptr, true);
-  if (e.isNotEmpty()) err_ = e.toStdString();
+  if (e.isNotEmpty()) {
+    err_ = e.toStdString();
+    juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 初始默认输出设备打开失败：") + e);
+  }
   // 排障/验证开关：模拟“启动后默认设备未打开”的状态，验证起播时 ensureOpenOutputDevice() 的恢复路径
   if (std::getenv("LP_AUDIO_SIMULATE_UNOPENED") != nullptr) {
     manager_.closeAudioDevice();
     err_.clear();
+    juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 检测到 LP_AUDIO_SIMULATE_UNOPENED，已关闭初始设备模拟未打开状态"));
   }
   refreshInfo();
+  if (auto* d = manager_.getCurrentAudioDevice(); d != nullptr && d->isOpen()) {
+    juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 启动时输出设备 [") + d->getName() + "] " +
+                             juce::String(d->getActiveOutputChannels().countNumberOfSetBits()) + "ch @ " +
+                             juce::String(d->getCurrentSampleRate()) + "Hz");
+  } else {
+    juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 启动时输出设备未打开（将按需自动恢复）"));
+  }
 }
 
 JuceAudioOutput::~JuceAudioOutput() { close(); }
@@ -231,6 +242,7 @@ bool JuceAudioOutput::ensureOpenOutputDevice() {
     return d != nullptr && d->isOpen() && !d->getOutputChannelNames().isEmpty();
   };
   if (usable()) return true;
+  juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 当前没有已打开的输出设备，开始恢复（自动尝试当前设备/设备列表/系统默认）"));
 
   // 以最保守参数（默认输出通道、驱动默认采样率/缓冲、不抓输入）尝试打开指定设备。
   // 每次都先 closeAudioDevice()：JUCE 在 open 失败时仍保留 currentAudioDevice 指针，
@@ -247,11 +259,18 @@ bool JuceAudioOutput::ensureOpenOutputDevice() {
     setup.sampleRate = rate;
     setup.bufferSize = buffer;
     const juce::String e = manager_.setAudioDeviceSetup(setup, false);
-    if (e.isNotEmpty()) err_ = "打开音频输出设备失败：" + e.toStdString();
+    if (e.isNotEmpty()) {
+      err_ = "打开音频输出设备失败：" + e.toStdString();
+      juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 打开失败 [") + name + juce::String::fromUTF8("]：") + e);
+    }
     refreshInfo();
     auto* nd = manager_.getCurrentAudioDevice();
     if (nd != nullptr && nd->isOpen() && !nd->getOutputChannelNames().isEmpty()) {
       err_.clear();
+      juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 已恢复输出设备 [") + nd->getName() + "] " +
+                               juce::String(nd->getActiveOutputChannels().countNumberOfSetBits()) + "ch @ " +
+                               juce::String(nd->getCurrentSampleRate()) + "Hz");
+      devicesScanned_ = false; // 驱动类型/当前设备可能变化，下次枚举重新扫描
       return true;
     }
     return false;
@@ -273,6 +292,18 @@ bool JuceAudioOutput::ensureOpenOutputDevice() {
     }
   }
 
+  // 2b) 当前驱动类型（如 WASAPI）全部失败时，尝试其他驱动类型（DirectSound 等）
+  for (auto* type : manager_.getAvailableDeviceTypes()) {
+    if (type == nullptr) continue;
+    const juce::String typeName = type->getTypeName();
+    if (typeName == manager_.getCurrentAudioDeviceType()) continue;
+    manager_.setCurrentAudioDeviceType(typeName, false);
+    type->scanForDevices();
+    for (const auto& nm : type->getDeviceNames(false)) {
+      if (trySetup(nm, 0.0, 0)) return true;
+    }
+  }
+
   // 3) 最后重新初始化系统默认输出设备
   if (manager_.getCurrentAudioDevice() != nullptr) manager_.closeAudioDevice();
   err_.clear();
@@ -281,9 +312,12 @@ bool JuceAudioOutput::ensureOpenOutputDevice() {
   refreshInfo();
   if (usable()) {
     err_.clear();
+    juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 已通过重新初始化默认设备恢复输出"));
+    devicesScanned_ = false;
     return true;
   }
   if (err_.empty()) err_ = "未找到可用的音频输出设备（请检查系统声音输出与声卡驱动）";
+  juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 输出设备恢复失败：") + juce::String::fromUTF8(err_.c_str()));
   return false;
 }
 
@@ -333,6 +367,7 @@ bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
       if (e.isNotEmpty() || d == nullptr || !d->isOpen() || d->getOutputChannelNames().isEmpty()) {
         // 全通道/采样率/缓冲重配失败时不直接判定起播失败：先恢复原设置，再走默认设备恢复
         const std::string detail = e.isNotEmpty() ? ("无法按会话参数配置音频输出设备：" + e.toStdString()) : std::string("无法按会话参数配置音频输出设备");
+        juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: ") + juce::String::fromUTF8(detail.c_str()) + juce::String::fromUTF8("，尝试恢复原设置/默认设备"));
         bool restored = false;
         if (previous.outputDeviceName.isNotEmpty()) {
           if (auto* pd = manager_.getCurrentAudioDevice()) {
@@ -371,6 +406,8 @@ bool JuceAudioOutput::open(const ic::OutputConfig& cfg) {
   opened_ = true;
   err_.clear();
   updateCachedCurrent();
+  juce::Logger::writeToLog(juce::String::fromUTF8("JuceAudioOutput: 音频输出已打开 [") + juce::String(info_.name) + "] " +
+                           juce::String(currentChannels_) + "ch @ " + juce::String(currentRate_, 0) + "Hz");
   return true;
 }
 

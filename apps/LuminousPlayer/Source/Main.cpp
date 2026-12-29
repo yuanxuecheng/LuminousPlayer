@@ -3,6 +3,16 @@
 #include "Fonts.h"
 #include "MainComponent.h"
 
+#if JUCE_WINDOWS
+// 双显卡笔记本（Optimus / PowerXpress）上，OpenGL 默认走核显；若核显驱动缺失/被禁用，
+// 系统只提供 Microsoft 基本显示适配器（OpenGL 1.1）。导出这两个厂商约定的符号，请求
+// 系统把 OpenGL 渲染交给独立显卡（NVIDIA / AMD）而非核显。
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 class LuminousApplication final : public juce::JUCEApplication {
 public:
   const juce::String getApplicationName() override { return "Luminous Player"; }
