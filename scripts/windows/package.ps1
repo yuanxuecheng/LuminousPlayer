@@ -13,6 +13,9 @@ $Version = $Version.TrimStart('v')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ReleaseDir) { $ReleaseDir = Join-Path $RepoRoot "build\windows\apps\LuminousPlayer\LuminousPlayer_artefacts\Release" }
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "dist\windows" }
+# 相对路径按当前工作目录解析为绝对路径：Inno Setup 以 .iss 所在目录解析相对 /D 路径，CI 传 dist/windows 会找不到 staging
+if (-not [IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path (Get-Location).Path $OutDir }
+$OutDir = [IO.Path]::GetFullPath($OutDir)
 
 $exe = Join-Path $ReleaseDir "Luminous Player.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "Release exe not found: $exe" }
