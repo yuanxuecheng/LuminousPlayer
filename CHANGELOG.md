@@ -2,6 +2,13 @@
 
 本格式参考 Keep a Changelog。每条变更标注影响引擎（A = 自研渲染 / B = 系统渲染 / 两者）。
 
+## [0.2.3] — 2026-12-30
+
+- **Windows 缺显卡驱动时体积多球自动可用（两者）**：在仅有「Microsoft 基本显示适配器」（GDI Generic / OpenGL 1.1）的 Win10 机器（如缺 Intel HD 核显驱动的双显卡机器）上，v0.2.2 虽然音量/播放正常，但仍因系统 OpenGL 1.1 自动退回经典金球。v0.2.3 在创建主窗口前用隐藏 WGL 上下文探测系统 OpenGL 版本：若 < 3.3 且安装目录存在 `swgl/` 兜底包，则自动以 `GALLIUM_DRIVER=zink`（系统有 Vulkan 时走 NVIDIA/AMD/Intel Vulkan，无 Vulkan 时改 `llvmpipe` 软件渲染）重启到 `swgl/Luminous Player.exe`；该子目录随附 Mesa 26.3.3 x64 `opengl32.dll` + `libgallium_wgl.dll` 与主程序副本，Windows 优先加载同目录 OpenGL 实现，从而在无核显驱动但有 NVIDIA 940MX 等独显驱动的机器上直接获得 OpenGL 4.6 体积多球。系统原生 OpenGL 3.3+ 可用时继续使用原生驱动，不启用 Mesa；若兜底也初始化失败仍回退经典金球不闪退。支持 `LP_FORCE_SWGL=1` 强制走 Mesa 兜底、`LP_DISABLE_SWGL=1` 禁用兜底用于对照测试。
+- **OpenGL 兜底子进程文件打开修复**：`swgl/` 子进程仍使用应用根目录的 `ffmpeg.exe`/`ffprobe.exe` 与运行库——`findAdjacentExecutable()` 在 exe 目录未命中且位于 `swgl/` 时回退查找上一级应用目录，重启前同时把 `LP_FFMPEG`/`LP_FFPROBE` 指向根目录并把子进程工作目录设为应用根目录；修复在缺驱动机器上通过 Mesa 兜底打开带空格/中文路径文件时报 `ffprobe not found` 的问题。
+- **打包与 CI**：Windows 便携版/安装程序新增 `swgl/` 目录（主程序副本 + Mesa 两枚库 + `licenses/Mesa-LICENSE.txt`）；`package.ps1` 新增 `-MesaDir`（或 `LP_MESA_DIR`），Windows CI 自动下载并解压固定版本 Mesa 26.3.3 x64；安装器卸载时清理 `swgl/`。README、THIRD_PARTY_NOTICES、Release 说明更新 OpenGL 回退行为。
+- **版本号统一**：应用、安装程序、`lp-cli` 与 CI 默认版本统一为 `0.2.3`。
+
 ## [0.2.2] — 2026-12-25
 
 - **Windows 10 音频输出启动失败修复（两者）**：目标机升级到 0.2.1 后已能启动、打开文件并完成视频预处理，但点击播放报 `E_PROBE-FAIL: audio output start failed`。根因是启动阶段音频设备未成功打开时 JUCE 仍保留未打开的 `AudioIODevice` 对象（`hasOutputDevice()` 仅检查声道名非空而误判可用），或切换/恢复已保存的输出设备失败后回滚不彻底，导致起播时 `JuceAudioOutput::open()` 找不到可用设备直接失败。现新增 `JuceAudioOutput::ensureOpenOutputDevice()`：按「当前设备默认参数重开 → 当前驱动类型设备列表逐个尝试 → 其他驱动类型（DirectSound 等）→ 重新初始化系统默认输出设备」多级恢复，恢复过程写入原始日志 `%TEMP%\luminous-player.log`（`JuceAudioOutput:` 前缀）；打开前先 `closeAudioDevice()` 清掉 JUCE 失败残留的设备对象；`open()` 在强制全通道/采样率/512 缓冲重配失败时自动恢复原设置或默认设备，不再把可播放的设备误判为启动失败；`start()` 校验设备确实处于打开状态，否则重新走完整打开流程；`selectOutputDevice()` 回滚失败时也走统一恢复，避免管理器停在无当前设备状态。

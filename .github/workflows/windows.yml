@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Installer/package version, e.g. 0.2.2'
+        description: 'Installer/package version, e.g. 0.2.3'
         required: false
-        default: '0.2.2'
+        default: '0.2.3'
   workflow_call:
     inputs:
       version:
-        description: 'Installer/package version, e.g. 0.2.2'
+        description: 'Installer/package version, e.g. 0.2.3'
         required: false
         type: string
-        default: '0.2.2'
+        default: '0.2.3'
   push:
     branches:
       - macos-port
@@ -73,6 +73,23 @@ jobs:
           & (Join-Path $tools 'ffprobe.exe') -version | Select-Object -First 1
           (Get-ChildItem -LiteralPath $tools -Filter '*.dll' -File | Measure-Object).Count | ForEach-Object { "ffmpeg_dll_count=$_" }
 
+      - name: Fetch bundled Mesa software OpenGL fallback (x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'mesa3d-26.3.3-release-msvc.7z'
+          curl.exe -L --fail --retry 4 --retry-delay 3 -o $zip 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z'
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa download failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'mesa-sw'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $seven = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path -LiteralPath $seven)) { throw '7z.exe missing on runner' }
+          & $seven e $zip "-o$dest" 'x64\opengl32.dll' 'x64\libgallium_wgl.dll' -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extract failed' }
+          if (-not (Test-Path (Join-Path $dest 'opengl32.dll')) -or -not (Test-Path (Join-Path $dest 'libgallium_wgl.dll'))) { throw 'Mesa x64 DLLs missing' }
+          "LP_MESA_DIR=$($dest -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-ChildItem -LiteralPath $dest | ForEach-Object { "mesa_file=$($_.Name) $($_.Length)" }
+
       - name: Configure
         shell: pwsh
         run: |
@@ -118,7 +135,7 @@ jobs:
       - name: Package portable zip and installer
         shell: pwsh
         env:
-          LP_PACKAGE_VERSION: ${{ inputs.version || '0.2.2' }}
+          LP_PACKAGE_VERSION: ${{ inputs.version || '0.2.3' }}
         run: |
           $ver = $env:LP_PACKAGE_VERSION.TrimStart('v')
           pwsh -NoProfile -File scripts/windows/package.ps1 `
@@ -126,6 +143,7 @@ jobs:
             -ToolsDir $env:LP_TOOLS_DIR `
             -OutDir 'dist/windows' `
             -IsccPath $env:LP_ISCC `
+            -MesaDir $env:LP_MESA_DIR `
             -Version $ver
           if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 
@@ -150,6 +168,9 @@ jobs:
           $dlls = Get-ChildItem -LiteralPath $stage -Filter '*.dll' -File
           "staged_dll_count=$($dlls.Count)"
           if ($dlls.Count -lt 5) { throw 'Bundled FFmpeg runtime DLLs missing in staging' }
+          foreach ($f in @('swgl\Luminous Player.exe','swgl\opengl32.dll','swgl\libgallium_wgl.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $stage $f))) { throw "OpenGL fallback file missing in staging: $f" }
+          }
           if (-not (Test-Path 'dist/windows/LuminousPlayer-Setup-x64.exe')) { throw 'Installer missing' }
           if (-not (Test-Path 'dist/windows/LuminousPlayer-Windows-x64-portable.zip')) { throw 'Portable zip missing' }
           Get-ChildItem 'dist/windows' -File | Where-Object { $_.Name -match 'LuminousPlayer-(Setup|Windows)' } | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }

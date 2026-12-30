@@ -437,7 +437,7 @@ MainComponent::MainComponent(juce::String openFilePath, bool demo, bool classicV
   loadRecent();
   loadSettings();
   loadRecovery();
-  appendLog(U8("应用"), U8("启动 Luminous Player 0.2.2"));
+  appendLog(U8("应用"), U8("启动 Luminous Player 0.2.3"));
   if (!firstRunDone_ && !demo && openFilePath.isEmpty()) openOnboarding();
   if (demo) {
     // --demo：直接进入 A02，用 MockSignalDecoder(7.1.4) 经真实 Session/ISA/输出驱动界面

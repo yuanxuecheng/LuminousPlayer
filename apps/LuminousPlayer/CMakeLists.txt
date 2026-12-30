@@ -44,7 +44,7 @@ set(LP_APP_COMMON_DEFS
   JUCE_STANDALONE_APPLICATION=1
   JUCE_DISPLAY_SPLASH_SCREEN=0
   JUCE_APPLICATION_NAME_STRING="Luminous Player"
-  JUCE_APPLICATION_VERSION_STRING="0.2.2"
+  JUCE_APPLICATION_VERSION_STRING="0.2.3"
 )
 
 # ---- 应用图标：参考 Owlocus 猫头鹰轮廓重绘的暖黑金抽象金色猫头鹰 ----
@@ -57,7 +57,7 @@ endif()
 juce_add_gui_app(LuminousPlayer
   PRODUCT_NAME "Luminous Player"
   COMPANY_NAME "Luminous"
-  VERSION 0.2.2
+  VERSION 0.2.3
   BUNDLE_ID "com.luminous.player"
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "Luminous Player 需要访问音频输入设备以进行声学回环延迟校准。"
@@ -139,7 +139,7 @@ if(APPLE)
 endif()
 
 # 无界面音频输出自检程序（真实 JUCE 设备 → Session → ISA 指标）
-juce_add_console_app(lp_audio_selftest PRODUCT_NAME "lp-audio-selftest" VERSION 0.2.2)
+juce_add_console_app(lp_audio_selftest PRODUCT_NAME "lp-audio-selftest" VERSION 0.2.3)
 target_sources(lp_audio_selftest PRIVATE
   Source/AudioSelfTest.cpp
   ${LP_APP_COMMON_SOURCES}
@@ -163,6 +163,6 @@ endif()
 
 if(WIN32)
   # VideoPreview 的 MJPEG 缓存帧用系统 WIC 解码（windowscodecs + shlwapi 内存流 + COM）。
-  target_link_libraries(LuminousPlayer PRIVATE windowscodecs shlwapi ole32)
+  target_link_libraries(LuminousPlayer PRIVATE windowscodecs shlwapi ole32 opengl32)
   target_link_libraries(lp_audio_selftest PRIVATE windowscodecs shlwapi ole32)
 endif()

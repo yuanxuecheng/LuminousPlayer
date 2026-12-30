@@ -65,17 +65,28 @@ inline std::filesystem::path executableDirectory() {
 }
 
 // 返回可执行文件同目录下 name 的 UTF-8 路径；不存在返回空串。
+// Windows 的 OpenGL 兜底子目录 swgl/ 只放主程序副本与 Mesa 库，ffmpeg/ffprobe 及运行 DLL
+// 仍在上一级应用目录，因此 exe 位于 swgl/ 时再查一次父目录。
 inline std::string findAdjacentExecutable(const std::string& name) {
   if (name.empty()) return {};
   const std::filesystem::path dir = executableDirectory();
   if (dir.empty()) return {};
-  std::error_code ec;
-  const std::filesystem::path cand = dir / name;
-  if (!std::filesystem::is_regular_file(cand, ec) || ec) return {};
+  auto existsIn = [&](const std::filesystem::path& d, std::filesystem::path& out) {
+    std::error_code ec;
+    const std::filesystem::path cand = d / name;
+    if (!std::filesystem::is_regular_file(cand, ec) || ec) return false;
+    out = cand;
+    return true;
+  };
+  std::filesystem::path found;
+  if (!existsIn(dir, found) && dir.filename() == "swgl") {
+    existsIn(dir.parent_path(), found);
+  }
+  if (found.empty()) return {};
 #if defined(_WIN32)
-  return pathToUtf8String(cand);
+  return pathToUtf8String(found);
 #else
-  return cand.string();
+  return found.string();
 #endif
 }
 

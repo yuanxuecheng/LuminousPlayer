@@ -55,7 +55,7 @@
 
 说明：macOS 版与 Windows 版共用同一份源码与功能逻辑；两端安装包均由 GitHub Actions 构建并发布到 GitHub Releases（`v*` 标签触发，见 `.github/workflows/release.yml`）。macOS 包内置 arm64 ffmpeg/ffprobe 与字体，当前不提供 Intel x64 构建；首次打开若被 Gatekeeper 拦截，请右键应用 →「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Luminous Player.app"`。Windows 安装包（Inno Setup，当前用户安装，无需管理员权限）与便携包均内置 `ffmpeg.exe` / `ffprobe.exe` 及全部运行 DLL 与字体，MSVC 运行库已静态链接进 exe，用户无需单独安装任何依赖。
 
-**Windows 显卡 / OpenGL 说明**：完整「体积多球」视图需要显卡驱动提供 OpenGL 3.3+（建议 4.1 Core）。若设备管理器显示适配器只有「Microsoft 基本显示适配器」（GDI Generic / OpenGL 1.1，常见于未安装 Intel 核显或 NVIDIA 驱动、或显示器接在核显/远程桌面虚拟显示上），程序会在初始化阶段检测到并**自动切换为经典金球（软件绘制）**，不会闪退，音频、视频、声场分析与设置均可正常使用；安装对应显卡驱动（如 Intel HD Graphics 或 NVIDIA 官方驱动）并重启后即可恢复完整多球/前墙视频。可用环境变量 `LP_DISABLE_GL=1` 强制禁用 GL 以复现/验证回退路径。
+**Windows 显卡 / OpenGL 说明**：完整「体积多球」视图需要显卡驱动提供 OpenGL 3.3+（建议 4.1 Core）。若设备管理器显示适配器只有「Microsoft 基本显示适配器」（GDI Generic / OpenGL 1.1，常见于未安装 Intel 核显或 NVIDIA 驱动、或显示器接在核显/远程桌面虚拟显示上），0.2.3 起程序会在创建主窗口前探测系统 OpenGL：若 < 3.3 且安装目录存在 `swgl/` 兜底目录，则自动改用随包附带的 **Mesa 26.3.3**（有 Vulkan 时走 `zink` 使用 NVIDIA/AMD/Intel Vulkan 显卡，无 Vulkan 时走 `llvmpipe` 软件渲染）启动 `swgl/Luminous Player.exe`，在缺核显驱动的双显卡机器上无需安装驱动也能看到完整体积多球；`swgl/` 不存在或兜底也失败时仍自动回退经典金球（软件绘制），不会闪退，音频、视频、声场分析与设置均可正常使用。安装对应显卡驱动（如 Intel HD Graphics 或 NVIDIA 官方驱动）并重启后，程序会检测到原生 OpenGL 3.3+ 并自动恢复原生驱动渲染。可用 `LP_DISABLE_GL=1` 强制禁用 GL、`LP_FORCE_SWGL=1` 强制测试 Mesa 兜底、`LP_DISABLE_SWGL=1` 禁用 Mesa 兜底。
 
 **Windows 音频输出说明**：播放依赖 Windows 正常工作的音频输出设备与声卡驱动。若设备管理器「声音、视频和游戏控制器」缺失或有黄色感叹号（常见于全新系统只装了基础显示驱动），请安装主板/笔记本厂商的 Realtek、Conexant 或 Intel SST 音频驱动并重启；或在「设置 → 系统 → 声音」中确认已选择可用的输出设备且系统提示音能发声。0.2.2 起，程序在起播前会自动恢复未成功打开的设备、重试设备列表与系统默认设备；仍失败时，左下角错误会附带具体原因（如未找到可用输出设备、设备被独占），而不是笼统的 `audio output start failed`。
 
@@ -86,7 +86,8 @@ pwsh scripts/windows/package.ps1 `
   -ReleaseDir 'build/windows-gui/apps/LuminousPlayer/LuminousPlayer_artefacts/Release' `
   -ToolsDir '<FFmpeg LGPL shared>/bin' `
   -OutDir 'dist/windows' `
-  -IsccPath '<Inno Setup 6>/ISCC.exe'
+  -IsccPath '<Inno Setup 6>/ISCC.exe' `
+  -MesaDir '<Mesa x64 目录，含 opengl32.dll 与 libgallium_wgl.dll>'
 # 产物：dist/windows/LuminousPlayer-Setup-x64.exe（当前用户安装，无需管理员权限）
 #       dist/windows/LuminousPlayer-Windows-x64-portable.zip（解压即用，含全部 DLL）
 ```

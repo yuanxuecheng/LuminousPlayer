@@ -3,11 +3,12 @@ param(
   [string]$ToolsDir = "",
   [string]$OutDir = "",
   [string]$IsccPath = "",
-  [string]$Version = "0.2.2"
+  [string]$MesaDir = "",
+  [string]$Version = "0.2.3"
 )
 
 $ErrorActionPreference = "Stop"
-# 允许从 tag 传入（如 v0.2.2），安装程序与说明里统一使用不带前缀的版本号
+# 允许从 tag 传入（如 v0.2.3），安装程序与说明里统一使用不带前缀的版本号
 $Version = $Version.TrimStart('v')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ReleaseDir) { $ReleaseDir = Join-Path $RepoRoot "build\windows\apps\LuminousPlayer\LuminousPlayer_artefacts\Release" }
@@ -19,6 +20,16 @@ if (-not $ToolsDir -or -not (Test-Path -LiteralPath (Join-Path $ToolsDir "ffmpeg
   throw "ToolsDir must contain ffmpeg.exe, ffprobe.exe and FFmpeg runtime DLLs"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $ToolsDir "ffprobe.exe"))) { throw "ffprobe.exe missing in ToolsDir: $ToolsDir" }
+if (-not $MesaDir) {
+  $mesaCandidates = @($env:LP_MESA_DIR, (Join-Path $env:TEMP "lp-mesa\sw"), "D:\LPWork\scratch\mesa\sw")
+  $MesaDir = $mesaCandidates | Where-Object {
+    $_ -and (Test-Path -LiteralPath (Join-Path $_ "opengl32.dll")) -and (Test-Path -LiteralPath (Join-Path $_ "libgallium_wgl.dll"))
+  } | Select-Object -First 1
+}
+if (-not $MesaDir -or -not (Test-Path -LiteralPath (Join-Path $MesaDir "opengl32.dll")) -or
+    -not (Test-Path -LiteralPath (Join-Path $MesaDir "libgallium_wgl.dll"))) {
+  throw "MesaDir must contain Mesa x64 opengl32.dll and libgallium_wgl.dll (pass -MesaDir or set LP_MESA_DIR)"
+}
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $stage = Join-Path $OutDir "staging"
@@ -27,6 +38,13 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "licenses") | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage "Luminous Player.exe") -Force
+# OpenGL 兜底：系统只有 OpenGL 1.1（缺核显驱动等）时，主程序探测到后会改用 swgl 子目录里的
+# 主程序副本 + Mesa opengl32.dll / libgallium_wgl.dll（优先 zink/Vulkan 走独显，无 Vulkan 时 llvmpipe）。
+$swgl = Join-Path $stage "swgl"
+New-Item -ItemType Directory -Force -Path $swgl | Out-Null
+Copy-Item -LiteralPath $exe -Destination (Join-Path $swgl "Luminous Player.exe") -Force
+Copy-Item -LiteralPath (Join-Path $MesaDir "opengl32.dll") -Destination (Join-Path $swgl "opengl32.dll") -Force
+Copy-Item -LiteralPath (Join-Path $MesaDir "libgallium_wgl.dll") -Destination (Join-Path $swgl "libgallium_wgl.dll") -Force
 $fontsSrc = Join-Path $ReleaseDir "fonts"
 if (Test-Path -LiteralPath $fontsSrc) {
   Copy-Item -LiteralPath $fontsSrc -Destination (Join-Path $stage "fonts") -Recurse -Force
@@ -65,9 +83,10 @@ Luminous Player — Windows x64 便携/安装版说明
 3. 更推荐运行安装程序 LuminousPlayer-Setup-x64.exe：会安装到当前用户目录并创建开始菜单与桌面快捷方式，
    无需管理员权限或额外依赖。
 4. 第三方许可与说明见 licenses 目录。
-5. 体积多球视图需要显卡驱动支持 OpenGL 3.3+；若设备管理器只显示“Microsoft 基本显示适配器”
-   （无显卡驱动 / OpenGL 1.1），程序会自动切换为“经典金球（软件绘制）”而不会闪退；
-   安装 Intel 核显或 NVIDIA 官方显卡驱动并重启后即可恢复完整多球与视频前墙。
+5. 体积多球视图需要 OpenGL 3.3+。若设备管理器只显示“Microsoft 基本显示适配器”
+   （缺核显驱动 / 系统只有 OpenGL 1.1），0.2.3 起主程序会自动改用随包 swgl 目录里的
+   开源 Mesa 兜底：优先 zink（Vulkan）使用独立显卡，无 Vulkan 时用 llvmpipe 软件渲染，
+   不会闪退；安装 Intel 核显或 NVIDIA 官方显卡驱动并重启后会自动恢复系统原生 OpenGL。
 6. 播放需要 Windows 有可用的音频输出设备；若设备管理器“声音、视频和游戏控制器”缺失或带黄色叹号，
    请先安装 Realtek / Conexant / Intel SST 等声卡驱动并重启，再在“设置 → 系统 → 声音”确认能发声。
    若起播仍失败，左下角会显示具体原因（未找到输出设备 / 设备被独占等）。
@@ -115,7 +134,7 @@ if (-not $IsccPath) {
 }
 $iss = Join-Path $RepoRoot "packaging\windows\LuminousPlayer.iss"
 if ($IsccPath -and (Test-Path -LiteralPath $IsccPath)) {
-  & $IsccPath "/DMyAppVersion=$Version" $iss | Out-Host
+  & $IsccPath "/DMyAppVersion=$Version" "/DMyStagingDir=$stage" "/DMyOutputDir=$OutDir" $iss | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
   $setup = Join-Path $OutDir "LuminousPlayer-Setup-x64.exe"
   if (-not (Test-Path -LiteralPath $setup)) { throw "Installer not produced: $setup" }

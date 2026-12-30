@@ -13,6 +13,7 @@ Luminous Player 是一个本地空间音频播放器，**不是 Dolby 认证产�
 | 思源黑体 Source Han Sans SC | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSans.txt` |
 | 思源宋体 Source Han Serif SC | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-SourceHanSerif.txt` |
 | JetBrains Mono | 随应用打包（`apps/LuminousPlayer/Resources/fonts/`；Windows 同时嵌入 exe RCDATA 资源），由应用直接加载，不依赖系统安装 | SIL Open Font License 1.1 | `licenses/OFL-JetBrainsMono.txt` |
+| Mesa 3D（llvmpipe / zink） | Windows 可选 OpenGL 兜底：`swgl/` 子目录随附 Mesa 26.3.3 x64 `opengl32.dll` + `libgallium_wgl.dll`，仅当系统 OpenGL < 3.3 时由应用自动切换；原生 OpenGL 3.3+ 可用时不启用 | Mesa MIT 风格许可（llvmpipe/LLVM 等组件见上游许可清单） | `licenses/Mesa-LICENSE.txt`、https://docs.mesa3d.org/license.html |
 
 ## 备注
 
